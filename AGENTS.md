@@ -144,7 +144,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **截新构建前先停真实实例**：单实例互斥量会让第二个进程只唤醒旧窗口后退出（表现为"没截到"）。
 - **150%（144 DPI）下退出按钮左边框上段泛蓝**：实测确有 1px 系统强调色 `(0,95,184)`，三路截图一致证明是真实渲染，但代码里找不到出处，已知外观问题（详见 `VERIFICATION.md` 第 13.5 节）。
 - **托盘的 Win11 折叠面板**是 XAML 岛（`TopLevelWindowForOverflowXamlIsland`），`GetWindowRect` 返回 0x0 截不到；托盘验收靠“读嵌入资源主色 + 日志里的状态切换”。
-- **无 git**（`git: command not found`，无 `.git`；用户已决定不安装）：版本历史看 `CHANGELOG.md`。仓库根有 `.gitignore`（已排除 `bin/` `obj/` `dist/` `.test-temp/` `.vs/`），哪天装了 git 直接 `git init` 即可，不要再提议装 git。
+- **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
 - **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.8.0**（2026-12-02 22:29 部署），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）与 `D:\WallpaperGuard\app.bak-v117`（1.1.7））；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 

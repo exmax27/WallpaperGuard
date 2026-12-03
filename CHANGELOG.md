@@ -1,7 +1,22 @@
 # CHANGELOG — WallpaperGuard
 
-> 仓库无 `.git`，本文件即**版本历史**（替代 `git log`）。格式参考 Keep a Changelog。
+> 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
+
+## [未发布] — 2026-12-02
+
+**仓库设施：启用 git 版本控制（不改任何运行时代码）**
+
+### 变更
+- 用户在 `D:\Work place\DSH\wallpaper` 执行 `git init`（git 2.56.1，默认分支 `master`），首次提交 `3659d62` 纳入 v1.1.8 源码与文档，共 53 个文件、约 4.28 MB。
+- 提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（`git config` 不带 `--global`，未污染用户全局配置）。
+- `.gitignore` 重写为 23 行：`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` `*.user` `*.suo` `*.cache` `Thumbs.db` `desktop.ini` `.DS_Store`。其中 `.dsh-super-code/` 是本轮新发现的：`.dsh-super-code/index/workbench-v1.json` 单文件 16,774,073 B（约 16 MB 的代理工具索引缓存，非源码），不排除会直接撑大仓库。
+- 新增 `.gitattributes`：`* text=auto eol=lf` + `*.cs`/`*.csproj`/`*.md`/`*.json`/`*.manifest`/`*.ps1` 强制 LF，`*.png`/`*.ico`/`*.exe`/`*.dll` 标 `binary`。目的：消除 `warning: in the working copy of '...', LF will be replaced by CRLF`，并防止图片被当文本做行尾转换。
+- 文档同步：`AGENTS.md` 第 8 节「无 git」条目改写为「git 已启用」（含仓库级身份、忽略清单、提交前须过第 9 节门禁）；`PROGRESS.md` 第 6 节「无 `.git`」条目与第 7 节待办 1「版本控制（已评估，暂不做）」同步改写为已完成。
+
+### 为什么
+- `CHANGELOG.md` 保留：它记的是设计取舍与实测证据（例如"为什么选同卷硬链接而不是复制"），`git log` 只能记改了什么，两者不重复。
+- 不引入 `.sln`、不改项目结构、不装全局 git 配置——版本控制是旁路设施，对 `dotnet build` / 自检 / 发布流程零影响。
 
 ## [1.1.8] — 2026-12-02
 
