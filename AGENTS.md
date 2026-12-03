@@ -14,7 +14,7 @@
 | `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节与 18 节按版本，17 节是 144 DPI 蓝线排查） |
 | `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
 | `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
-| `HANDOFF.md` | ≈5.0K tok | **默认不读**：v1.1.11 全量快照（最新版已是 v1.1.12）（结构/行号/部署历史/回滚），只在需要“整体导览或某版部署记录”时读 |
+| `HANDOFF.md` | ≈5.4K tok | **默认不读**：v1.1.13 全量快照（386 项 / 安装位 1.1.13.0 / PID 38660 / 结构行号 / 部署历史 / 回滚），只在需要“整体导览或某版部署记录”时读 |
 | `AUDIT.md` / `check.md` | — | 通用提示词模板，与本项目无关，**不要读** |
 
 接手时只需两条命令确认“环境是好的”，不要跑全量验证：
@@ -160,7 +160,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 386 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(155，含 `Clone` 深拷贝 4 项) / `RunP1`(210) / `RunP2`(258) / `RunP3`(374) / `RunP4`(437，含备份容量 7 项) / `RunP4Events`(558) / `RunP5`(635) / `RunP10`(682，暂停监控) / `RunP8`(773，含容量文案) / `RunP9`(860) / `RunP11`(919，首次运行引导探测 + 路径设置文案) / `RunP12`(1053，磁盘余量 + 影子体检) / `RunP13`(1171，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1299))）；
+2. `SelfTest --phase all` → 386 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(155，含 `Clone` 深拷贝 4 项) / `RunP1`(210) / `RunP2`(258) / `RunP3`(374) / `RunP4`(437，含备份容量 7 项) / `RunP4Events`(558) / `RunP5`(635) / `RunP10`(682，暂停监控) / `RunP8`(775，含容量与清理文案) / `RunP9`(862) / `RunP11`(919，首次运行引导探测 + 路径设置文案) / `RunP12`(1055，磁盘余量 + 影子体检) / `RunP13`(1171，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1319))）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。
