@@ -1,8 +1,9 @@
 # WallpaperGuard 交接说明（v1.1.8）
 
-日期：2026-12-02 22:30
+日期：2026-12-03 18:30（本次只更新状态与排查记录，交付物仍是 v1.1.8）
 工作区：`D:\Work place\DSH\wallpaper`
-状态：**v1.1.8 已完成构建、自检（229 项 / 0 失败）、发布（dist）并部署到 `D:\WallpaperGuard\app`（PID 25208 运行中）**
+状态：**v1.1.8 为当前版本**（已构建、自检 229 项 / 0 失败、发布并部署到 `D:\WallpaperGuard\app`）；源码自 1.1.8 发布后**没有任何运行时改动**，只有文档（见 `CHANGELOG.md` 的 `[未发布]` 两条：git 落地、144 DPI 蓝线排查）。
+**注意：安装位进程现在没在跑**——2026-12-03 排查蓝线时探针脚本用了不带路径过滤的 `Get-Process WallpaperGuard | Stop-Process`，把真实实例（PID 25208）一起停了。需要时双击 `D:\WallpaperGuard\app\WallpaperGuard.exe`，或重新登录让自启动项拉起（自启动注册表项未被改动）。
 
 > 本文件是**当前状态快照 + 历史部署记录**。接手规矩以 `AGENTS.md` 为准、实时进度以 `PROGRESS.md` 为准；本文件回答"这东西现在是什么样、以前怎么演进、下次升级怎么走"。
 
@@ -83,7 +84,7 @@
 - **DSH 沙箱**：workspace-write 下 Bash 起不来（`MSYS requires internal named pipes`），任何 `dotnet` / `powershell` / 截图都要一次性 `sandbox_permissions:"danger-full-access"`；只读校验也可直接用 `run_code` 的 Node 文件 API（已用于读部署后的 dll 字符串）。
 - **覆盖安装位必须用户本人在聊天里授权**：`ask_user_question` 的选项不算，auto-mode 审核会拒。
 - **PowerShell 引号**：bash 双引号会吃掉 `$p` / `$env:`，一律写 ASCII-only `.ps1` 再 `-File`。
-- **文件占用**：publish / 构建前先停掉 `bin` 里跑着的实例，否则 `MSB3027/MSB3021`；停测试实例用 `.test-temp/stop-test-instance.ps1`（按路径过滤，避免误杀安装位）。
+- **文件占用**：publish / 构建前先停掉 `bin` 里跑着的实例，否则 `MSB3027/MSB3021`；停测试实例用 `.test-temp/stop-test-instance.ps1`（按路径过滤，避免误杀安装位）。**已踩过**：2026-12-03 的探针脚本写成 `Get-Process WallpaperGuard | Stop-Process`，把 `D:\WallpaperGuard\app` 的真实实例一起杀了——凡是要停进程，必须先过滤 `Path` 前缀。
 - **中文乱码**：bash 管道里 dotnet/PowerShell 输出是 GBK，判定只看计数与退出码，要看干净输出就重定向到文件再 `read`。
 - **截图**：必须 `SetProcessDPIAware()` 后 `PrintWindow`；截新构建前先停真实实例（单实例互斥量会让第二个进程只唤醒旧窗口后退出）。
 - **托盘 Win11 折叠面板**是 XAML 岛，`GetWindowRect` 返回 0x0 截不到；托盘验收靠读嵌入资源主色 + 日志里的状态切换。
@@ -97,7 +98,7 @@
 - **备份容量是按需全量扫描**：每次对账结束与每次备份成功后各遍历一次备份根，不做缓存/增量；备份目录很大时对账略慢。
 - **清理入口只到「打开备份目录」**：程序不代删任何备份。
 - **备份详情只占一行**：`AutoEllipsis` 省略，完整文案在 ToolTip / 气泡。
-- **150%（144 DPI）退出按钮左边框上段有 1px 系统强调色 `(0,95,184)`**：三路截图证实是真实渲染，代码里找不到出处，已知外观问题（`VERIFICATION.md` 13.5 节）。
+- **150%（144 DPI）退出按钮左上圆角有 1px 半透明蓝线**：2026-12-03 已专项排查一轮（`VERIFICATION.md` 第 17 节，10 组假设全部排除），确认是**叠加在自绘之上的系统层**且**随按钮移动**（左移 40px 时 x 1109 → 1069），根因未定位，已按约定停手降级为已知外观问题。首次发现记录见 `VERIFICATION.md` 13.5 节。**别再加临时探针或掩盖式补丁。**
 - 深色主题 / 高对比度未适配；无代码签名，SmartScreen 可能提示未知发布者。
 - 开机自启动注册表写入未进自动化（冒烟统一 `--skip-startup`），由代码审查与自检覆盖。
 - 真实 Steam 库只做过只读扫描，未执行任何写操作。
@@ -105,7 +106,7 @@
 ## 8. 后续建议
 
 1. 想要暂停态外观证据：手动点托盘「暂停监控 → 15 分钟」，再跑 `.test-temp/dpi-run.ps1` 截 96 / 144 两档。
-2. 下一批候选（见 `PROGRESS.md` 第 7 节）：深色模式、首次运行引导、144 DPI 蓝线、程序内删除旧备份。
+2. 下一批候选（见 `PROGRESS.md` 第 7 节，按价值排序）：**深色模式**（`UiTheme` 改为按主题取值，牵动 `RoundedPanel`/`StatusPill`/`Glyph` 自绘）→ **首次运行引导**（要先改 `PRD.md` 第 9 节「不做图形化配置编辑器」的范围，属需求决定）→ 程序内删除旧备份。144 DPI 蓝线本轮已挖过、优先级最低（若要继续，只剩 `RoundedButton.WndProc` 记消息 + `OnPaint` 返回后局部 `CopyFromScreen` 一条路）。
 3. 升级流程固定为：退出程序 → 用新 `dist\` **整目录**覆盖 `D:\WallpaperGuard\app`（不要只换 exe）→ 先整份备份旧目录为 `app.bak-vXXX` → 启动后核对 `FileVersion` 与日志 WARN/ERROR 计数。
 
 ## 9. 部署历史
