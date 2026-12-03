@@ -1,11 +1,11 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-03（v1.1.10 路径设置入口已完成、门禁通过、已 publish 到 `dist` 但**尚未部署**安装位）
+> 最后更新：2026-12-03 20:02（v1.1.10 路径设置入口已完成、门禁通过、已 publish 并**已部署**到安装位 `D:\WallpaperGuard\app`，运行中 PID 20256）
 
 ## 1. 一句话状态
 
-**v1.1.10 代码、自检、截图与 publish 已完成，待部署**：在 v1.1.9 首次运行引导之上加了**「路径设置」入口**——主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能随时重新打开同一个向导改 Steam 根目录 / 影子目录 / 备份目录；改动落在 `AppConfig.Clone()` 副本上，保存只写 `config.json`，界面提示「重启 WallpaperGuard 后生效」（刻意不做进程内热重载）。构建 0 警告 0 错误，**280 项自检全通过**（v1.1.9 为 264 项：`RunP0` 加 4 项 `Clone` 深拷贝、`RunP11` 加 12 项路径设置文案），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.10.0**（533,504 B，图标 32x32），**尚未部署到安装位**。144 DPI 那 1px 蓝线仍只有取证、未修。
+**v1.1.10 已完成并部署（2026-12-03 20:02）**：在 v1.1.9 首次运行引导之上加了**「路径设置」入口**——主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能随时重新打开同一个向导改 Steam 根目录 / 影子目录 / 备份目录；改动落在 `AppConfig.Clone()` 副本上，保存只写 `config.json`，界面提示「重启 WallpaperGuard 后生效」（刻意不做进程内热重载）。构建 0 警告 0 错误，**280 项自检全通过**（v1.1.9 为 264 项：`RunP0` 加 4 项 `Clone` 深拷贝、`RunP11` 加 12 项路径设置文案），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.10.0**（533,504 B，图标 32x32）；**20:02 已部署到安装位**（旧版 1.1.9.0 整份备份为 `app.bak-v119`，重启 PID 20256，日志 WARN/ERROR 0）。144 DPI 那 1px 蓝线仍只有取证、未修。
 
 **上一版（v1.1.9）回顾**：新增**首次运行引导**（App 的 `SetupWizardForm` + Core 的 `SetupProbe`）——首次启动时用注册表探测到的 Steam 位置预填「Steam 根目录 / 影子目录 / 备份目录」，三项都通过校验才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置。这替代了此前“手改 `%APPDATA%\WallpaperGuard\config.json`”的第一步，**其余配置项仍只走 config.json**。构建 0 警告 0 错误，**264 项自检全通过**（v1.1.8 为 229 项，新增 `RunP11` 首次运行引导探测 35 项）。**`dist` 已 publish 为 1.1.9.0**（2026-12-03 19:09，533,504 B，图标 32x32），并已按用户授权**部署到 `D:\WallpaperGuard\app`**（19:25，旧版备份 `app.bak-v118`，重启后日志走完「对账中 → 监控中」，无 WARN/ERROR）。144 DPI 那 1px 蓝线仍只有取证、未修。
 
@@ -17,7 +17,7 @@
 | exe | `dist\WallpaperGuard.exe` = **v1.1.10.0**（533,504 B，2026-12-03 19:57 publish；ProductVersion `1.1.10+164f98d…`） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`AA01B3AA0E1F9E01`**、`WallpaperGuard.Core.dll` **`D2E5609FF9A5A9F6`**（v1.1.10 产物）；v1.1.9 为 `807243C9BC1244D4` / `4259E93422E00F8E` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.9.0**，2026-12-03 19:25 部署，**1.1.10 尚未部署**；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.10.0**，2026-12-03 20:02 部署；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
@@ -35,7 +35,8 @@
 | 路径设置窗体 96 DPI | 外框 **798x587**，标题 `WallpaperGuard 路径设置`，头部「路径设置 / 硬链接影子 · 自动备份 · 状态监控」，底部 `重新检测 / 取消 / 保存`（保存为主色），`.test-temp/v1110-wizard-96.png` |
 | 路径设置窗体 144 DPI | 外框 **1109x802**（系数 1.399），三字段与按钮同步放大、右对齐，`.test-temp/v1110-wizard-144.png` |
 | 发布（v1.1.10） | **已完成**（2026-12-03 19:57）：`dist\WallpaperGuard.exe` FileVersion **1.1.10.0**、533,504 B、`ExtractAssociatedIcon` 32x32 |
-| 部署（v1.1.10） | **未做**：等用户在聊天里明确授权「部署」后再覆盖 `D:\WallpaperGuard\app` |
+| 真实安装位复核（v1.1.10） | **已完成**（2026-12-03 20:05，PID 20256 实机）：主界面 1143x897、7 按钮同行（含「路径设置」，x=907 中心）；点开「路径设置」→ 窗体 993x722、标题 `WallpaperGuard 路径设置`、三路径按真实 `config.json` 预填（`D:\steam` / `D:\WallpaperGuard\shadow` / `...\myprojects`）、底部提示「已检测到工坊内容 1085 个作品」；点「取消」后日志记 `已取消路径设置，配置未改动。`，`config.json` 修改时间仍为 2026-12-01 21:17:15（未被改写）。截图 `.test-temp/v1110-real-main2.png`、`.test-temp/v1110-real-settings.png` |
+| 部署（v1.1.10） | **已完成**（2026-12-03 20:02，用户授权 m01140）：`app.bak-v119` 备份 1.1.9.0（7 文件）→ 覆盖为 1.1.10.0（533,504 B，dll `AA01B3AA0E1F9E01` / Core `D2E5609FF9A5A9F6`，图标 32x32）→ 重启 PID **20256**，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色（运行中）」，WARN/ERROR **0**（`.test-temp/deploy-v1110.log`） |
 | 构建（App + SelfTest，v1.1.9） | 0 警告 0 错误（2026-12-03 实测，App 2.89s、SelfTest 1.66s） |
 | 自检 `--phase all`（v1.1.9） | **264 项 / 失败 0 / 退出码 0**（v1.1.8 为 229 项；新增 `RunP11` 首次运行引导探测 35 项，覆盖三路径校验码、推荐路径、文案纯函数） |
 | 引导向导 96 DPI | 客户区 780x540、外框 798x587；三个字段 + 提示行 + 底部按钮全部在框内、无裁剪（`.test-temp/wizard-96.print.png`） |
@@ -55,7 +56,7 @@
 | 托盘三态 | 绿 `(94,231,137)→(9,194,97)`、灰 `(148,155,165)`、黑 `(0,0,0)`（本轮未改） |
 | 部署 | **已覆盖安装位**（用户 m01300「部署」授权，脚本 `.test-temp/deploy-v118.ps1`）：安装位现为 **1.1.8.0**（exe `88EECF8E8EDF74FC` / dll `0AA485C93AAE28D4`），部署时 PID **25208**，启动日志 155 行、WARN/ERROR **0**；旧版备份 `app.bak-v117` |
 | 12-03 蓝线排查回滚后复测 | 构建 0 警告 0 错误；`--phase all` **229 项 / 0 失败 / 退出码 0**；`grep -rn "WG_DEBUG" src/` 无命中、`git diff` 为空（记录于 `CHANGELOG.md` 的 `## [未发布] — 2026-12-03`；本轮只做文档同步，未重跑） |
-| 安装位进程 | **正在运行 v1.1.8.0**（PID 30704，2026-12-03 截图脚本结束时重启，`--minimized` 托盘常驻）。注意：12-03 排查时曾因不带路径过滤的 `Get-Process WallpaperGuard \| Stop-Process` 误停过真实实例，截图脚本现在改为按路径或只停自己起的进程 |
+| 安装位进程 | **正在运行 v1.1.10.0**（PID 20256，2026-12-03 20:02 部署后以 `--minimized` 启动，托盘常驻）。上一行 v1.1.8.0（PID 30704）是 12-03 截图脚本重启的旧实例，已被本次部署替换。注意：12-03 排查时曾因不带路径过滤的 `Get-Process WallpaperGuard \| Stop-Process` 误停过真实实例，截图脚本现在改为按路径或只停自己起的进程 |
 
 ## 4. 快速定位表（想改 X → 去哪）
 

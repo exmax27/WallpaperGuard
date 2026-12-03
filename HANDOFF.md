@@ -1,8 +1,8 @@
 # WallpaperGuard 交接说明（v1.1.10）
 
-日期：2026-12-03 20:00（v1.1.10 已构建、自检 280 项 / 0 失败、96/144 截图复核、publish 到 `dist\`；**尚未部署安装位**）
+日期：2026-12-03 20:05（v1.1.10 已构建、自检 280 项 / 0 失败、96/144 截图复核、publish 并**已部署到安装位**）
 工作区：`D:\Work place\DSH\wallpaper`
-状态：**`dist` 里是 v1.1.10.0**（2026-12-03 19:57 publish，533,504 B，图标 32x32）；**安装位 `D:\WallpaperGuard\app` 仍是 v1.1.9.0**（19:25 部署），且**当前正在运行**（v1.1.9.0，托盘常驻）。要升到 1.1.10，需用户在聊天里明确说「部署」，再按第 8 节第 3 条的流程覆盖。
+状态：**`dist` 与安装位 `D:\WallpaperGuard\app` 都是 v1.1.10.0**（dist 19:57 publish，533,504 B，图标 32x32；安装位 20:02 覆盖，旧版 1.1.9.0 已整份备份为 `D:\WallpaperGuard\app.bak-v119`）。安装位**当前正在运行**（PID 20256，托盘常驻，日志 WARN/ERROR 0）。
 
 > 本文件是**当前状态快照 + 历史部署记录**。接手规矩以 `AGENTS.md` 为准、实时进度以 `PROGRESS.md` 为准；本文件回答"这东西现在是什么样、以前怎么演进、下次升级怎么走"。
 
@@ -34,7 +34,7 @@
 | 1.1.7 | 暂停监控（`Pause`/`Resume`/`EndPauseAsync`、`Phase="已暂停"`、托盘入口），190 → 217 项 |
 | 1.1.8 | 备份容量统计（`BackupInventory.Scan`、路径行标题、托盘只读项），217 → 229 项 |
 | 1.1.9 | 首次运行引导（`SetupProbe` + `SetupWizardForm` + `--setup`/`--no-wizard`），229 → 264 项；已部署 |
-| 1.1.10 | 路径设置入口（`SetupWizardForm` 双模式、`AppConfig.Clone`、主界面第 7 按钮、托盘菜单项），264 → 280 项；**已 publish，未部署** |
+| 1.1.10 | 路径设置入口（`SetupWizardForm` 双模式、`AppConfig.Clone`、主界面第 7 按钮、托盘菜单项），264 → 280 项；已 publish 并**已部署**（20:02） |
 
 ## 3. 运行方式
 
@@ -116,7 +116,7 @@
 
 ## 8. 后续建议
 
-1. **部署 1.1.10**：等用户明确说「部署」，再按第 3 条流程覆盖安装位；部署后核对 `FileVersion 1.1.10.0` 与日志 WARN/ERROR 计数，并顺手点一次主界面「路径设置」与托盘「路径设置…」确认入口在真实配置上可用。
+1. ~~部署 1.1.10~~（2026-12-03 20:02 已完成）：备份 `app.bak-v119` → 覆盖 → 重启 PID 20256，`FileVersion 1.1.10.0`、dll `AA01B3AA0E1F9E01`、Core `D2E5609FF9A5A9F6`、图标 32x32，日志 WARN/ERROR 0。**下一步建议**：手动点一次主界面「路径设置」与托盘「路径设置…」，确认在真实 `%APPDATA%\WallpaperGuard\config.json` 上能读能存（自动化截图脚本只覆盖了空配置场景）。
 2. 下一批候选（见 `PROGRESS.md` 第 7 节）：**深色模式**（`UiTheme` 改为按主题取值，牵动 `RoundedPanel`/`StatusPill`/`Glyph` 自绘）→ **程序内删除旧备份**（要设计回收站语义，删错不可恢复）。144 DPI 蓝线优先级最低（若要继续，只剩 `RoundedButton.WndProc` 记消息 + `OnPaint` 返回后局部 `CopyFromScreen` 一条路）。
 3. 升级流程固定为：退出程序（`Stop-Process` 后要循环 `Kill()` + `WaitForExit` + `Start-Sleep`，实测 `Stop-Process -Force` 后进程仍可能存活数秒）→ 先整份备份旧目录为 `app.bak-vXXX` → 用新 `dist\` **整目录**覆盖 `D:\WallpaperGuard\app`（不要只换 exe）→ 以 `--minimized` 重启 → 核对 `FileVersion` 与日志 WARN/ERROR 计数。
 
@@ -130,8 +130,8 @@
 | 2026-12-02 22:04 | 1.1.7 | 部署前整份备份为 `app.bak-v114`（1.1.4）；日志 148 行、WARN/ERROR 0 |
 | 2026-12-02 22:29 | 1.1.8 | 用户 m01300「部署」授权；旧版备份 `app.bak-v117`；`FileVersion 1.1.8.0`、exe `88EECF8E8EDF74FC`、dll `0AA485C93AAE28D4`；PID 25208；日志 155 行、WARN/ERROR 0 |
 | 2026-12-03 19:25 | 1.1.9 | 用户 m00738「部署」授权；旧版备份 `app.bak-v118`（1.1.8.0）；覆盖后 `FileVersion 1.1.9.0`、dll `807243C9BC1244D4`、Core `4259E93422E00F8E`；重启 PID 23636，日志 19:25:50 走完「对账中 → 监控中」，WARN/ERROR 0 |
-| — | 1.1.10 | **未部署**：`dist` 已为 1.1.10.0（19:57），安装位仍是 1.1.9.0 |
+| 2026-12-03 20:02 | 1.1.10 | 用户 m01140「部署」授权；旧版备份 `app.bak-v119`（1.1.9.0，7 文件）；覆盖后 `FileVersion 1.1.10.0`、exe 533,504 B、dll `AA01B3AA0E1F9E01`、Core `D2E5609FF9A5A9F6`、图标 32x32；重启 PID **20256**，日志 113 行、WARN/ERROR 0，走完「未启动 → 启动对账 → 对账中 → 监控中」 |
 
 - v1.1.5 / v1.1.6 从未单独部署，其内容已包含在后继版本的二进制里。
-- 回滚：把 `D:\WallpaperGuard\app.bak-v118`（1.1.8）或 `app.bak-v117`（1.1.7）、`app.bak-v114`（1.1.4）整目录复制回 `app`。
+- 回滚：把 `D:\WallpaperGuard\app.bak-v119`（1.1.9）或 `app.bak-v118`（1.1.8）、`app.bak-v117`（1.1.7）、`app.bak-v114`（1.1.4）整目录复制回 `app`。
 - 自启动项当前为 `"D:\WallpaperGuard\app\WallpaperGuard.exe" --minimized`。

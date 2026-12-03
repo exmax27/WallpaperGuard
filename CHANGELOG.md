@@ -27,7 +27,8 @@
 - 主界面 96 DPI 918x727（`.test-temp/v1110-main-96.png`）、144 DPI 1277x998（`.test-temp/v1110-main-144.png`）：7 按钮同排、无裁剪、页脚对齐。
 - 路径设置窗体 96 DPI 798x587（`.test-temp/v1110-wizard-96.png`）、144 DPI 1109x802（`.test-temp/v1110-wizard-144.png`）：标题为 `WallpaperGuard 路径设置`，按钮为 `重新检测 / 取消 / 保存`，说明行含「保存后请重启 WallpaperGuard」。
 - **已 publish**（2026-12-03 19:57）：`dist\WallpaperGuard.exe` = FileVersion **1.1.10.0**、533,504 B、`ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `AA01B3AA0E1F9E01`、`WallpaperGuard.Core.dll` `D2E5609FF9A5A9F6`。
-- **未部署**：安装位仍是 1.1.9.0，等用户在聊天里明确授权。
+- **真实安装位复核**（2026-12-03 20:05）：在 PID 20256 上点开主界面第 7 个按钮，路径设置窗体按真实 `config.json` 预填三条路径并显示「已检测到工坊内容 1085 个作品」，点「取消」后日志 `已取消路径设置，配置未改动。`、`config.json` mtime 未变——首次运行之外的第二条入口在真实数据上确认可用。
+- **已部署**（2026-12-03 20:02，用户 m01140「部署」）：脚本 `.test-temp/deploy-v1110.ps1` 先循环 `Kill()`+`WaitForExit` 确认清零（`ALIVE_AFTER_STOP=0`）→ 把 1.1.9.0 安装目录整份备份到 `D:\WallpaperGuard\app.bak-v119`（7 文件）→ 覆盖为 1.1.10.0（533,504 B，dll `AA01B3AA0E1F9E01` / Core `D2E5609FF9A5A9F6`，`ExtractAssociatedIcon` 32x32）→ 以 `--minimized` 重启（PID 20256），日志 `20:02:38` 走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色（运行中）」，**WARN/ERROR 0 条**。回滚：把 `app.bak-v119` 整目录复制回 `app`。
 
 ## [1.1.9] — 2026-12-03
 
