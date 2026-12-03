@@ -711,6 +711,8 @@ v1.1.8 起程序只显示备份占用并「打开备份目录」，删除要用�
 
 截图：`.test-temp/v1112-main-96.png`、`v1112-main-144.png`、`v1112-clean-96.png`、`v1112-clean-144.png`。两档运行日志 `WARN|ERROR` 计数均为 **0**。
 
+部署后又用 UIA 对**安装位**这份构建做了一次只读复核（`.test-temp/v1112-deploy-verify.ps1`，隔离配置，不点任何删除按钮）：外框 **918x727** 与本地一致；备份目录行两个按钮 `清理 rect=1188,619 84x36`、`打开 rect=1280,619 84x36`——两者相差 92（= 84 宽 + 8 间隔），**与 96 DPI 设计值完全吻合**，操作栏仍是 7 个按钮同一行（`路径设置` 到 x=1220 为止，未换行）；`HAS_CLEAN_BUTTON=True`，日志 WARN/ERROR 0。
+
 ### 19.5 发布
 
 `dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist`（publish 前用 `.test-temp/stop-test-instance.ps1` 只停仓库内实例，**没碰** `D:\WallpaperGuard\app` 的真实进程）：
@@ -722,10 +724,11 @@ v1.1.8 起程序只显示备份占用并「打开备份目录」，删除要用�
 | `ExtractAssociatedIcon` | 32x32 |
 | `WallpaperGuard.dll` SHA256 前 16 位 | `7FC9F88FE4E7EDF2` |
 | `WallpaperGuard.Core.dll` SHA256 前 16 位 | `62CE11C16C9C6A7B` |
+| 部署 | `D:\WallpaperGuard\app` = **1.1.12.0**，PID 36132，`app.bak-v1111` 保留 1.1.11.0 |
 
 ### 19.6 未做 / 边界
 
-- **未部署**：`D:\WallpaperGuard\app` 仍是 1.1.11.0（运行中 PID 18052），覆盖需用户在聊天里明确授权，届时先整份备份为 `app.bak-v1115`…（按既有命名 `app.bak-v1111`）。
+- **已部署**（2026-12-03 21:48，用户 m00687「部署」授权，脚本 `.test-temp/deploy-v1112.ps1`）：停 PID 18052 → 旧版 1.1.11.0 整份备份为 `app.bak-v1111`（7 文件）→ 覆盖为 1.1.12.0 → `--minimized` 重启 **PID 36132**，日志 `21:48:37` 起「未启动 → 启动对账 → 对账中 → 监控中 → 绿色（运行中）」，WARN/ERROR **0**。
 - 本轮**没有真的删除任何真实备份**：SelfTest 用 `FakeRecycler` + `.test-temp` 隔离目录；界面回归只做到「打开清理窗口、看列表与按钮状态」，没点「移入回收站」（避免弹真实回收站确认）。
 - 长路径：`SHFileOperation` 不认 `\\?\` 前缀，所以清理只支持常规绝对路径；备份根若超过 `MAX_PATH` 会由回收站调用返回错误码，程序报错收手，不会改用永久删除。
 

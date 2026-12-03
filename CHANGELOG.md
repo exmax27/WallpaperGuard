@@ -33,7 +33,7 @@
 - 主界面 96 DPI 918x727（`.test-temp/v1112-main-96.png`）：操作栏仍 7 按钮同行，「清理」x=707 w=84 与「打开」x=799 同在备份目录行、不换行；144 DPI 1277x998（`.test-temp/v1112-main-144.png`）同步放大无裁剪。
 - 清理窗口 96 DPI 778x587（`.test-temp/v1112-clean-96.png`）、144 DPI 1081x802（`.test-temp/v1112-clean-144.png`）：列表两行、底部四按钮、未勾选时「移入回收站」禁用、说明文字两行完整。
 - **已 publish**（2026-12-03 21:38）：`dist\WallpaperGuard.exe` = FileVersion **1.1.12.0**、533,504 B、`ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `7FC9F88FE4E7EDF2`、`WallpaperGuard.Core.dll` `62CE11C16C9C6A7B`。
-- **未部署**：安装位仍是 1.1.11.0（PID 18052），覆盖 `D:\WallpaperGuard\app` 等用户明确授权。
+- **已部署**（2026-12-03 21:48，用户 m00687「部署」授权）：旧版 1.1.11.0 整份备份为 `app.bak-v1111` → 覆盖 `D:\WallpaperGuard\app` 为 1.1.12.0 → `--minimized` 重启（PID 36132），日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**。
 - **本轮修掉两个只有真机点得出来的缺陷**：① 点「清理」直接 `NullReferenceException`——`ListView.ItemChecked` 在 `LoadItems()` 的 `Items.Add` 期间重入 `CheckedItems()`，集合正在变动；用 `_loading` 标志挡住并改成 `foreach (ListViewItem? row in _list.Items)`。② 说明文字被 `AutoEllipsis` 压成一行截断；改成 `AutoEllipsis = false`、行高 `Px(46)` → `Px(56)`。两者都是纯静态自检覆盖不到的部分，说明 UI 改动必须真机点一遍。
 
 ## [1.1.11] — 2026-12-03
