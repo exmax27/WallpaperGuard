@@ -490,16 +490,18 @@ internal sealed class GlyphBadge : Control
     }
 }
 
-/// <summary>数据位置行：小标题在上、完整路径在下，右侧跟一个“打开”按钮。</summary>
+/// <summary>数据位置行：小标题在上、完整路径在下，右侧跟一个“打开”按钮（可选再加一个次级按钮）。</summary>
 internal sealed class PathRow : Control
 {
     private readonly RoundedButton _open;
+    private readonly RoundedButton? _action;
     private readonly ToolTip _tip;
     private readonly bool _last;
     private readonly Font _captionFont;
     private readonly Font _valueFont;
 
-    public PathRow(string caption, string value, bool last)
+    /// <param name="actionText">次级按钮文案（放在“打开”左侧）；null 表示只有“打开”。</param>
+    public PathRow(string caption, string value, bool last, string? actionText = null)
     {
         SetStyle(
             ControlStyles.UserPaint |
@@ -528,6 +530,19 @@ internal sealed class PathRow : Control
         _open.TabIndex = 0;
         _open.Click += (_, _) => OpenRequested?.Invoke();
         Controls.Add(_open);
+
+        if (!string.IsNullOrEmpty(actionText))
+        {
+            // 次级按钮与“打开”同尺寸同字号，靠左一格；行高与布局都不变。
+            _action = UiTheme.Button(actionText);
+            _action.AutoSize = false;
+            _action.Size = UiScale.Size(62, 28);
+            _action.Font = UiTheme.Font(8.5f);
+            _action.Margin = new Padding(0);
+            _action.TabIndex = 1;
+            _action.Click += (_, _) => ActionRequested?.Invoke();
+            Controls.Add(_action);
+        }
     }
 
     private string _caption = string.Empty;
@@ -550,17 +565,30 @@ internal sealed class PathRow : Control
 
     public event Action? OpenRequested;
 
+    /// <summary>次级按钮被点击（只有传了 actionText 才会触发）。</summary>
+    public event Action? ActionRequested;
+
     /// <summary>更新悬停提示（路径或容量明细），由外部状态刷新驱动。</summary>
     public void SetHint(string text) => _tip.SetToolTip(this, text);
 
     private int BlockHeight => Math.Max(_captionFont.Height + _valueFont.Height, UiScale.Px(36));
 
+    /// <summary>按钮占用的总宽度（含本行与按钮之间的空隙）：文字区与分隔线都要让开它。</summary>
+    private int TrailingWidth =>
+        _open.Width + (_action == null ? 0 : _action.Width + UiScale.Px(8));
+
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        _open.Location = new Point(
-            Math.Max(0, ClientSize.Width - _open.Width),
-            Math.Max(0, (ClientSize.Height - _open.Height) / 2));
+        var y = Math.Max(0, (ClientSize.Height - _open.Height) / 2);
+        _open.Location = new Point(Math.Max(0, ClientSize.Width - _open.Width), y);
+
+        if (_action != null)
+        {
+            _action.Location = new Point(
+                Math.Max(0, ClientSize.Width - _open.Width - UiScale.Px(8) - _action.Width),
+                y);
+        }
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -572,7 +600,8 @@ internal sealed class PathRow : Control
     {
         var graphics = e.Graphics;
         var gap = UiScale.Px(16);
-        var textWidth = Math.Max(UiScale.Px(20), ClientSize.Width - _open.Width - gap);
+        var trailing = TrailingWidth;
+        var textWidth = Math.Max(UiScale.Px(20), ClientSize.Width - trailing - gap);
         var block = BlockHeight;
         var top = Math.Max(0, (ClientSize.Height - block) / 2);
 
@@ -595,7 +624,7 @@ internal sealed class PathRow : Control
         if (!_last)
         {
             using var pen = new Pen(UiTheme.Border);
-            graphics.DrawLine(pen, 0, ClientSize.Height - 1, ClientSize.Width - _open.Width - gap, ClientSize.Height - 1);
+            graphics.DrawLine(pen, 0, ClientSize.Height - 1, ClientSize.Width - trailing - gap, ClientSize.Height - 1);
         }
     }
 

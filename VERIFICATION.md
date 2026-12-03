@@ -658,3 +658,74 @@ v1.1.8 基线是 229 项，v1.1.9 新增 `RunP11`(908) 的 35 项：假 Steam �
 - 本轮只到「构建 + 自检 + 双 DPI 截图」，`dist` 与 `D:\WallpaperGuard\app` 仍是 v1.1.8；部署需用户明确授权，并按既有流程先备份为 `app.bak-v118`。
 - 向导不做路径存在性之外的检查（比如 Steam 是否在运行、库是否为空），这些由启动后的对账与状态栏负责。
 - `--no-wizard` 只在「想跳过引导但仍要默认配置」时有意义；已有配置时它天然无作用。
+
+---
+
+## 19. v1.1.12 程序内清理旧备份（2026-12-03）
+
+### 19.1 做了什么
+
+v1.1.8 起程序只显示备份占用并「打开备份目录」，删除要用户自己去资源管理器做。本节记录把它做进程序后的验证：删除**只送 Windows 回收站**，路径三重校验，失败不降级为永久删除。
+
+| 文件 | 角色 |
+|---|---|
+| `src/WallpaperGuard.Core/BackupCleaner.cs` | 新增。`BackupItem`(7) / `CleanupResult`(13) / `RecycleResult`(31) / `IRecycler`(37) / `ShellRecycler`(43) / `BackupCleaner.List`(98) / `BackupCleaner.Recycle`(152) |
+| `src/WallpaperGuard.Core/NativeMethods.cs` | 新增 `SHFileOperationW` + `SHFileOpStruct` + 六个 FOF 常量 |
+| `src/WallpaperGuard.Core/GuardEngine.cs` | 构造参数 `IRecycler? recycler = null`；`ListBackups`(377) / `CleanupBackupsAsync`(384)，与对账共用 `_reconcileGate` |
+| `src/WallpaperGuard.Core/DashboardText.cs` | 295-400：清理窗口全部文案与 `CleanupSummary`/`CleanupSelection`/`CleanupConfirm`/`CleanupResultText` 纯函数 |
+| `src/WallpaperGuard.App/CleanupForm.cs` | 新增窗口（397 行）：四列多选列表 + 全选/刷新/取消/移入回收站 |
+| `src/WallpaperGuard.App/UiControls.cs` | `PathRow` 新增 `actionText` 参数与 `ActionRequested`(569) / `TrailingWidth`(577) |
+| `src/WallpaperGuard.App/DashboardForm.cs` | 备份目录行挂「清理」按钮（474-475）、`OpenCleanup`(784) |
+| `src/WallpaperGuard.App/TrayContext.cs` | `CleanupRequested`(32) + 菜单项「清理旧备份…」(64)；`Program.cs:61` 接线 |
+
+### 19.2 构建与自检
+
+| 门禁 | 命令 | 结果 |
+|---|---|---|
+| Core 构建 | `dotnet build src/WallpaperGuard.Core/WallpaperGuard.Core.csproj -c Release` | 0 警告 0 错误 |
+| App 构建 | `dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release` | 0 警告 0 错误 |
+| SelfTest 构建 | `dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release` | 0 警告 0 错误 |
+| 全量自检 | `dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all` | **检查 378 项，失败 0 项，退出码 0**（v1.1.11 为 333 项，新增 `RunP13` 45 项） |
+
+`RunP13`(1171) + `FakeRecycler`(1299) 覆盖：清理窗口 9 条文案互不相同；`CleanupResultText` 四种结局（成功 / 部分失败 / 取消 / 演练）各自的确切句子与 `Ok` 真假；`BackupCleaner.List` 只把能 `uint.TryParse` 的子目录算作备份、按 `ModifiedUtc` 倒序、目录不存在时返回空列表；`Recycle` 在 `dryRun` 下**不删目录**但把目标列进 `Recycled`；不存在的 id 只进 `Skipped` 且 `Ok` 仍为真；回收站失败时目录原样保留、`Error` 原样带回、`Failed` 含全部目标；成功路径只把勾选的目录交给回收站；`GuardEngine.ListBackups` / `CleanupBackupsAsync` 端到端，清理后 `Status.BackupUsage.Items == 0`。
+
+### 19.3 真实界面回归（本轮发现并修掉两个缺陷）
+
+静态自检覆盖不到窗体行为，所以用隔离配置（`--config .test-temp/...`，**不碰真实备份目录**）真机点了一遍：
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 点「清理」直接 `System.NullReferenceException` | 堆栈 `CleanupForm.CheckedItems() line 255 ← UpdateSummary() line 267 ← <BuildList>b__20_0 line 164 ← ListView.OnItemChecked`：`ItemChecked` 在 `LoadItems()` 的 `Items.Add` 期间重入，集合正在变动 | 加 `_loading` 标志，`LoadItems()` 期间不刷摘要；`CheckedItems()` 改 `foreach (ListViewItem? row in _list.Items)` |
+| 说明文字被压成一行截断（96 DPI 只显示到「随…」） | `AutoEllipsis = true` + 行高 `UiScale.Px(46)` 装不下两行 | `AutoEllipsis = false`，行高 `Px(56)`，Margin 上边距 10 → 8；UIA 实测文本高 48(96) / 67(144)，两行完整 |
+
+修好后这两条都复测通过。定位手段：`Application.ThreadException` 写日志（默认崩溃弹窗只有「Object reference not set to an instance of an object.」，不带堆栈）。
+
+### 19.4 双 DPI 截图复核（脚本 `.test-temp/v1112-capture.ps1`）
+
+| 界面 | DPI | 外框 | 结论 |
+|---|---|---:|---|
+| 主界面 | 96 | 918x727 | 操作栏仍 7 按钮同行（x 55…739，右边界 830 < 900）；备份目录行「清理」x=707 w=84 与「打开」x=799 同排，未换行、未溢出 |
+| 主界面 | 144 | 1277x998 | 7 按钮 x 65…971；「清理」x=979 w=117、「打开」x=1107；四行路径 + 页脚对齐无裁剪 |
+| 清理窗口 | 96 | 778x587 | 客户区 760x540；列表两行（701 / 700，各 2 文件 33 B）；底部 `全选 462 / 刷新列表 556 / 取消 657 / 移入回收站 751`；未勾选时「移入回收站」`Enabled = False`；说明两行完整 |
+| 清理窗口 | 144 | 1081x802 | 系数 1.399；按钮 `643 / 774 / 908 / 1039`，同步放大、右对齐、无裁剪 |
+
+截图：`.test-temp/v1112-main-96.png`、`v1112-main-144.png`、`v1112-clean-96.png`、`v1112-clean-144.png`。两档运行日志 `WARN|ERROR` 计数均为 **0**。
+
+### 19.5 发布
+
+`dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist`（publish 前用 `.test-temp/stop-test-instance.ps1` 只停仓库内实例，**没碰** `D:\WallpaperGuard\app` 的真实进程）：
+
+| 项 | 值 |
+|---|---|
+| FileVersion / ProductVersion | **1.1.12.0** / `1.1.12+815a4755…` |
+| 体积 | 533,504 B |
+| `ExtractAssociatedIcon` | 32x32 |
+| `WallpaperGuard.dll` SHA256 前 16 位 | `7FC9F88FE4E7EDF2` |
+| `WallpaperGuard.Core.dll` SHA256 前 16 位 | `62CE11C16C9C6A7B` |
+
+### 19.6 未做 / 边界
+
+- **未部署**：`D:\WallpaperGuard\app` 仍是 1.1.11.0（运行中 PID 18052），覆盖需用户在聊天里明确授权，届时先整份备份为 `app.bak-v1115`…（按既有命名 `app.bak-v1111`）。
+- 本轮**没有真的删除任何真实备份**：SelfTest 用 `FakeRecycler` + `.test-temp` 隔离目录；界面回归只做到「打开清理窗口、看列表与按钮状态」，没点「移入回收站」（避免弹真实回收站确认）。
+- 长路径：`SHFileOperation` 不认 `\\?\` 前缀，所以清理只支持常规绝对路径；备份根若超过 `MAX_PATH` 会由回收站调用返回错误码，程序报错收手，不会改用永久删除。
+

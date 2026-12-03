@@ -28,6 +28,9 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>托盘「路径设置」：主界面负责弹向导，这里只转发请求。</summary>
     public event Action? PathSettingsRequested;
 
+    /// <summary>托盘「清理旧备份」：主界面负责弹清理窗口，这里只转发请求。</summary>
+    public event Action? CleanupRequested;
+
     public TrayContext(NotifyIcon icon, GuardEngine engine, AppConfig config, string configPath, Logger log)
     {
         _icon = icon;
@@ -58,6 +61,7 @@ internal sealed class TrayContext : ApplicationContext
         _menu.Items.Add(_diskItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("打开备份目录", null, (_, _) => OpenDirectory(_config.BackupRoot)));
+        _menu.Items.Add(new ToolStripMenuItem(DashboardText.CleanupMenuText, null, (_, _) => CleanupRequested?.Invoke()));
         _menu.Items.Add(new ToolStripMenuItem("打开影子目录", null, (_, _) => OpenDirectory(_config.ShadowRoot)));
         _menu.Items.Add(new ToolStripMenuItem("打开日志", null, (_, _) => OpenPath(_engine.LogFilePath, false)));
         _menu.Items.Add(new ToolStripMenuItem("打开配置", null, (_, _) => OpenPath(_configPath, true)));

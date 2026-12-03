@@ -51,6 +51,8 @@ internal static class Program
             RunP11();
         if (phase is "all" or "p12")
             RunP12();
+        if (phase is "all" or "p13")
+            RunP13();
 
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
@@ -1163,6 +1165,156 @@ private static void RunP9()
         finally
         {
             Cleanup(root);
+        }
+    }
+
+    private static void RunP13()
+    {
+        Section("P13 清理旧备份（回收站）");
+
+        // ---- 文案 ----
+        Check(DashboardText.CleanupWindowTitle.Length > 0, "清理窗口有标题");
+        Check(DashboardText.CleanupIntro.Contains("回收站", StringComparison.Ordinal), "说明里强调回收站");
+        Check(DashboardText.CleanupIntro.Contains("影子", StringComparison.Ordinal), "说明里说清不动影子");
+        Check(
+            !string.Equals(DashboardText.SettingsWindowTitle, DashboardText.CleanupWindowTitle, StringComparison.Ordinal),
+            "清理窗口标题与路径设置不同");
+        Equal("备份目录里还没有可清理的备份", DashboardText.CleanupSummary(0, 0), "空列表文案");
+        Equal("共 3 张 · 1.5 KB", DashboardText.CleanupSummary(3, 1536), "列表计数带上占用");
+        Equal("未选择任何备份", DashboardText.CleanupSelection(0, 0), "未选择文案");
+        Equal("已选 2 张 · 2 KB", DashboardText.CleanupSelection(2, 2048), "勾选计数带上占用");
+        Check(DashboardText.CleanupConfirm(2, 2048).Contains("回收站", StringComparison.Ordinal), "确认框说明去向");
+        Check(DashboardText.CleanupConfirm(2, 2048).Contains("还原", StringComparison.Ordinal), "确认框说明可还原");
+
+        var dry = new CleanupResult(3, new uint[] { 1, 2 }, Array.Empty<uint>(), Array.Empty<uint>(), 2048, false, true, null);
+        Equal("演练中：2 张备份（2 KB）没有实际删除。", DashboardText.CleanupResultText(dry), "演练结果文案");
+
+        var done = new CleanupResult(2, new uint[] { 1, 2 }, Array.Empty<uint>(), Array.Empty<uint>(), 2048, false, false, null);
+        Equal("已把 2 张备份（2 KB）移入回收站。", DashboardText.CleanupResultText(done), "成功结果文案");
+
+        var partial = new CleanupResult(3, new uint[] { 1 }, Array.Empty<uint>(), new uint[] { 2 }, 1024, false, false, null);
+        Check(DashboardText.CleanupResultText(partial).Contains("没清理成功", StringComparison.Ordinal), "部分失败要说清");
+        Check(done.Ok, "全部成功的 Ok 为真");
+        Check(!partial.Ok, "有失败时 Ok 为假");
+
+        var aborted = new CleanupResult(2, Array.Empty<uint>(), Array.Empty<uint>(), new uint[] { 1, 2 }, 0, true, false, "已取消");
+        Equal("已取消，没有清理任何备份。", DashboardText.CleanupResultText(aborted), "取消文案");
+        Check(!aborted.Ok, "取消时 Ok 为假");
+
+        var root = NewTemp();
+        try
+        {
+            var backup = Path.Combine(root, "backup");
+            Directory.CreateDirectory(backup);
+
+            // 101：两个文件；102：一个文件；非数字目录、临时目录、普通文件都不算备份。
+            var b101 = Path.Combine(backup, "101");
+            Directory.CreateDirectory(b101);
+            File.WriteAllText(Path.Combine(b101, "wallpaper.png"), "v1-101");
+            File.WriteAllText(Path.Combine(b101, "project.json"), "{\"title\":\"item 101\"}");
+            var b102 = Path.Combine(backup, "102");
+            Directory.CreateDirectory(b102);
+            File.WriteAllText(Path.Combine(b102, "wallpaper.png"), "v1-102");
+            Directory.CreateDirectory(Path.Combine(backup, ".103.copying-abc"));
+            Directory.CreateDirectory(Path.Combine(backup, "notanid"));
+            File.WriteAllText(Path.Combine(backup, "readme.txt"), "x");
+
+            Directory.SetLastWriteTimeUtc(b101, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            Directory.SetLastWriteTimeUtc(b102, new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc));
+
+            var items = BackupCleaner.List(backup);
+            Equal(2, items.Count, "只把数字目录算作备份");
+            Equal(102u, items[0].Id, "列表按最后修改时间倒序");
+            Equal(1, items[0].Files, "102 的文件数");
+            Equal(2, items[1].Files, "101 的文件数");
+            Check(items[1].Bytes > 0, "测到字节数");
+            Equal(0, BackupCleaner.List(Path.Combine(root, "missing")).Count, "目录不存在返回空列表");
+
+            // 演练：列出但绝不删。
+            var dryRun = BackupCleaner.Recycle(backup, new uint[] { 101, 102 }, new FakeRecycler(), dryRun: true);
+            Check(dryRun.DryRun, "演练模式被标出");
+            Equal(2, dryRun.Recycled.Count, "演练列出将清理的张数");
+            Check(Directory.Exists(b101) && Directory.Exists(b102), "演练没有删掉任何目录");
+
+            // 请求了不存在的 id：跳过，不算失败。
+            var skippedOnly = BackupCleaner.Recycle(backup, new uint[] { 999 }, new FakeRecycler());
+            Equal(1, skippedOnly.Skipped.Count, "不存在的备份被跳过");
+            Equal(0, skippedOnly.Failed.Count, "跳过不算失败");
+            Check(skippedOnly.Ok, "只跳过时整体算成功");
+
+            // 回收站失败：目录原样保留，用户数据不能丢。
+            var failing = new FakeRecycler { FailWith = "回收站不可用" };
+            var failed = BackupCleaner.Recycle(backup, new uint[] { 101, 102 }, failing);
+            Check(!failed.Ok, "回收站失败时不算成功");
+            Equal(2, failed.Failed.Count, "失败张数正确");
+            Equal("回收站不可用", failed.Error, "保留失败原因");
+            Check(Directory.Exists(b101) && Directory.Exists(b102), "回收站失败时备份原样保留");
+
+            // 真正清理：假回收站只记录路径并删除，用来模拟成功路径。
+            var recycler = new FakeRecycler();
+            var ok = BackupCleaner.Recycle(backup, new uint[] { 101 }, recycler);
+            Equal(1, ok.Recycled.Count, "成功清理一张");
+            Equal(0, ok.Failed.Count, "成功时没有失败");
+            Equal(1, recycler.Paths.Count, "回收站只收到选中的一张");
+            Equal(Path.Combine(Path.GetFullPath(backup), "101"), recycler.Paths[0], "传来的路径是备份根下的真实目录");
+            Check(!Directory.Exists(b101), "清理后目录消失");
+            Check(Directory.Exists(b102), "没选中的备份不受影响");
+
+            // 引擎层：容量快照跟着刷新。
+            var steam = Path.Combine(root, "steam");
+            Directory.CreateDirectory(Path.Combine(steam, "steamapps", "workshop"));
+            var config = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = Path.Combine(root, "shadow"),
+                BackupRoot = backup,
+                UpdateRefreshDelaySeconds = 1
+            };
+            config.Normalize();
+            var log = new Logger(Path.Combine(root, "logs"));
+            var engineRecycler = new FakeRecycler();
+            var engine = new GuardEngine(
+                config,
+                log,
+                new TestNotifier(),
+                Path.Combine(root, "state.json"),
+                recycler: engineRecycler);
+
+            Equal(1, engine.ListBackups().Count, "引擎能列出剩余备份");
+            var engineResult = engine.CleanupBackupsAsync(new uint[] { 102 }).GetAwaiter().GetResult();
+            Equal(1, engineResult.Recycled.Count, "引擎清理一张");
+            Check(engineResult.Ok, "引擎清理成功");
+            Equal(0, engine.ListBackups().Count, "清理后列表为空");
+            var usage = engine.Status.BackupUsage;
+            Check(usage != null, "清理后状态带容量快照");
+            Equal(0, usage!.Items, "容量快照跟着归零");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    /// <summary>假的回收站：默认记下路径并删掉，用来在自检里验证成功路径。</summary>
+    private sealed class FakeRecycler : IRecycler
+    {
+        public List<string> Paths { get; } = new();
+
+        public string? FailWith { get; init; }
+
+        public RecycleResult Recycle(IReadOnlyList<string> paths)
+        {
+            if (FailWith != null)
+                return new RecycleResult(false, false, FailWith);
+
+            foreach (var path in paths)
+            {
+                Paths.Add(path);
+                if (Directory.Exists(path))
+                    Directory.Delete(path, true);
+            }
+
+            return new RecycleResult(true, false, string.Empty);
         }
     }
 

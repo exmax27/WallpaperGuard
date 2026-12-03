@@ -470,7 +470,9 @@ internal sealed class DashboardForm : Form
         AddPathRow(table, 1, "影子目录", _config.ShadowRoot, false,
             () => ShellLauncher.OpenDirectory(_config.ShadowRoot));
         _backupPathRow = AddPathRow(table, 2, "备份目录", _config.BackupRoot, false,
-            () => ShellLauncher.OpenDirectory(_config.BackupRoot));
+            () => ShellLauncher.OpenDirectory(_config.BackupRoot),
+            DashboardText.CleanupPathRowButton);
+        _backupPathRow.ActionRequested += OpenCleanup;
         AddPathRow(table, 3, "日志文件", _engine.LogFilePath, false,
             () => ShellLauncher.OpenFile(_engine.LogFilePath, false));
         AddPathRow(table, 4, "配置文件", _configPath, true,
@@ -480,9 +482,16 @@ internal sealed class DashboardForm : Form
         return card;
     }
 
-    private PathRow AddPathRow(TableLayoutPanel table, int row, string name, string value, bool last, Func<(bool Ok, string Error)> open)
+    private PathRow AddPathRow(
+        TableLayoutPanel table,
+        int row,
+        string name,
+        string value,
+        bool last,
+        Func<(bool Ok, string Error)> open,
+        string? actionText = null)
     {
-        var pathRow = new PathRow(name, value, last)
+        var pathRow = new PathRow(name, value, last, actionText)
         {
             Dock = DockStyle.Fill,
             Margin = new Padding(0)
@@ -771,10 +780,35 @@ internal sealed class DashboardForm : Form
         }
     }
 
+    /// <summary>打开「清理旧备份」窗口；清理成功后刷新备份容量并提示结果。</summary>
+    public void OpenCleanup()
+    {
+        if (_reconciling)
+            return;
+
+        try
+        {
+            using var form = new CleanupForm(_engine, _log);
+            form.ShowDialog(this);
+
+            if (form.Changed && form.Result is { } result)
+                SetResult(DashboardText.CleanupResultText(result), false);
+
+            UpdateStatus(_engine.Status);
+        }
+        catch (Exception ex)
+        {
+            // 弹窗构造失败不能让整个托盘程序倒下：记日志并在页脚提示。
+            _log.Error("打开清理窗口失败", ex);
+            SetResult("打开清理窗口失败：" + ex.Message, true);
+        }
+    }
+
     /// <summary>
     /// 运行中打开路径向导：传配置副本，避免改动正在跑的保护引擎；
     /// 保存后只提示「重启生效」，不热切换路径（影子与备份需要重新对账）。
     /// </summary>
+
     private void OpenSetupWizard()
     {
         try

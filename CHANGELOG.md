@@ -3,6 +3,39 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.12] — 2026-12-03
+
+**程序内清理旧备份：勾选后送进回收站，随时能还原，绝不永久删除**
+
+### 新增
+- `src/WallpaperGuard.Core/BackupCleaner.cs`（新文件，272 行）：`BackupItem(uint Id, string Path, int Files, long Bytes, DateTime ModifiedUtc)`(7)；`CleanupResult(Requested, Recycled, Skipped, Failed, Bytes, Aborted, DryRun, Error)`(13，带 `Empty` 与 `Ok => !Aborted && Failed.Count == 0`)；`RecycleResult(bool Ok, bool Aborted, string Error)`(31)；`interface IRecycler { RecycleResult Recycle(IReadOnlyList<string> paths); }`(37)；`ShellRecycler`(43) 用 `SHFileOperationW` + `FOF_ALLOWUNDO`；`BackupCleaner.List(backupRoot)`(98) 按修改时间倒序；`BackupCleaner.Recycle(backupRoot, ids, recycler, log, dryRun)`(152) 三重校验 + 实测复核。
+- `src/WallpaperGuard.Core/NativeMethods.cs`：新增 `SHFileOperationW` P/Invoke 与 `SHFileOpStruct`、常量 `FoDelete`/`FofSilent`/`FofNoConfirmation`/`FofAllowUndo`/`FofNoConfirmMkDir`/`FofNoErrorUi`。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：构造函数新增可选参数 `IRecycler? recycler = null`（默认 `ShellRecycler.Instance`，自检可注入假实现）；`ListBackups()`(377) 与 `CleanupBackupsAsync(ids, dryRun)`(384) 抢同一个 `_reconcileGate`，完成后 `RefreshEnvironment(includeHealth: false)` 刷容量并 `UpdateStatus("监控中")`。
+- `src/WallpaperGuard.App/CleanupForm.cs`（新窗口，397 行）：作品 ID / 文件数 / 占用 / 最后修改四列 + 多选框，底部「全选 / 刷新列表 / 取消 / 移入回收站」，二次确认默认按钮是「否」，未勾选时执行按钮禁用；布局照 `SetupWizardForm` 的骨架（`ClientSize = UiScale.Size(760,540)`、root 5 行）。
+- `src/WallpaperGuard.App/UiControls.cs`：`PathRow` 新增第 4 个构造参数 `actionText`（`_action` 次级按钮 62x28、事件 `ActionRequested`(569)、`TrailingWidth`(577) 统一算文本宽度与分隔线终点），用于在「备份目录」行挂「清理」按钮。
+- `DashboardForm`：备份目录行接入次级按钮（474-475），新增 `OpenCleanup()`(784)；`TrayContext`：`CleanupRequested`(32) + 菜单项「清理旧备份…」(64)；`Program.cs:61` 接线。
+- `src/WallpaperGuard.App/Program.cs`：新增 `Application.ThreadException` 记录（默认崩溃弹窗不带堆栈，这条是定位下面那个 NRE 的唯一途径）。
+- `DashboardText.cs` 295-400：新增整套清理文案与纯函数 `CleanupSummary`(347) / `CleanupSelection`(356) / `CleanupConfirm`(365) / `CleanupItemCaption`(371) / `CleanupResultText`(377)。
+- 自检 +45 项（**378 项**）：新增 `RunP13`(1171) 与夹具 `FakeRecycler`(1299) —— 文案 9 项、`CleanupResultText` 四种结局、`List` 只认数字目录且按修改时间倒序、dryRun 不删、不存在 id 进 `Skipped`、回收站失败时目录原样保留且错误原样带回、成功时只把选中目录交给回收站、引擎端到端与清理后 `BackupUsage.Items` 归零。
+
+### 为什么
+- **只进回收站，失败就收手**：备份是下架壁纸唯一的副本，删错无法恢复。所以删除只走 `SHFileOperationW` + `FOF_ALLOWUNDO`（进 Windows 回收站、随时还原），**回收站调用失败就报错返回，绝不退回 `Directory.Delete`**——宁可留着一堆旧备份，也不能出现"清理完发现删错了"。
+- **三重路径校验而不是信任 id**：`Recycle` 要求 `Directory.Exists` + `Path.GetFileName(path)` 与 id 完全一致 + 父目录等于归一化后的备份根（OrdinalIgnoreCase），并拒绝重解析点。这样即使调用方传错 id、备份根是个 junction、或有人在备份根里放了同名的符号链接，也删不到范围外的东西。
+- **不信「操作返回 0 就算删掉」**：`SHFileOperation` 的返回码不保证每个条目都成功，所以回收站返回后逐个 `Directory.Exists` 实测，还在盘上的记进 `Failed` 并如实报给用户（对应第 3 条不变量：完整性靠实测）。
+- **入口挂在「备份目录」行而不是操作栏**：96 DPI 下操作栏已有 7 个按钮（右边界 830 / 客户区 900），第 8 个会换行破坏布局。挂在路径行上还能顺手把"备份目录"与"清理备份"放在一起，语义也更顺。代价是 `PathRow` 的文本宽度与分隔线终点必须改成按 `TrailingWidth` 计算。
+- **清理与对账共用一个 gate**：否则对账正在扫备份容量时被清掉目录，会得到一份凭空消失的统计；共用 `_reconcileGate` 也让"清理"天然串行，不用再引一把锁。
+- **`config.DryRun` 连通到清理**：演练模式本来就该覆盖所有会写盘的动作，清理是最危险的那个，必须能被演练挡住。
+- **`FakeRecycler` 注入而不是真的删**：自检不能依赖回收站（CI/无桌面会话下不可用），注入假实现既能断言"失败时目录还在"，也能断言"只把选中的路径交出去"。
+
+### 门禁
+- 构建 Core / App / SelfTest 均 0 警告 0 错误。
+- `--phase all` **378 项 / 0 失败 / 退出码 0**（v1.1.11 为 333 项，新增 `RunP13` 45 项）。
+- 主界面 96 DPI 918x727（`.test-temp/v1112-main-96.png`）：操作栏仍 7 按钮同行，「清理」x=707 w=84 与「打开」x=799 同在备份目录行、不换行；144 DPI 1277x998（`.test-temp/v1112-main-144.png`）同步放大无裁剪。
+- 清理窗口 96 DPI 778x587（`.test-temp/v1112-clean-96.png`）、144 DPI 1081x802（`.test-temp/v1112-clean-144.png`）：列表两行、底部四按钮、未勾选时「移入回收站」禁用、说明文字两行完整。
+- **已 publish**（2026-12-03 21:38）：`dist\WallpaperGuard.exe` = FileVersion **1.1.12.0**、533,504 B、`ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `7FC9F88FE4E7EDF2`、`WallpaperGuard.Core.dll` `62CE11C16C9C6A7B`。
+- **未部署**：安装位仍是 1.1.11.0（PID 18052），覆盖 `D:\WallpaperGuard\app` 等用户明确授权。
+- **本轮修掉两个只有真机点得出来的缺陷**：① 点「清理」直接 `NullReferenceException`——`ListView.ItemChecked` 在 `LoadItems()` 的 `Items.Add` 期间重入 `CheckedItems()`，集合正在变动；用 `_loading` 标志挡住并改成 `foreach (ListViewItem? row in _list.Items)`。② 说明文字被 `AutoEllipsis` 压成一行截断；改成 `AutoEllipsis = false`、行高 `Px(46)` → `Px(56)`。两者都是纯静态自检覆盖不到的部分，说明 UI 改动必须真机点一遍。
+
 ## [1.1.11] — 2026-12-03
 
 **磁盘空间预警 + 影子健康检查：写满盘之前先拦下，影子对不上索引能看见**

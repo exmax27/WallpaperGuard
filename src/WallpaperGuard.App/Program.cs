@@ -31,6 +31,9 @@ internal static class Program
 
             var logger = new Logger(options.LogDirectory);
             logger.Info("WallpaperGuard 启动");
+
+            // 界面线程未处理异常：先落日志（默认弹窗不带堆栈，事后无法定位），再照旧弹给用户。
+            Application.ThreadException += (_, e) => logger.Error("界面线程未处理异常", e.Exception);
             logger.Info(
                 $"界面缩放：DPI {UiScale.Dpi}（覆盖 {(options.DpiOverride > 0 ? options.DpiOverride.ToString() : "无")}），" +
                 $"系数 {plan.Scale:0.###}，客户区 {plan.Width}x{plan.Height}");
@@ -55,6 +58,7 @@ internal static class Program
             using var dashboard = new DashboardForm(engine, config, options.ConfigPath, logger);
             tray.DashboardRequested += dashboard.ShowDashboard;
             tray.PathSettingsRequested += dashboard.OpenPathSettings;
+            tray.CleanupRequested += dashboard.OpenCleanup;
             dashboard.ExitRequested += tray.RequestExit;
             using var showEvent = ShowDashboardSignal.CreateListener();
             var showRegistration = ThreadPool.RegisterWaitForSingleObject(

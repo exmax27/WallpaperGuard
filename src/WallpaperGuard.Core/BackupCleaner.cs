@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.Text;
+
+namespace WallpaperGuard.Core;
+
+/// <summary>备份目录里的一张备份：作品 id、目录、占用与最后修改时间。</summary>
+public sealed record BackupItem(uint Id, string Path, int Files, long Bytes, DateTime ModifiedUtc);
+
+/// <summary>
+/// 一次清理的实测结果。<see cref="Recycled"/> 是确认已从磁盘消失的（演练模式下是“将被清理”的），
+/// <see cref="Skipped"/> 是请求了但本来就不存在或不是合法备份目录的，<see cref="Failed"/> 是删不掉的。
+/// </summary>
+public sealed record CleanupResult(
+    int Requested,
+    IReadOnlyList<uint> Recycled,
+    IReadOnlyList<uint> Skipped,
+    IReadOnlyList<uint> Failed,
+    long Bytes,
+    bool Aborted,
+    bool DryRun,
+    string? Error)
+{
+    public static CleanupResult Empty { get; } =
+        new(0, Array.Empty<uint>(), Array.Empty<uint>(), Array.Empty<uint>(), 0, false, false, null);
+
+    /// <summary>全部按预期处理完（演练模式也算成功）。</summary>
+    public bool Ok => !Aborted && Failed.Count == 0;
+}
+
+/// <summary>移入回收站的结果；失败时 <see cref="Error"/> 给用户看。</summary>
+public sealed record RecycleResult(bool Ok, bool Aborted, string Error);
+
+/// <summary>
+/// 把路径送进回收站的可替换实现。**任何实现都不允许永久删除**：
+/// 数据安全优先，用户必须能自己从回收站还原。
+/// </summary>
+public interface IRecycler
+{
+    RecycleResult Recycle(IReadOnlyList<string> paths);
+}
+
+/// <summary>走 Windows shell 的回收站（SHFileOperationW + FOF_ALLOWUNDO）。</summary>
+public sealed class ShellRecycler : IRecycler
+{
+    public static ShellRecycler Instance { get; } = new();
+
+    public RecycleResult Recycle(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+            return new RecycleResult(true, false, string.Empty);
+
+        // SHFileOperation 不认 \\?\ 前缀，也不接受超过 MAX_PATH 的路径；
+        // 调用方必须传普通绝对路径，失败也只报错，绝不改成永久删除。
+        var from = new StringBuilder();
+        foreach (var path in paths)
+            from.Append(path).Append('\0');
+        from.Append('\0');
+
+        var op = new NativeMethods.SHFileOpStruct
+        {
+            wFunc = NativeMethods.FoDelete,
+            pFrom = from.ToString(),
+            fFlags = NativeMethods.FofAllowUndo
+                     | NativeMethods.FofNoConfirmation
+                     | NativeMethods.FofNoConfirmMkDir
+                     | NativeMethods.FofSilent
+                     | NativeMethods.FofNoErrorUi
+        };
+
+        int code;
+        try
+        {
+            code = NativeMethods.SHFileOperation(ref op);
+        }
+        catch (Exception ex)
+        {
+            return new RecycleResult(false, false, "调用回收站失败：" + ex.Message);
+        }
+
+        if (op.fAnyOperationsAborted)
+            return new RecycleResult(false, true, "已取消");
+
+        if (code != 0)
+            return new RecycleResult(false, false, $"Windows 回收站操作失败（代码 {code}）");
+
+        return new RecycleResult(true, false, string.Empty);
+    }
+}
+
+/// <summary>
+/// 备份目录的清理：只读列举 + 把选中的备份移入回收站。
+/// 安全边界：只接受 <c>backupRoot</c> 下名字能 <see cref="uint.TryParse"/> 的直接子目录，
+/// 不跟随重解析点，删除后逐目录实测确认真没了（不信 shell 的返回值）。
+/// </summary>
+public static class BackupCleaner
+{
+    /// <summary>列出可清理的备份，按最后修改时间从新到旧。</summary>
+    public static List<BackupItem> List(string backupRoot, CancellationToken ct = default)
+    {
+        var items = new List<BackupItem>();
+        if (string.IsNullOrWhiteSpace(backupRoot) || !Directory.Exists(backupRoot))
+            return items;
+
+        IEnumerable<string> dirs;
+        try
+        {
+            dirs = Directory.EnumerateDirectories(PathUtil.Long(backupRoot));
+        }
+        catch
+        {
+            return items;
+        }
+
+        foreach (var dir in dirs)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!uint.TryParse(Path.GetFileName(dir), out var id))
+                continue;
+
+            try
+            {
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+            }
+            catch
+            {
+                continue;
+            }
+
+            var (files, bytes) = ShadowStore.MeasureTree(dir, ct);
+            DateTime modifiedUtc;
+            try
+            {
+                modifiedUtc = Directory.GetLastWriteTimeUtc(dir);
+            }
+            catch
+            {
+                modifiedUtc = DateTime.MinValue;
+            }
+
+            items.Add(new BackupItem(id, dir, files, bytes, modifiedUtc));
+        }
+
+        items.Sort((a, b) => b.ModifiedUtc.CompareTo(a.ModifiedUtc));
+        return items;
+    }
+
+    /// <summary>
+    /// 把指定作品的备份移入回收站。演练模式只统计不删除；
+    /// 回收站操作失败时原样保留，返回失败原因。
+    /// </summary>
+    public static CleanupResult Recycle(
+        string backupRoot,
+        IEnumerable<uint> ids,
+        IRecycler recycler,
+        Logger? log = null,
+        bool dryRun = false,
+        CancellationToken ct = default)
+    {
+        var requested = new List<uint>();
+        foreach (var id in ids)
+        {
+            if (!requested.Contains(id))
+                requested.Add(id);
+        }
+
+        if (requested.Count == 0)
+            return CleanupResult.Empty;
+
+        string root;
+        try
+        {
+            root = PathUtil.Normalize(backupRoot);
+        }
+        catch (Exception ex)
+        {
+            return new CleanupResult(requested.Count, Array.Empty<uint>(), Array.Empty<uint>(), requested.ToArray(), 0, false, dryRun,
+                "备份目录路径无效：" + ex.Message);
+        }
+
+        var skipped = new List<uint>();
+        var targets = new List<(uint Id, string Path)>();
+        long bytes = 0;
+
+        foreach (var id in requested)
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = id.ToString(CultureInfo.InvariantCulture);
+            var path = Path.Combine(root, name);
+
+            // 双重保险：名字必须是刚才拼的 id，父目录必须就是备份根（防止配置里带 .. 之类跑出去）。
+            var parent = Path.GetDirectoryName(path) ?? string.Empty;
+            if (!Directory.Exists(path)
+                || !string.Equals(Path.GetFileName(path), name, StringComparison.Ordinal)
+                || !string.Equals(PathUtil.Normalize(parent), root, StringComparison.OrdinalIgnoreCase))
+            {
+                skipped.Add(id);
+                continue;
+            }
+
+            try
+            {
+                // 重解析点可能指向备份目录以外的位置，一律不动。
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                {
+                    skipped.Add(id);
+                    continue;
+                }
+            }
+            catch
+            {
+                skipped.Add(id);
+                continue;
+            }
+
+            var (_, itemBytes) = ShadowStore.MeasureTree(path, ct);
+            bytes += itemBytes;
+            targets.Add((id, path));
+        }
+
+        if (targets.Count == 0)
+        {
+            return new CleanupResult(requested.Count, Array.Empty<uint>(), skipped, Array.Empty<uint>(), 0, false, dryRun, null);
+        }
+
+        if (dryRun)
+        {
+            log?.Info($"演练：将清理 {targets.Count} 张备份（{ShadowStore.FormatBytes(bytes)}），未实际删除。");
+            return new CleanupResult(
+                requested.Count,
+                targets.Select(t => t.Id).ToArray(),
+                skipped,
+                Array.Empty<uint>(),
+                bytes,
+                false,
+                true,
+                null);
+        }
+
+        var outcome = recycler.Recycle(targets.Select(t => t.Path).ToList());
+        if (!outcome.Ok)
+        {
+            var failedAll = targets.Select(t => t.Id).Concat(skipped).ToArray();
+            log?.Warn($"清理备份未完成：{outcome.Error}（{string.Join(", ", failedAll)}）");
+            return new CleanupResult(requested.Count, Array.Empty<uint>(), skipped, failedAll, 0, outcome.Aborted, false, outcome.Error);
+        }
+
+        // 不信 shell 的返回值：逐目录实测，还在磁盘上的算失败。
+        var gone = new List<uint>();
+        var stillThere = new List<uint>(skipped);
+        foreach (var (id, path) in targets)
+        {
+            if (Directory.Exists(path))
+                stillThere.Add(id);
+            else
+                gone.Add(id);
+        }
+
+        var error = stillThere.Count == skipped.Count ? null : (stillThere.Count > 0 ? "部分备份仍在磁盘上" : null);
+        log?.Info($"清理备份：移入回收站 {gone.Count} 张（{ShadowStore.FormatBytes(bytes)}），未清理 {stillThere.Count} 张。");
+
+        return new CleanupResult(
+            requested.Count,
+            gone,
+            skipped,
+            stillThere.Except(skipped).ToArray(),
+            bytes,
+            false,
+            false,
+            error);
+    }
+}

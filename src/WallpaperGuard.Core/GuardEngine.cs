@@ -133,15 +133,18 @@ public sealed class GuardEngine
     private BackupInventory? _backupUsage;
     private DiskSpace? _diskSpace;
     private ShadowHealth? _shadowHealth;
+    private readonly IRecycler _recycler;
 
     public GuardEngine(
         AppConfig config,
         Logger log,
         INotifier? notifier = null,
         string? statePath = null,
-        string? logPath = null)
+        string? logPath = null,
+        IRecycler? recycler = null)
     {
         _config = config;
+        _recycler = recycler ?? ShellRecycler.Instance;
         _config.Normalize();
         _log = log;
         _notifier = notifier ?? NullNotifier.Instance;
@@ -363,6 +366,63 @@ public sealed class GuardEngine
             UpdateStatus("错误", error: ex.Message);
             Notify(NotificationLevel.Error, "WallpaperGuard 对账失败", ex.Message);
             throw;
+        }
+        finally
+        {
+            _reconcileGate.Release();
+        }
+    }
+
+    /// <summary>列出备份目录里可清理的备份（只读，不碰影子）。</summary>
+    public List<BackupItem> ListBackups(CancellationToken ct = default) =>
+        BackupCleaner.List(_config.BackupRoot, ct);
+
+    /// <summary>
+    /// 把选中的备份移入回收站。与对账共用同一个信号量，避免删掉正在搬运的目录；
+    /// 全部走回收站，绝不永久删除。<paramref name="dryRun"/> 为真（或配置里开了演练）时只统计。
+    /// </summary>
+    public async Task<CleanupResult> CleanupBackupsAsync(
+        IReadOnlyCollection<uint> ids,
+        bool dryRun = false,
+        CancellationToken ct = default)
+    {
+        await _reconcileGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = BackupCleaner.Recycle(
+                _config.BackupRoot,
+                ids,
+                _recycler,
+                _log,
+                dryRun || _config.DryRun,
+                ct);
+
+            if (!result.DryRun)
+            {
+                // 备份少了，容量与磁盘余量都要重算，界面数字才对得上。
+                RefreshEnvironment(includeHealth: false);
+                UpdateStatus("监控中");
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Error("清理备份失败", ex);
+            UpdateStatus("错误", error: "清理备份失败：" + ex.Message);
+            return new CleanupResult(
+                ids.Count,
+                Array.Empty<uint>(),
+                Array.Empty<uint>(),
+                ids.ToArray(),
+                0,
+                false,
+                false,
+                "清理备份失败：" + ex.Message);
         }
         finally
         {

@@ -292,6 +292,115 @@ public static class DashboardText
             $"影子 {health.Indexed} 张，{health.Problems} 张对不上索引");
     }
 
+    // ===== 清理旧备份（v1.1.12） =====
+
+    /// <summary>清理窗口标题。</summary>
+    public const string CleanupWindowTitle = "清理旧备份";
+
+    /// <summary>清理窗口页头标题。</summary>
+    public const string CleanupHeaderTitle = "清理旧备份";
+
+    /// <summary>清理窗口页头副标题。</summary>
+    public const string CleanupHeaderSubtitle = "把备份目录里的旧备份移入回收站";
+
+    /// <summary>清理窗口说明：强调只动备份、只进回收站。</summary>
+    public const string CleanupIntro =
+        "这里只处理备份目录里的副本，影子目录与 Steam 创意工坊里的文件都不受影响。删除一律送进 Windows 回收站，随时可以还原。";
+
+    /// <summary>列表为空时的提示。</summary>
+    public const string CleanupEmpty = "备份目录里还没有可清理的备份";
+
+    /// <summary>清理按钮（真正执行）。</summary>
+    public const string CleanupRecycleButton = "移入回收站";
+
+    /// <summary>刷新列表按钮。</summary>
+    public const string CleanupRefreshButton = "刷新列表";
+
+    /// <summary>取消按钮。</summary>
+    public const string CleanupCancelButton = "取消";
+
+    /// <summary>全选按钮。</summary>
+    public const string CleanupSelectAllButton = "全选";
+
+    /// <summary>列标题：作品 id。</summary>
+    public const string CleanupColumnId = "作品 ID";
+
+    /// <summary>列标题：文件数。</summary>
+    public const string CleanupColumnFiles = "文件数";
+
+    /// <summary>列标题：占用空间。</summary>
+    public const string CleanupColumnSize = "占用";
+
+    /// <summary>列标题：最后修改时间。</summary>
+    public const string CleanupColumnModified = "最后修改";
+
+    /// <summary>托盘菜单与备份目录行上的入口文案。</summary>
+    public const string CleanupMenuText = "清理旧备份…";
+
+    /// <summary>主界面备份目录行上的次级按钮。</summary>
+    public const string CleanupPathRowButton = "清理";
+
+    /// <summary>确认对话框标题。</summary>
+    public const string CleanupConfirmTitle = "确认清理";
+
+    /// <summary>列表计数摘要：共几张、占多少。</summary>
+    public static string CleanupSummary(int items, long bytes)
+    {
+        if (items <= 0)
+            return CleanupEmpty;
+
+        return string.Create(CultureInfo.InvariantCulture, $"共 {items} 张 · {ShadowStore.FormatBytes(bytes)}");
+    }
+
+    /// <summary>勾选摘要：选了 0 张时说“未选择”。</summary>
+    public static string CleanupSelection(int items, long bytes)
+    {
+        if (items <= 0)
+            return "未选择任何备份";
+
+        return string.Create(CultureInfo.InvariantCulture, $"已选 {items} 张 · {ShadowStore.FormatBytes(bytes)}");
+    }
+
+    /// <summary>确认提示：说清会移入回收站、可还原。</summary>
+    public static string CleanupConfirm(int items, long bytes) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"将把 {items} 张备份（{ShadowStore.FormatBytes(bytes)}）移入回收站，之后仍可从回收站还原。继续吗？");
+
+    /// <summary>列表里一张备份的说明行：id、文件数、占用、最后修改时间。</summary>
+    public static string CleanupItemCaption(BackupItem item) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"431960 · {item.Id} · {item.Files} 个文件 · {ShadowStore.FormatBytes(item.Bytes)} · {item.ModifiedUtc.ToLocalTime():yyyy-MM-dd HH:mm}");
+
+    /// <summary>清理完成后的一句话结果。</summary>
+    public static string CleanupResultText(CleanupResult result)
+    {
+        // 用户自己点了取消：不是错误，别吓人。
+        if (result.Aborted && result.Recycled.Count == 0)
+            return "已取消，没有清理任何备份。";
+
+        if (result.Error != null && result.Recycled.Count == 0 && result.Failed.Count > 0)
+            return "清理失败：" + result.Error;
+
+        if (result.DryRun)
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"演练中：{result.Recycled.Count} 张备份（{ShadowStore.FormatBytes(result.Bytes)}）没有实际删除。");
+
+        var done = string.Create(
+            CultureInfo.InvariantCulture,
+            $"已把 {result.Recycled.Count} 张备份（{ShadowStore.FormatBytes(result.Bytes)}）移入回收站。");
+
+        if (result.Failed.Count > 0)
+            return done + string.Create(CultureInfo.InvariantCulture, $"另有 {result.Failed.Count} 张没清理成功。");
+
+        if (result.Skipped.Count > 0)
+            return done + string.Create(CultureInfo.InvariantCulture, $"{result.Skipped.Count} 张已经不在磁盘上。");
+
+        return done;
+    }
+
     /// <summary>影子体检明细：四类计数，用于 ToolTip 与气泡。</summary>
     public static string ShadowHealthDetail(ShadowHealth? health)
     {
