@@ -14,7 +14,7 @@
 | `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节与 18 节按版本，17 节是 144 DPI 蓝线排查） |
 | `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
 | `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
-| `HANDOFF.md` | ≈4.6K tok | **默认不读**：v1.1.10 全量快照（结构/行号/部署历史/回滚；v1.1.11 的改动只在 `CHANGELOG.md` 与本节），只在需要“整体导览或某版部署记录”时读 |
+| `HANDOFF.md` | ≈5.0K tok | **默认不读**：v1.1.11 全量快照（结构/行号/部署历史/回滚），只在需要“整体导览或某版部署记录”时读 |
 | `AUDIT.md` / `check.md` | — | 通用提示词模板，与本项目无关，**不要读** |
 
 接手时只需两条命令确认“环境是好的”，不要跑全量验证：
@@ -79,9 +79,9 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 
 命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）。
 
-**首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(24) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(121) 在 `LoadOrCreateAt` 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
+**首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(24) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(122) 在 `LoadOrCreateAt`(41) 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
 
-**路径设置（v1.1.10）**：同一个 `SetupWizardForm` 加了 `settingsMode`（构造函数第 5 个参数，默认 `false`；`Program.cs` 的既有调用不动）。运行中改路径有两个入口——主界面操作栏第 7 个按钮「路径设置」（`DashboardForm.BuildActions` 376 之后的 `settings`）与托盘菜单「路径设置…」（`TrayContext` 61，事件 `PathSettingsRequested` 28 → `Program.cs:57` → `DashboardForm.OpenPathSettings` 69 → `OpenSetupWizard` 723）。**传进去的是 `_config.Clone()`（`AppConfig.cs:87` 的深拷贝，含 `IgnoreItemIds` 独立副本）**，所以改的是副本、正在跑的 `GuardEngine` 不受影响；保存只写 `config.json`，界面用 `SetResult(DashboardText.SettingsSavedHint)` 提示「重启后生效」，**不做进程内热重载**（影子/备份要按新路径重新对账）。文案全部在 `DashboardText.cs` 150-240：`SetupHeaderTitle`(154) / `SetupHeaderSubtitle` / `SettingsWindowTitle`(218) 等，`RunP8`+`RunP11` 断言两套文案互不相同。
+**路径设置（v1.1.10）**：同一个 `SetupWizardForm` 加了 `settingsMode`（构造函数第 5 个参数，默认 `false`；`Program.cs` 的既有调用不动）。运行中改路径有两个入口——主界面操作栏第 7 个按钮「路径设置」（`DashboardForm.BuildActions` 385 之后的 `settings`）与托盘菜单「路径设置…」（`TrayContext` 64，事件 `PathSettingsRequested` 29 → `Program.cs:57` → `DashboardForm.OpenPathSettings` 72 → `OpenSetupWizard` 778）。**传进去的是 `_config.Clone()`（`AppConfig.cs:87` 的深拷贝，含 `IgnoreItemIds` 独立副本）**，所以改的是副本、正在跑的 `GuardEngine` 不受影响；保存只写 `config.json`，界面用 `SetResult(DashboardText.SettingsSavedHint)` 提示「重启后生效」，**不做进程内热重载**（影子/备份要按新路径重新对账）。文案全部在 `DashboardText.cs` 150-240：`SetupHeaderTitle`(154) / `SetupHeaderSubtitle` / `SettingsWindowTitle`(218) 等，`RunP8`+`RunP11` 断言两套文案互不相同。
 
 ## 4. 运行逻辑（够用版，细节看代码）
 
@@ -97,13 +97,13 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 | 备份 | `ShadowStore.Backup`：同卷 `Directory.Move`（O(1)），跨卷复制前按实测字节数预检目标卷剩余空间（复制后须仍留 2 GB，否则 `NotEnoughSpace`、影子原样保留），复制后 `MeasureDirectory` 比对**文件数+字节数** | **绝不覆盖已存在备份**；目标不完整则保留影子并告警 |
 | 状态 | `UpdateStatus` 写 `GuardStatus(ProtectedCount, Phase, LastError, LastBackupPath, UpdatedUtc, LastBackupDetail, PauseUntilUtc, BackupUsage, Disk, Health)` 并触发 `StatusChanged`；`BackupDetail` 记录最近一次备份的作品 id、路径、成功/失败、触发事件（含工坊日志行号）；`BackupUsage` 是备份目录容量快照；`Disk` 是备份卷余量、`Health` 是影子体检 | UI 侧必须 `InvokeRequired → BeginInvoke` |
 
-`Phase` 取值固定：`未启动` / `启动对账` / `对账中` / `监控中` / `已暂停` / `错误`。**新增阶段必须同步改三处**：`TrayContext.IconForPhase`（`TrayContext.cs:169`）、`TrayContext.TrayIconColor`（`TrayContext.cs:160`）、`DashboardForm.PhasePalette`（`DashboardForm.cs:613`）。
+`Phase` 取值固定：`未启动` / `启动对账` / `对账中` / `监控中` / `已暂停` / `错误`。**新增阶段必须同步改三处**：`TrayContext.IconForPhase`（`TrayContext.cs:190`）、`TrayContext.TrayIconColor`（`TrayContext.cs:181`）、`DashboardForm.PhasePalette`（`DashboardForm.cs:683`）。
 
-**暂停监控（v1.1.7）**：`GuardEngine.Pause(TimeSpan)`(187) / `Resume(string)`(206) / `IsPaused`(167) / `PauseUntilUtc`(177) 只在内存里生效；`PollOnceAsync`(369) 开头判断 `RemainingPause()`(223)——暂停中直接返回 0（**不读日志、不推进 offset**，事件留到恢复后补处理），到点走 `EndPauseAsync`(241) 自动恢复并补一次对账；`ProcessPendingUpdatesAsync`(455) 暂停时也直接返回。`UpdateStatus`(991) 内部有 `if (_paused && phase == "监控中") phase = "已暂停"`，防止后台动作把药丸刷回绿色，并把 `PauseUntilUtc` 作为 `GuardStatus` 第 7 个参数下发。文案纯函数在 `DashboardText.cs`：`RemainingText`(78) / `PauseStatus`(95) / `PauseMenuText`(106)。托盘入口 `RefreshPauseItems`(112) / `Pause`(131) / `ResumeMonitor`(146)，主界面 `OnTogglePause`(627)。
+**暂停监控（v1.1.7）**：`GuardEngine.Pause(TimeSpan)`(191) / `Resume(string)`(210) / `IsPaused`(171) / `PauseUntilUtc`(181) 只在内存里生效；`PollOnceAsync`(373) 开头判断 `RemainingPause()`(227)——暂停中直接返回 0（**不读日志、不推进 offset**，事件留到恢复后补处理），到点走 `EndPauseAsync`(245) 自动恢复并补一次对账；`ProcessPendingUpdatesAsync`(459) 暂停时也直接返回。`UpdateStatus`(1038) 内部有 `if (_paused && phase == "监控中") phase = "已暂停"`，防止后台动作把药丸刷回绿色，并把 `PauseUntilUtc` 作为 `GuardStatus` 第 7 个参数下发。文案纯函数在 `DashboardText.cs`：`RemainingText`(78) / `PauseStatus`(95) / `PauseMenuText`(106)。托盘入口 `RefreshPauseItems`(123) / `Pause` / `ResumeMonitor`，主界面 `OnTogglePause`(697)。
 
-**磁盘余量 + 影子体检（v1.1.11）**：`src/WallpaperGuard.Core/DiskSpace.cs` 的 `DiskSpaceProbe`（`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`HasRoom` 39、`RootOf` 54、`Check` 76；读不到返回 null 且**不阻断**备份）。预检点在 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入假值方便自检），同卷 `Move` 不预检。`ShadowStore.InspectHealth`(304) 只读体检：先按 `index.json` 逐条实测（目录没了→Missing，文件数/字节数不等→Mismatched），再按磁盘反查索引外目录（→Untracked）。刷新点统一在 `GuardEngine.RefreshEnvironment(includeHealth)`(1016)——对账时含体检，每次备份只刷容量+磁盘。展示：主界面备份目录行标题在空间不足时追加「· 空间不足」（**不为它加行**），告警条一格两用（`DashboardForm.ApplyBannerPalette` 678：有错误红、否则琥珀）；「已保护壁纸」卡片详情行显示体检摘要（正常收起）；托盘 `_diskItem`（`RefreshDiskItem` 143）。文案 `DashboardText` 241-311。
+**磁盘余量 + 影子体检（v1.1.11）**：`src/WallpaperGuard.Core/DiskSpace.cs` 的 `DiskSpaceProbe`（`LowThresholdBytes` 26 = 10 GB、`CriticalThresholdBytes` 29 = 2 GB、`HasRoom` 46、`RootOf` 57、`Check` 76；读不到返回 null 且**不阻断**备份）。预检点在 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入假值方便自检），同卷 `Move` 不预检。`ShadowStore.InspectHealth`(304) 只读体检：先按 `index.json` 逐条实测（目录没了→Missing，文件数/字节数不等→Mismatched），再按磁盘反查索引外目录（→Untracked）。刷新点统一在 `GuardEngine.RefreshEnvironment(includeHealth)`(1016)——对账时含体检，每次备份只刷容量+磁盘。展示：主界面备份目录行标题在空间不足时追加「· 空间不足」（**不为它加行**），告警条一格两用（`DashboardForm.ApplyBannerPalette` 667：有错误红、否则琥珀）；「已保护壁纸」卡片详情行显示体检摘要（正常收起）；托盘 `_diskItem`（`RefreshDiskItem` 143）。文案 `DashboardText` 241-311。
 
-**备份容量（v1.1.8）**：`src/WallpaperGuard.Core/BackupInventory.cs` 的 `BackupInventory.Scan(backupRoot)`(21) 遍历备份根，只把能 `uint.TryParse` 的子目录算作一张（`.copying-*` 自动跳过），用 `ShadowStore.MeasureTree`(269) 累加文件数/字节数并记最大一张；两处刷新在 `GuardEngine`：对账尾部（`ReconcileCore` 584）与备份成功后（`BackupShadowLocked` 682），随 `GuardStatus.BackupUsage` 下发。展示：主界面「备份目录」行标题 `备份目录 · 备份 3 张 · 1.5 KB`（`DashboardForm.UpdateStatus` 593）+ 悬停明细（`PathRow.SetHint` 554），托盘只读项 `_usageItem`（`TrayContext.RefreshUsageItem` 125）。文案纯函数 `DashboardText.BackupUsage`(115) / `BackupUsageDetail`(126)。
+**备份容量（v1.1.8）**：`src/WallpaperGuard.Core/BackupInventory.cs` 的 `BackupInventory.Scan(backupRoot)`(21) 遍历备份根，只把能 `uint.TryParse` 的子目录算作一张（`.copying-*` 自动跳过），用 `ShadowStore.MeasureTree`(269) 累加文件数/字节数并记最大一张；两处刷新在 `GuardEngine`：对账尾部（`ReconcileCore` 588）与备份成功后（`BackupShadowLocked` 686），随 `GuardStatus.BackupUsage` 下发。展示：主界面「备份目录」行标题 `备份目录 · 备份 3 张 · 1.5 KB`（`DashboardForm.UpdateStatus` 589）+ 悬停明细（`PathRow.SetHint` 554），托盘只读项 `_usageItem`（`TrayContext.RefreshUsageItem` 136）。文案纯函数 `DashboardText.BackupUsage`(115) / `BackupUsageDetail`(126)。
 
 持久化位置：配置 `%APPDATA%\WallpaperGuard\config.json`、状态 `...\state.json`（损坏自动改名 `.bad-*`）、日志 `...\logs\guard-yyyyMMdd.log`（保留 30 天）；默认日志输入 `<SteamPath>\logs\workshop_log.txt`。
 
@@ -124,12 +124,12 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **字号必须 `GraphicsUnit.Pixel`**：`UiTheme.Font(size, style)` 内部走 `DpiLayout.FontPx`。改回 `GraphicsUnit.Point` 会让字号不随缩放，与坐标尺度脱钩（这是 1.1.4 及之前的根因）。
 - **行高不许写死**：文字行一律用 `DpiLayout.RowHeight(设计高度, 字号pt, 系数, padding)` 或 `Math.Max(设计高度, Font.Height + Px(n))` 取大，否则 150% 下行盒变高会裁掉下缘。
 - 实测：96 DPI 客户区 900x680 / 外框 918x727；144 DPI 本机收缩到系数 1.399、客户区 1259x951 / 外框 1277x998；下限 `MinScale 0.75`（675x510）。
-- 页脚（`BuildFooter`，`DashboardForm.cs:478`）用 `Panel` + 手算坐标，`LayoutFooter`(531) 里 `buttonY=(panelHeight-exitHeight)/2`、退出按钮 x 贴右，并在 `OnShown`/`Resize` 重排；换回 `TableLayoutPanel` 会重现“垂直错位 12px”。
-- 标题栏图标：`DashboardForm.cs:109` `Icon = AppIcon.App;`（v1.1.4 起；误用 `AppIcon.Tray` 会变黑色线稿）。
-- 关闭窗口 = 隐藏到托盘（`OnFormClosing`：`UserClosing && !_allowClose` → 取消并 `Hide()`），诊断日志在 `DashboardForm.cs:726` 记录 `CloseReason`；`Esc` 同样隐藏。
-- 布局骨架：`_root` TableLayoutPanel 6 行（设计值 92/108/0/62/percent/54，全部过 `UiScale.Px`）、Padding 设计值 (26,22,26,16)，区块由 `BuildLayout`(95) / `BuildHeader`(144) / `BuildCards`(210) / `BuildCard`(237) / `BuildError`(338) / `BuildActions`(366) / `BuildPaths`(406) / `AddPathRow`(459) / `BuildFooter`(478) 生成；页脚手算在 `LayoutFooter`(531)，对账按钮 `OnReconcile`(653)，暂停按钮 `OnTogglePause`(627)。
+- 页脚（`BuildFooter`，`DashboardForm.cs:502`）用 `Panel` + 手算坐标，`LayoutFooter`(540 局部函数，555 存字段) 里 `buttonY=(panelHeight-exitHeight)/2`、退出按钮 x 贴右，并在 `OnShown`/`Resize` 重排；换回 `TableLayoutPanel` 会重现“垂直错位 12px”。
+- 标题栏图标：`DashboardForm.cs:122` `Icon = AppIcon.App;`（v1.1.4 起；误用 `AppIcon.Tray` 会变黑色线稿）。
+- 关闭窗口 = 隐藏到托盘（`OnFormClosing`：`UserClosing && !_allowClose` → 取消并 `Hide()`），诊断日志在 `DashboardForm.cs:818` 记录 `CloseReason`；`Esc` 同样隐藏。
+- 布局骨架：`_root` TableLayoutPanel 6 行（设计值 92/108/0/62/percent/54，全部过 `UiScale.Px`）、Padding 设计值 (26,22,26,16)，区块由 `BuildLayout`(108) / `BuildHeader`(157) / `BuildCards`(223) / `BuildCard`(256) / `BuildError`(357) / `BuildActions`(385) / `BuildPaths`(430，RowCount 5 + 4 行 Percent 25) / `AddPathRow`(483) / `BuildFooter`(502) 生成；页脚手算在 `LayoutFooter`(540)，对账按钮 `OnReconcile`(723)，暂停按钮 `OnTogglePause`(697)，告警条配色 `ApplyBannerPalette`(667)。
 - 数据路径行：`PathRow`（`UiControls.cs:494`）的 `Caption`(535) 可写（v1.1.8 起），自带 `ToolTip` 并提供 `SetHint`(554)——备份目录行就是靠改标题显示容量，**行高与布局未动**，别为它加行。
-- 卡片布局：`BuildCard` 的 `inner` 是 3 行（数值 / 详情 / 说明），"最近备份"卡片通过 `out Label detail` 拿回详情行（`DashboardForm.cs:221` 附近调用、229 存 `_backupDetailRow`，字段在 30-31），`UpdateStatus`(563) 里换文案并把行高在 0 与设计值之间切换。**卡片行高必须放得下三行**（v1.1.6 由 `UiScale.Px(108)` 提到 `UiScale.Px(126)`，否则 96 档说明文字被裁一半）。详情只占一行 + `AutoEllipsis`，完整文案给 ToolTip 与气泡。
+- 卡片布局：`BuildCard` 的 `inner` 是 3 行（数值 / 详情 / 说明），"最近备份"卡与"已保护壁纸"卡都通过 `out Label detail` 拿回详情行（`BuildCards` 223 → `BuildCard` 256；`_backupDetailRow` 字段 30、`_protectedDetail*` 32-34），`UpdateStatus`(589) 里换文案并把行高在 0 与设计值之间切换。**卡片行高必须放得下三行**（v1.1.6 由 `UiScale.Px(108)` 提到 `UiScale.Px(126)`，否则 96 档说明文字被裁一半）。详情只占一行 + `AutoEllipsis`，完整文案给 ToolTip 与气泡。
 
 ## 7. 图标（换图标只走这条路）
 
@@ -152,12 +152,12 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **托盘的 Win11 折叠面板**是 XAML 岛（`TopLevelWindowForOverflowXamlIsland`），`GetWindowRect` 返回 0x0 截不到；托盘验收靠“读嵌入资源主色 + 日志里的状态切换”。
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.10.0**（2026-12-03 20:02 部署，PID 20256），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）与 `app.bak-v119`（1.1.9）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.11.0**（2026-12-03 20:52 部署，PID 18012），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）与 `app.bak-v1110`（1.1.10）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 333 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(153，含 `Clone` 深拷贝 4 项) / `RunP1`(208) / `RunP2`(256) / `RunP3`(372) / `RunP4`(435，含备份容量 7 项) / `RunP4Events`(556) / `RunP5`(633) / `RunP10`(680，暂停监控) / `RunP8`(771，含容量文案) / `RunP9`(858) / `RunP11`(917，首次运行引导探测 + 路径设置文案) / `RunP12`(1051，磁盘余量 + 影子体检)）；
+2. `SelfTest --phase all` → 333 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(155，含 `Clone` 深拷贝 4 项) / `RunP1`(210) / `RunP2`(258) / `RunP3`(374) / `RunP4`(437，含备份容量 7 项) / `RunP4Events`(558) / `RunP5`(635) / `RunP10`(682，暂停监控) / `RunP8`(773，含容量文案) / `RunP9`(860) / `RunP11`(919，首次运行引导探测 + 路径设置文案) / `RunP12`(1053，磁盘余量 + 影子体检)）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。

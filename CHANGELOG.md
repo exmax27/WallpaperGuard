@@ -31,7 +31,7 @@
 - 主界面 96 DPI 918x727（`.test-temp/v1111-main-96.png`）、144 DPI 1277x998（`.test-temp/v1111-main-144.png`）：7 按钮同排、数据位置仍 4 行、页脚对齐、无裁剪。
 - 影子体检异常态 96 DPI（`.test-temp/v1111-health-96.png`）：索引记 2 张、其中 1 张少文件 → 卡片第二行红字「影子 2 张，2 张对不上索引」，说明文字未被挤掉。
 - **已 publish**（2026-12-03 20:43）：`dist\WallpaperGuard.exe` = FileVersion **1.1.11.0**、533,504 B、`ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `2322003689A076E2`、`WallpaperGuard.Core.dll` `FE8A1CAE6D553A7E`。
-- **未部署**：覆盖 `D:\WallpaperGuard\app` 需要用户在聊天里明确授权「部署」。
+- **已部署**（2026-12-03 20:52，用户 m01947「部署」）：脚本 `.test-temp/deploy-v1111.ps1` 循环 `Kill()`+`WaitForExit` 确认清零（`ALIVE_AFTER_STOP=0`）→ 把 1.1.10.0 安装目录整份备份到 `D:\WallpaperGuard\app.bak-v1110`（7 文件）→ 覆盖为 1.1.11.0（533,504 B，dll `2322003689A076E2` / Core `FE8A1CAE6D553A7E`，图标 32x32）→ 以 `--minimized` 重启 PID **18012**，日志第 129-135 行走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色（运行中）」，WARN/ERROR **0**。
 
 ## [1.1.10] — 2026-12-03
 
