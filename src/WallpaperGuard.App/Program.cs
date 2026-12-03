@@ -54,6 +54,7 @@ internal static class Program
             using var tray = new TrayContext(icon, engine, config, options.ConfigPath, logger);
             using var dashboard = new DashboardForm(engine, config, options.ConfigPath, logger);
             tray.DashboardRequested += dashboard.ShowDashboard;
+            tray.PathSettingsRequested += dashboard.OpenPathSettings;
             dashboard.ExitRequested += tray.RequestExit;
             using var showEvent = ShowDashboardSignal.CreateListener();
             var showRegistration = ThreadPool.RegisterWaitForSingleObject(

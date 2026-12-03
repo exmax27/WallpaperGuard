@@ -151,6 +151,9 @@ public static class DashboardText
 
     public static string SetupWindowTitle => "WallpaperGuard 首次运行设置";
 
+    public const string SetupHeaderTitle = "首次运行设置";
+    public const string SetupHeaderSubtitle = "硬链接影子 · 自动备份 · 状态监控";
+
     public const string SetupIntro =
         "首次运行需要确认三处路径。已按本机 Steam 安装位置预填，确认无误后点“保存并启动”。";
 
@@ -209,4 +212,29 @@ public static class DashboardText
 
     public static string SetupSaveFailed(string? error) =>
         "保存失败：" + (string.IsNullOrWhiteSpace(error) ? "未知原因" : error);
+
+    // ===== 路径设置（运行中复用向导，改完需重启才生效） =====
+
+    public static string SettingsWindowTitle => "WallpaperGuard 路径设置";
+
+    public const string SettingsHeaderTitle = "路径设置";
+    public const string SettingsHeaderSubtitle = "硬链接影子 · 自动备份 · 状态监控";
+
+    public const string SettingsIntro =
+        "改完路径点“保存”即可写回配置；影子和备份要在下次启动时按新路径重新对账，保存后请重启 WallpaperGuard。";
+
+    public const string SettingsSaveButton = "保存";
+    public const string SettingsCancelButton = "取消";
+
+    public const string SettingsTip =
+        "影子目录必须与 Steam 同卷；已有备份不会被移动或删除，换备份目录只影响之后的新备份。";
+
+    public const string SettingsSkipped = "已取消路径设置，配置未改动。";
+
+    public static string SettingsSaved(string configPath) =>
+        "已保存到 " + configPath + "，重启 WallpaperGuard 后生效。";
+
+    public const string SettingsSavedHint = "路径已保存，重启 WallpaperGuard 后生效。";
+
+    public const string SettingsCancelledHint = "已取消路径设置，配置未改动。";
 }

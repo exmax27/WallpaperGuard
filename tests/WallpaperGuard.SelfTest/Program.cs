@@ -184,6 +184,15 @@ internal static class Program
             Equal(config.ShadowRoot, loaded.ShadowRoot, "配置往返 ShadowRoot");
             Equal(config.BackupRoot, loaded.BackupRoot, "配置往返 BackupRoot");
 
+            // 路径设置模式用副本改动，绝不能影响正在跑的那份配置。
+            var copy = config.Clone();
+            copy.ShadowRoot = Path.Combine(root, "shadow2");
+            copy.IgnoreItemIds.Add(42);
+            Equal(config.ShadowRoot, loaded.ShadowRoot, "副本改动不影响原配置");
+            Equal(0, config.IgnoreItemIds.Count, "副本的列表是独立的");
+            Equal(1, copy.IgnoreItemIds.Count, "副本列表改动生效");
+            Equal(copy.ShadowRoot, PathUtil.Normalize(copy.ShadowRoot), "副本已归一化");
+
             File.WriteAllText(configPath, "{ 这不是 JSON");
             var recovered = AppConfig.LoadOrCreateAt(configPath, log);
             Equal(431960u, recovered.AppId, "损坏配置回退默认值");
@@ -1004,6 +1013,34 @@ private static void RunP9()
             Check(DashboardText.SetupTip.Contains("不会", StringComparison.Ordinal), "引导页补充说明涵盖只读承诺");
             Equal("保存失败：拒绝访问", DashboardText.SetupSaveFailed("拒绝访问"), "保存失败文案");
             Equal("保存失败：未知原因", DashboardText.SetupSaveFailed(null), "保存失败无原因文案");
+
+            // 路径设置（v1.1.10）：复用向导，但文案必须与首次运行区分，且保存提示要说清“重启生效”。
+            Check(
+                !string.Equals(DashboardText.SettingsWindowTitle, DashboardText.SetupWindowTitle, StringComparison.Ordinal),
+                "路径设置窗口标题与首次运行不同");
+            Check(
+                !string.Equals(DashboardText.SettingsHeaderTitle, DashboardText.SetupHeaderTitle, StringComparison.Ordinal),
+                "路径设置头部标题与首次运行不同");
+            Check(
+                !string.Equals(DashboardText.SettingsIntro, DashboardText.SetupIntro, StringComparison.Ordinal),
+                "路径设置说明与首次运行不同");
+            Check(
+                !string.Equals(DashboardText.SettingsSaveButton, DashboardText.SetupSaveButton, StringComparison.Ordinal),
+                "路径设置保存按钮文案不同");
+            Equal("保存", DashboardText.SettingsSaveButton, "路径设置保存按钮");
+            Equal("取消", DashboardText.SettingsCancelButton, "路径设置取消按钮");
+            Check(
+                DashboardText.SettingsSaved(@"D:\x\config.json").Contains("重启", StringComparison.Ordinal),
+                "路径设置保存文案说明需重启");
+            Check(
+                DashboardText.SettingsSaved(@"D:\x\config.json").Contains(@"D:\x\config.json", StringComparison.Ordinal),
+                "路径设置保存文案带路径");
+            Check(DashboardText.SettingsSavedHint.Contains("重启", StringComparison.Ordinal), "主界面提示重启生效");
+            Check(DashboardText.SettingsTip.Contains("同卷", StringComparison.Ordinal), "路径设置提示说明同卷约束");
+            Check(
+                !string.Equals(DashboardText.SettingsSkipped, DashboardText.SetupSkipped, StringComparison.Ordinal),
+                "路径设置取消文案与首次运行不同");
+            Equal(DashboardText.SettingsHeaderSubtitle, DashboardText.SetupHeaderSubtitle, "两种模式共用副标题");
         }
         finally
         {

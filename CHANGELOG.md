@@ -3,6 +3,32 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.10] — 2026-12-03
+
+**路径设置入口：运行中随时重开向导改 Steam / 影子 / 备份路径**
+
+### 新增
+- `src/WallpaperGuard.Core/AppConfig.cs` 的 `Clone()`(87)：用 `JsonSerializer` 序列化再反序列化做深拷贝，末尾 `Normalize()`。路径设置改的是副本，`IgnoreItemIds` 也是独立列表，不污染正在运行的 `GuardEngine` 持有的那份配置。
+- `src/WallpaperGuard.App/SetupWizardForm.cs` 改成双模式：构造函数加第 5 个参数 `bool settingsMode = false`（默认值保证 `Program.RunSetupIfNeeded` 的既有调用无需改动），按它切换窗口标题、头部标题/副标题、说明行、字段提示、保存/取消按钮文案与日志前缀。
+- `src/WallpaperGuard.App/DashboardForm.cs`：操作栏第 7 个按钮「路径设置」（`BuildActions` 376 之后的 `settings`，tooltip 说明保存后需重启），新增 `OpenPathSettings()`(69) 与 `OpenSetupWizard()`(723)；后者 `new SetupWizardForm(_config.Clone(), _configPath, _log, autoDetect: false, settingsMode: true)`，返回后 `SetResult(SettingsSavedHint / SettingsCancelledHint)`。
+- `src/WallpaperGuard.App/TrayContext.cs`：`PathSettingsRequested` 事件(28) + 菜单项「路径设置…」(61)，与主界面按钮走同一条 `DashboardForm.OpenPathSettings`（`Program.cs:57` 接线）。
+- `DashboardText.cs` 150-240：把向导里原本硬编码的头部标题/副标题搬进 Core（`SetupHeaderTitle` 154、`SetupHeaderSubtitle`），并新增整套 `Settings*` 文案（`SettingsWindowTitle` 218、`SettingsIntro`、`SettingsSaveButton`「保存」、`SettingsCancelButton`「取消」、`SettingsTip`、`SettingsSaved`、`SettingsSavedHint`、`SettingsCancelledHint`、`SettingsSkipped`）。
+- 自检 +16 项（**280 项**）：`RunP0` 加 4 项 `Clone` 深拷贝（改副本不影响原配置、列表独立、副本改动生效、副本已归一化）；`RunP11` 加 12 项（两套文案互不相同、保存按钮为「保存」、取消按钮为「取消」、`SettingsSaved` 含「重启」与路径、`SettingsSavedHint` 含「重启」、`SettingsTip` 含「同卷」、`SettingsSkipped` ≠ `SetupSkipped`、副标题两模式共用）。
+
+### 为什么
+- **不做进程内热重载**：影子根或备份根一换，旧 `index.json` 记录的是旧根下的目录结构，热切会让对账在新目录里找不到影子、或把旧影子当孤儿回收。写配置 + 提示重启是最安全、也最容易解释的行为。
+- **改副本而不是改活的配置**：`GuardEngine` 在构造时就持有 `AppConfig` 引用并已 `Normalize()`，还用它算 `_logPath`/`ShadowStore`。直接改同一个实例会出现“界面已经显示新路径，实际监控还在旧路径”的错位。
+- **复用同一个窗体**：字段、校验、文案、DPI 布局都已经过 v1.1.9 的门禁与截图，加一个模式参数比另写一个设置窗口风险低得多；两套文案仍全部留在 `DashboardText`，`RunP8`/`RunP11` 可断言。
+- **第 7 个按钮的代价已被测过**：96 DPI 下 7 个按钮同一行仍不换行（右边界 830 < 客户区 900），144 DPI 下右边界 1091 < 1259，所以没有为它改布局或缩短标签。
+
+### 门禁
+- 构建 App / SelfTest 均 0 警告 0 错误。
+- `--phase all` **280 项 / 0 失败 / 退出码 0**。
+- 主界面 96 DPI 918x727（`.test-temp/v1110-main-96.png`）、144 DPI 1277x998（`.test-temp/v1110-main-144.png`）：7 按钮同排、无裁剪、页脚对齐。
+- 路径设置窗体 96 DPI 798x587（`.test-temp/v1110-wizard-96.png`）、144 DPI 1109x802（`.test-temp/v1110-wizard-144.png`）：标题为 `WallpaperGuard 路径设置`，按钮为 `重新检测 / 取消 / 保存`，说明行含「保存后请重启 WallpaperGuard」。
+- **已 publish**（2026-12-03 19:57）：`dist\WallpaperGuard.exe` = FileVersion **1.1.10.0**、533,504 B、`ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `AA01B3AA0E1F9E01`、`WallpaperGuard.Core.dll` `D2E5609FF9A5A9F6`。
+- **未部署**：安装位仍是 1.1.9.0，等用户在聊天里明确授权。
+
 ## [1.1.9] — 2026-12-03
 
 **首次运行引导：用向导确认 Steam 根目录 / 影子目录 / 备份目录**

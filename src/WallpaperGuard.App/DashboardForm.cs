@@ -65,6 +65,16 @@ internal sealed class DashboardForm : Form
 
     public event Action? ExitRequested;
 
+    /// <summary>从托盘打开「路径设置」：先把主界面叫出来，再弹模态向导（窗体随主界面居中）。</summary>
+    public void OpenPathSettings()
+    {
+        if (IsDisposed)
+            return;
+
+        ShowDashboard();
+        OpenSetupWizard();
+    }
+
     public void ShowDashboard()
     {
         if (IsDisposed)
@@ -400,6 +410,11 @@ internal sealed class DashboardForm : Form
         config.Click += (_, _) => OpenFile(_configPath, true);
         flow.Controls.Add(config);
 
+        var settings = UiTheme.Button("路径设置");
+        settings.Click += (_, _) => OpenSetupWizard();
+        _tip.SetToolTip(settings, "修改 Steam / 影子 / 备份路径；保存后需重启 WallpaperGuard 才生效");
+        flow.Controls.Add(settings);
+
         return flow;
     }
 
@@ -698,6 +713,30 @@ internal sealed class DashboardForm : Form
             _autoStartCheck.Checked = !enabled;
             _loading = false;
             SetResult("设置失败：" + ex.Message, true);
+        }
+    }
+
+    /// <summary>
+    /// 运行中打开路径向导：传配置副本，避免改动正在跑的保护引擎；
+    /// 保存后只提示「重启生效」，不热切换路径（影子与备份需要重新对账）。
+    /// </summary>
+    private void OpenSetupWizard()
+    {
+        try
+        {
+            using var wizard = new SetupWizardForm(
+                _config.Clone(),
+                _configPath,
+                _log,
+                autoDetect: false,
+                settingsMode: true);
+            wizard.ShowDialog(this);
+            SetResult(wizard.Saved ? DashboardText.SettingsSavedHint : DashboardText.SettingsCancelledHint, false);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("打开路径设置失败", ex);
+            SetResult("打开路径设置失败：" + ex.Message, true);
         }
     }
 

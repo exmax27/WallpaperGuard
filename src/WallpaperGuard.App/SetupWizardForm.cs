@@ -5,8 +5,9 @@ using WallpaperGuard.Core;
 namespace WallpaperGuard.App;
 
 /// <summary>
-/// 首次运行向导：确认 Steam 根目录、影子目录与备份目录。
-/// 只在缺少配置文件（或用 --setup 强制）时弹出；自动化脚本靠 --config / --dpi-override 绕开。
+/// 路径向导：确认 Steam 根目录、影子目录与备份目录。
+/// 首次运行（缺配置或 --setup）时弹出；运行中可从主界面「路径设置」或托盘菜单再次打开，
+/// 这时传入的是配置副本，保存后提示重启才生效。自动化脚本靠 --config / --dpi-override 绕开。
 /// </summary>
 internal sealed class SetupWizardForm : Form
 {
@@ -15,6 +16,7 @@ internal sealed class SetupWizardForm : Form
     private readonly AppConfig _config;
     private readonly string _configPath;
     private readonly Logger _log;
+    private readonly bool _settingsMode;
 
     private TextBox _steamBox = null!;
     private TextBox _shadowBox = null!;
@@ -30,11 +32,14 @@ internal sealed class SetupWizardForm : Form
     private bool _backupAuto;
     private bool _saved;
 
-    public SetupWizardForm(AppConfig seed, string configPath, Logger log, bool autoDetect)
+    /// <param name="seed">待确认的配置；路径设置模式下应传副本，避免改动正在运行的对象。</param>
+    /// <param name="settingsMode">true 表示运行中打开（「路径设置」），文案与按钮换成非首次运行的版本。</param>
+    public SetupWizardForm(AppConfig seed, string configPath, Logger log, bool autoDetect, bool settingsMode = false)
     {
         _config = seed;
         _configPath = configPath;
         _log = log;
+        _settingsMode = settingsMode;
 
         BuildLayout();
         LoadValues(seed, autoDetect);
@@ -52,7 +57,7 @@ internal sealed class SetupWizardForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        Text = DashboardText.SetupWindowTitle;
+        Text = _settingsMode ? DashboardText.SettingsWindowTitle : DashboardText.SetupWindowTitle;
         Icon = AppIcon.App;
         ClientSize = UiScale.Size(780, 540);
         DoubleBuffered = true;
@@ -102,7 +107,7 @@ internal sealed class SetupWizardForm : Form
 
         var title = new Label
         {
-            Text = "首次运行设置",
+            Text = _settingsMode ? DashboardText.SettingsHeaderTitle : DashboardText.SetupHeaderTitle,
             Font = UiTheme.Font(15f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             BackColor = UiTheme.Surface,
@@ -112,7 +117,7 @@ internal sealed class SetupWizardForm : Form
 
         var subtitle = new Label
         {
-            Text = "硬链接影子 · 自动备份 · 状态监控",
+            Text = _settingsMode ? DashboardText.SettingsHeaderSubtitle : DashboardText.SetupHeaderSubtitle,
             Font = UiTheme.Font(9f),
             ForeColor = UiTheme.TextMuted,
             BackColor = UiTheme.Surface,
@@ -130,7 +135,7 @@ internal sealed class SetupWizardForm : Form
     {
         return new Label
         {
-            Text = DashboardText.SetupIntro,
+            Text = _settingsMode ? DashboardText.SettingsIntro : DashboardText.SetupIntro,
             Font = UiTheme.Font(9f),
             ForeColor = UiTheme.TextMuted,
             BackColor = UiTheme.Canvas,
@@ -170,7 +175,7 @@ internal sealed class SetupWizardForm : Form
         table.Controls.Add(
             new Label
             {
-                Text = DashboardText.SetupTip,
+                Text = _settingsMode ? DashboardText.SettingsTip : DashboardText.SetupTip,
                 Font = UiTheme.Font(8.5f),
                 ForeColor = UiTheme.TextMuted,
                 BackColor = UiTheme.Surface,
@@ -297,11 +302,11 @@ internal sealed class SetupWizardForm : Form
             Margin = Padding.Empty
         };
 
-        _saveButton = UiTheme.Button(DashboardText.SetupSaveButton, true);
+        _saveButton = UiTheme.Button(_settingsMode ? DashboardText.SettingsSaveButton : DashboardText.SetupSaveButton, true);
         _saveButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
         _saveButton.Click += OnSave;
 
-        var cancel = UiTheme.Button(DashboardText.SetupCancelButton);
+        var cancel = UiTheme.Button(_settingsMode ? DashboardText.SettingsCancelButton : DashboardText.SetupCancelButton);
         cancel.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
         cancel.Click += (_, _) => Skip();
 
@@ -426,17 +431,17 @@ internal sealed class SetupWizardForm : Form
         }
 
         _saved = true;
-        _log.Info(DashboardText.SetupSaved(_configPath));
+        _log.Info(_settingsMode ? DashboardText.SettingsSaved(_configPath) : DashboardText.SetupSaved(_configPath));
         _log.Info(
-            $"引导结果：Steam={_config.SteamPath}，影子={_config.ShadowRoot}，备份={_config.BackupRoot}，" +
-            $"工坊内 {inspection.ItemCount} 个作品，清单 {(inspection.HasManifest ? "有" : "无")}");
+            $"{(_settingsMode ? "路径设置" : "引导")}结果：Steam={_config.SteamPath}，影子={_config.ShadowRoot}，" +
+            $"备份={_config.BackupRoot}，工坊内 {inspection.ItemCount} 个作品，清单 {(inspection.HasManifest ? "有" : "无")}");
         DialogResult = DialogResult.OK;
         Close();
     }
 
     private void Skip()
     {
-        _log.Info(DashboardText.SetupSkipped);
+        _log.Info(_settingsMode ? DashboardText.SettingsSkipped : DashboardText.SetupSkipped);
         DialogResult = DialogResult.Cancel;
         Close();
     }

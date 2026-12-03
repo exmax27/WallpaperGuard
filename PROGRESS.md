@@ -1,21 +1,23 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-03（v1.1.9 首次运行引导已完成、门禁通过、已发布并部署到 `D:\WallpaperGuard\app`，运行中）
+> 最后更新：2026-12-03（v1.1.10 路径设置入口已完成、门禁通过、已 publish 到 `dist` 但**尚未部署**安装位）
 
 ## 1. 一句话状态
 
-**v1.1.9 代码与自检已完成，待发布 / 部署**：新增**首次运行引导**（App 的 `SetupWizardForm` + Core 的 `SetupProbe`）——首次启动时用注册表探测到的 Steam 位置预填「Steam 根目录 / 影子目录 / 备份目录」，三项都通过校验才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置。这替代了此前“手改 `%APPDATA%\WallpaperGuard\config.json`”的第一步，**其余配置项仍只走 config.json**。构建 0 警告 0 错误，**264 项自检全通过**（v1.1.8 为 229 项，新增 `RunP11` 首次运行引导探测 35 项）。**`dist` 已 publish 为 1.1.9.0**（2026-12-03 19:09，533,504 B，图标 32x32），并已按用户授权**部署到 `D:\WallpaperGuard\app`**（19:25，旧版备份 `app.bak-v118`，重启后日志走完「对账中 → 监控中」，无 WARN/ERROR）。144 DPI 那 1px 蓝线仍只有取证、未修。
+**v1.1.10 代码、自检、截图与 publish 已完成，待部署**：在 v1.1.9 首次运行引导之上加了**「路径设置」入口**——主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能随时重新打开同一个向导改 Steam 根目录 / 影子目录 / 备份目录；改动落在 `AppConfig.Clone()` 副本上，保存只写 `config.json`，界面提示「重启 WallpaperGuard 后生效」（刻意不做进程内热重载）。构建 0 警告 0 错误，**280 项自检全通过**（v1.1.9 为 264 项：`RunP0` 加 4 项 `Clone` 深拷贝、`RunP11` 加 12 项路径设置文案），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.10.0**（533,504 B，图标 32x32），**尚未部署到安装位**。144 DPI 那 1px 蓝线仍只有取证、未修。
+
+**上一版（v1.1.9）回顾**：新增**首次运行引导**（App 的 `SetupWizardForm` + Core 的 `SetupProbe`）——首次启动时用注册表探测到的 Steam 位置预填「Steam 根目录 / 影子目录 / 备份目录」，三项都通过校验才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置。这替代了此前“手改 `%APPDATA%\WallpaperGuard\config.json`”的第一步，**其余配置项仍只走 config.json**。构建 0 警告 0 错误，**264 项自检全通过**（v1.1.8 为 229 项，新增 `RunP11` 首次运行引导探测 35 项）。**`dist` 已 publish 为 1.1.9.0**（2026-12-03 19:09，533,504 B，图标 32x32），并已按用户授权**部署到 `D:\WallpaperGuard\app`**（19:25，旧版备份 `app.bak-v118`，重启后日志走完「对账中 → 监控中」，无 WARN/ERROR）。144 DPI 那 1px 蓝线仍只有取证、未修。
 
 ## 2. 版本与落点
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.9**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.9.0**（533,504 B，2026-12-03 19:09 publish） |
-| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 `807243C9BC1244D4`（3,130,368 B）；exe `EADC783303C09CE5`；`WallpaperGuard.Core.dll` `4259E93422E00F8E`（v1.1.9 产物） |
+| 版本 | **v1.1.10**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.10.0**（533,504 B，2026-12-03 19:57 publish；ProductVersion `1.1.10+164f98d…`） |
+| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`AA01B3AA0E1F9E01`**、`WallpaperGuard.Core.dll` **`D2E5609FF9A5A9F6`**（v1.1.10 产物）；v1.1.9 为 `807243C9BC1244D4` / `4259E93422E00F8E` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.9.0**，2026-12-03 19:25 部署；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.9.0**，2026-12-03 19:25 部署，**1.1.10 尚未部署**；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
@@ -26,6 +28,14 @@
 | 门禁 | 结果 |
 |---|---|
 | 构建（App + SelfTest） | 0 警告 0 错误 |
+| 构建（App + SelfTest，v1.1.10） | 0 警告 0 错误（2026-12-03 实测） |
+| 自检 `--phase all`（v1.1.10） | **280 项 / 失败 0 / 退出码 0**（v1.1.9 为 264 项：`RunP0` +4 项 `AppConfig.Clone` 深拷贝、`RunP11` +12 项路径设置文案） |
+| 主界面 7 按钮 96 DPI | 外框 **918x727**；「立即对账/暂停监控/打开备份目录/打开影子目录/打开日志/打开配置文件/路径设置」同一行不换行、无裁剪（x 55…**739**，右边界 830 < 900），`.test-temp/v1110-main-96.png` |
+| 主界面 7 按钮 144 DPI | 外框 **1277x998**；7 按钮 x 65…**971**（w=120，右边界 1091），页脚仍右对齐，`.test-temp/v1110-main-144.png` |
+| 路径设置窗体 96 DPI | 外框 **798x587**，标题 `WallpaperGuard 路径设置`，头部「路径设置 / 硬链接影子 · 自动备份 · 状态监控」，底部 `重新检测 / 取消 / 保存`（保存为主色），`.test-temp/v1110-wizard-96.png` |
+| 路径设置窗体 144 DPI | 外框 **1109x802**（系数 1.399），三字段与按钮同步放大、右对齐，`.test-temp/v1110-wizard-144.png` |
+| 发布（v1.1.10） | **已完成**（2026-12-03 19:57）：`dist\WallpaperGuard.exe` FileVersion **1.1.10.0**、533,504 B、`ExtractAssociatedIcon` 32x32 |
+| 部署（v1.1.10） | **未做**：等用户在聊天里明确授权「部署」后再覆盖 `D:\WallpaperGuard\app` |
 | 构建（App + SelfTest，v1.1.9） | 0 警告 0 错误（2026-12-03 实测，App 2.89s、SelfTest 1.66s） |
 | 自检 `--phase all`（v1.1.9） | **264 项 / 失败 0 / 退出码 0**（v1.1.8 为 229 项；新增 `RunP11` 首次运行引导探测 35 项，覆盖三路径校验码、推荐路径、文案纯函数） |
 | 引导向导 96 DPI | 客户区 780x540、外框 798x587；三个字段 + 提示行 + 底部按钮全部在框内、无裁剪（`.test-temp/wizard-96.print.png`） |
@@ -66,13 +76,13 @@
 | 改主界面布局 | `src/WallpaperGuard.App/DashboardForm.cs`（`BuildLayout` 95、`BuildHeader` 144、`BuildCards` 210、`BuildCard` 237、`BuildError` 338、`BuildActions` 366、`BuildPaths` 406、`AddPathRow` 459、`BuildFooter` 478、`LayoutFooter` 531、`UpdateStatus` 565、容量写入 593、`PhasePalette` 613、`OnTogglePause` 627、`OnReconcile` 653；字段 `_backupPathRow` 37） |
 | 改主题色 / 控件样式 | `src/WallpaperGuard.App/UiControls.cs`（`UiTheme` / `RoundedPanel` / `RoundedButton` / `StatusPill` / `Glyph` / `PathRow` 494，标题可写 535、`SetHint` 554、自带 ToolTip） |
 | 改界面文案 | `src/WallpaperGuard.Core/DashboardText.cs`（纯函数，P8 断言） |
-| 改首次运行引导 | UI `src/WallpaperGuard.App/SetupWizardForm.cs`（`BuildFields`、`AutoFill`、`UpdateInspection`、`OnSave`）；探测/推荐/校验 `src/WallpaperGuard.Core/SetupProbe.cs`（`DetectSteamPath` 58、`SuggestShadowRoot` 82、`SuggestBackupRoot` 95、`Inspect` 104、`SetupIssue` 6）；文案 `DashboardText.cs` 152-211；触发条件 `CommandLineOptions.ShouldRunSetup` 24；接线 `Program.cs` 的 `RunSetupIfNeeded` 121 |
+| 改首次运行引导 / 路径设置 | UI `src/WallpaperGuard.App/SetupWizardForm.cs`（`BuildFields`、`AutoFill`、`UpdateInspection`、`OnSave`；`_settingsMode` 决定标题/说明/按钮文案）；探测/推荐/校验 `src/WallpaperGuard.Core/SetupProbe.cs`（`DetectSteamPath` 58、`SuggestShadowRoot` 82、`SuggestBackupRoot` 95、`Inspect` 104、`SetupIssue` 6）；配置深拷贝 `AppConfig.cs` 的 `Clone()` 87；文案 `DashboardText.cs` 150-240（`SetupHeaderTitle` 154、`SettingsWindowTitle` 218）；触发条件 `CommandLineOptions.ShouldRunSetup` 24、接线 `Program.cs` 的 `RunSetupIfNeeded` 121；运行中入口 `DashboardForm.cs`（`OpenPathSettings` 69、`BuildActions` 376 的 `settings` 按钮、`OpenSetupWizard` 723）与 `TrayContext.cs`（`PathSettingsRequested` 28、菜单项 61） |
 | 改托盘菜单 / 图标切换 | `src/WallpaperGuard.App/TrayContext.cs`（`_usageItem` 16、菜单加入 52、`UpdateStatus` 81、`RefreshPauseItems` 112、`RefreshUsageItem` 125、`Pause` 131、`ResumeMonitor` 146、`TrayIconColor` 160、`IconForPhase` 169） |
 | 改启动 / 单实例 / 退出 | `src/WallpaperGuard.App/Program.cs`、`ShowDashboardSignal.cs`、`StartupManager.cs`、`CommandLineOptions.cs` |
 | 改“打开目录/文件”行为 | `src/WallpaperGuard.App/ShellLauncher.cs` |
 | 改通知气泡 | `src/WallpaperGuard.App/WinNotifier.cs`（`UiText.Truncate` 也在里面，46 行起） |
 | 换图标 | `assets/icon-src.png`、`assets/tray-src.png` → 跑 `tools/IconPack` → 构建 → 发布 |
-| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 151 / `RunP1` 199 / `RunP2` 245 / `RunP3` 361 / `RunP4` 424（含备份容量 7 项）/ `RunP4Events` 545 / `RunP5` 622 / `RunP10` 671（暂停监控）/ `RunP8` 760（含容量文案 5 项）/ `RunP9` 847 / `RunP11` 908（首次运行引导）） |
+| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 153（含 `Clone` 深拷贝 4 项）/ `RunP1` 208 / `RunP2` 256 / `RunP3` 372 / `RunP4` 435（含备份容量 7 项）/ `RunP4Events` 556 / `RunP5` 633 / `RunP10` 680（暂停监控）/ `RunP8` 771（含容量文案 5 项）/ `RunP9` 858 / `RunP11` 917（首次运行引导 + 路径设置文案）） |
 
 ## 5. 已完成（能力清单）
 
@@ -81,12 +91,13 @@
 - 启动全量对账 + 每 2s 轮询日志 + 偏移持久化（`state.json`，损坏自动改名 `.bad-*`）。
 - 备份安全：不覆盖已有备份；跨卷复制后按文件数 + 字节数实测；孤儿影子自动回收。
 - 托盘常驻、单实例、第二实例唤醒主界面、开机自启动（HKCU Run + `--minimized`）、气泡通知。
-- 主界面：状态胶囊 + 三张统计卡 + 错误条 + 六个操作按钮 + 数据路径卡 + 页脚；关闭=隐藏到托盘。
+- 主界面：状态胶囊 + 三张统计卡 + 错误条 + 七个操作按钮（v1.1.10 起含「路径设置」）+ 数据路径卡 + 页脚；关闭=隐藏到托盘。
 - **DPI 自适应**（v1.1.5）：字号/间距/圆角/行高/客户区全部由一个缩放系数换算；屏幕放不下时整体等比收缩（下限 0.75），不再裁剪。
 - **暂停监控**（v1.1.7）：托盘菜单“暂停监控 15/30/60 分钟 + 立即恢复监控”、主界面“暂停监控/恢复监控”按钮；暂停期间 `PollOnceAsync` 直接返回 0（**不读工坊日志、不推进偏移**），积压事件留到恢复后补处理；到点由 `EndPauseAsync` 自动恢复并补一次全量对账；新增阶段 `已暂停`（胶囊橙色、托盘图标转灰、菜单项显示剩余时间）。
 - **备份触发详情**（v1.1.6）：备份成功/失败都记一条 `BackupDetail`（作品 id、备份路径、成功与否、原因、异常、触发事件、时间、工坊日志路径），随 `GuardStatus.LastBackupDetail` 到主界面与通知；`WorkshopLogReader.LastRemovalEvent` 保留每张壁纸最近一条删除事件（含 1 基日志行号）；界面文案由 `DashboardText.BackupTrigger / BackupStatusWord / BackupDetailText` 三个纯函数生成。
 - **备份容量统计**（v1.1.8）：`BackupInventory.Scan` 扫备份根，只统计以作品 id 命名的子目录（跳过 `.copying-*` 临时目录），得出张数 / 文件数 / 总字节 / 最大一张；每次对账结束与每次备份成功后各刷新一次，随 `GuardStatus.BackupUsage` 下发。主界面「备份目录」行的标题显示 `备份目录 · 备份 3 张 · 1.5 KB`（悬停给完整明细），托盘菜单加只读项 `备份：…`，点「打开备份目录」即可进目录清理。
 - **首次运行引导**（v1.1.9）：缺 `config.json` 时先弹「WallpaperGuard 首次运行设置」，用注册表（HKCU `Software\Valve\Steam` → HKLM `WOW6432Node`）探测 Steam 根目录并预填影子 / 备份推荐路径；三项分别校验（空 / 目录不存在 / 缺 steamapps / 影子跨卷 / 放进工坊内容目录 / 备份与影子相同），全通过才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置，之后可用 `--setup` 再打开。`--no-wizard` 或任何带 `--config`/`--dpi-override`/`--smoke-ms` 的自动化调用都不会弹窗。
+- **路径设置入口**（v1.1.10）：向导改成双模式，主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能在**运行中**重新打开它；改动落在 `AppConfig.Clone()` 副本（`IgnoreItemIds` 独立，不污染正在跑的 `GuardEngine`），保存只写 `config.json`，界面与日志都提示「重启 WallpaperGuard 后生效」，**故意不做进程内热重载**——影子/备份必须按新路径重新对账，热切会把旧影子的 `index.json` 与新根目录混在一起。
 - 图标：用户原图直出（蓝色光泽盾牌 = 应用/标题栏/exe；黑色线稿盾牌剪影 = 托盘，按状态绿/灰/黑）。
 
 ## 6. 已知边界（是设计，不是 bug，别误修）
@@ -99,7 +110,8 @@
 - **备份容量是按需全量扫描**（v1.1.8）：`BackupInventory.Scan` 每次都对备份根做一次目录遍历（复用 `ShadowStore.MeasureTree`，跳过重解析点），备份目录很大时对账会多花一点时间；不做缓存与增量，因为备份目录平时是静态的、扫描次数很低。
 - **清理入口只到“打开目录”**（v1.1.8）：程序不替你删备份（数据安全优先，删错无法恢复），只显示占用并打开备份根，删除由用户在资源管理器里自己做。
 - **首次运行引导只覆盖三项**（v1.1.9）：Steam 根目录 / 影子目录 / 备份目录。`AppId`、`PollSeconds`、`AutoStart`、`Notify`、`DryRun`、`IgnoreItemIds` 等仍只走 `config.json`；刻意不做通用配置编辑器（见 `PRD.md` 第 3 节）。
-- **引导只在缺配置时自动出现**：配置已存在就不弹（改路径要显式 `--setup`）。这是为了避免老用户升级后被拦一次；代价是“装完先手建 config”的老流程仍不弹。
+- **引导只在缺配置时自动出现**：配置已存在就不弹（改路径可在主界面点「路径设置」、托盘「路径设置…」或命令行 `--setup`）。这是为了避免老用户升级后被拦一次；代价是“装完先手建 config”的老流程仍不弹。
+- **路径设置改完要重启才生效**（v1.1.10）：不热重载正在运行的 `GuardEngine`，因为影子根/备份根一换，旧 `index.json` 与新目录就是两套状态；程序只写配置并提示重启。
 - **深色主题 / 高对比度未适配**，界面固定浅色。
 - **无代码签名**，SmartScreen 可能提示未知发布者。
 - **git 已启用**（2026-12-02）：仓库根即项目根、分支 `master`；`git log` 记改了什么，`CHANGELOG.md` 仍负责解释“为什么这么改”。`.gitignore` 已排除 `bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/`（16 MB 索引缓存）`.vs/`。
@@ -112,6 +124,7 @@
 2. 深色模式：`UiTheme` 改为按主题取值（牵动 `RoundedPanel` / `StatusPill` / `Glyph` 自绘）。
 3. ~~备份容量统计 / 清理入口~~（v1.1.8 已完成：统计 + 打开目录；程序内删除旧备份仍未做）。
 4. ~~首次运行引导~~（v1.1.9 已完成：Steam 根目录 / 影子目录 / 备份目录三项向导 + 注册表探测 + 逐项校验；其余配置仍编辑 `config.json`）。
+4.1 ~~路径设置入口~~（v1.1.10 已完成：主界面第 7 个按钮 + 托盘菜单「路径设置…」，复用同一向导，传配置副本、保存后提示重启）。
 5. 144 DPI 那 1px 蓝线（2026-12-03 排查一轮，未定位，已记录在第 17 节）：下一步只剩「给 `RoundedButton.WndProc` 记消息序列 + 在 `OnPaint` 返回后立即局部 `CopyFromScreen`」，判断叠加发生在 `base.OnPaint` 之后还是 DWM 合成阶段。继续挖的成本已高，优先级最低。
 
 ## 8. 交接时的自检清单

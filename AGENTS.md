@@ -14,7 +14,7 @@
 | `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节与 18 节按版本，17 节是 144 DPI 蓝线排查） |
 | `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
 | `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
-| `HANDOFF.md` | ≈4.0K tok | **默认不读**：v1.1.8 全量快照（结构/行号/部署历史/回滚），只在需要“整体导览或某版部署记录”时读 |
+| `HANDOFF.md` | ≈4.6K tok | **默认不读**：v1.1.10 全量快照（结构/行号/部署历史/回滚），只在需要“整体导览或某版部署记录”时读 |
 | `AUDIT.md` / `check.md` | — | 通用提示词模板，与本项目无关，**不要读** |
 
 接手时只需两条命令确认“环境是好的”，不要跑全量验证：
@@ -22,7 +22,7 @@
 ```bash
 cd "D:\Work place\DSH\wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release   # 期望 0 警告 0 错误
-dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 264 项 / 0 失败 / 退出码 0
+dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 280 项 / 0 失败 / 退出码 0
 ```
 
 ## 1. 项目是什么
@@ -44,7 +44,7 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 |---|---|
 | `src/WallpaperGuard.Core/` | 15 个文件（14 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout / SetupProbe |
 | `src/WallpaperGuard.App/` | 13 个文件（11 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / WinNotifier |
-| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，264 项断言 |
+| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，280 项断言 |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
@@ -80,6 +80,8 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）。
 
 **首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(24) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(121) 在 `LoadOrCreateAt` 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
+
+**路径设置（v1.1.10）**：同一个 `SetupWizardForm` 加了 `settingsMode`（构造函数第 5 个参数，默认 `false`；`Program.cs` 的既有调用不动）。运行中改路径有两个入口——主界面操作栏第 7 个按钮「路径设置」（`DashboardForm.BuildActions` 376 之后的 `settings`）与托盘菜单「路径设置…」（`TrayContext` 61，事件 `PathSettingsRequested` 28 → `Program.cs:57` → `DashboardForm.OpenPathSettings` 69 → `OpenSetupWizard` 723）。**传进去的是 `_config.Clone()`（`AppConfig.cs:87` 的深拷贝，含 `IgnoreItemIds` 独立副本）**，所以改的是副本、正在跑的 `GuardEngine` 不受影响；保存只写 `config.json`，界面用 `SetResult(DashboardText.SettingsSavedHint)` 提示「重启后生效」，**不做进程内热重载**（影子/备份要按新路径重新对账）。文案全部在 `DashboardText.cs` 150-240：`SetupHeaderTitle`(154) / `SetupHeaderSubtitle` / `SettingsWindowTitle`(218) 等，`RunP8`+`RunP11` 断言两套文案互不相同。
 
 ## 4. 运行逻辑（够用版，细节看代码）
 
@@ -148,12 +150,12 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **托盘的 Win11 折叠面板**是 XAML 岛（`TopLevelWindowForOverflowXamlIsland`），`GetWindowRect` 返回 0x0 截不到；托盘验收靠“读嵌入资源主色 + 日志里的状态切换”。
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.9.0**（2026-12-03 19:25 部署），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）与 `app.bak-v118`（1.1.8））；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.9.0**（2026-12-03 19:25 部署），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）与 `app.bak-v118`（1.1.8）；**1.1.10 只改了代码与 `dist`，尚未部署**——要走安装位必须先在聊天里拿到「部署」授权）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 264 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(153) / `RunP1`(199) / `RunP2`(247) / `RunP3`(363) / `RunP4`(426，含备份容量 7 项) / `RunP4Events`(547) / `RunP5`(624) / `RunP10`(671，暂停监控) / `RunP8`(762，含容量文案) / `RunP9`(849) / `RunP11`(908，首次运行引导探测)）；
+2. `SelfTest --phase all` → 280 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(153，含 `Clone` 深拷贝 4 项) / `RunP1`(208) / `RunP2`(256) / `RunP3`(372) / `RunP4`(435，含备份容量 7 项) / `RunP4Events`(556) / `RunP5`(633) / `RunP10`(680，暂停监控) / `RunP8`(771，含容量文案) / `RunP9`(858) / `RunP11`(917，首次运行引导探测 + 路径设置文案)）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。

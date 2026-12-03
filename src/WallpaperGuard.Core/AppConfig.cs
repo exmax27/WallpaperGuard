@@ -81,6 +81,17 @@ public sealed class AppConfig
         IgnoreItemIds ??= new List<uint>();
     }
 
+    /// <summary>
+    /// 深拷贝一份配置：路径设置在运行中修改副本，避免影响正在跑的保护引擎。
+    /// </summary>
+    public AppConfig Clone()
+    {
+        var text = JsonSerializer.Serialize(this, JsonOptions);
+        var clone = JsonSerializer.Deserialize<AppConfig>(text, JsonOptions) ?? new AppConfig();
+        clone.Normalize();
+        return clone;
+    }
+
     public void Save() => SaveAt(ConfigPath);
 
     public void SaveAt(string configPath)
