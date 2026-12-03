@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WallpaperGuard.Core</AssemblyName>
+    <RootNamespace>WallpaperGuard.Core</RootNamespace>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>

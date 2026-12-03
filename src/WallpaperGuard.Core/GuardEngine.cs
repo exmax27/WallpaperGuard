@@ -1,0 +1,1063 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+
+namespace WallpaperGuard.Core;
+
+public sealed record GuardStatus(
+    int ProtectedCount,
+    string Phase,
+    string? LastError,
+    string? LastBackupPath,
+    DateTime UpdatedUtc,
+    BackupDetail? LastBackupDetail = null,
+    DateTime? PauseUntilUtc = null,
+    BackupInventory? BackupUsage = null);
+
+/// <summary>最近一次备份的触发详情：谁触发的、触发的是哪条工坊日志、备份成功还是失败。</summary>
+public sealed record BackupDetail(
+    uint ItemId,
+    string BackupPath,
+    bool Success,
+    string Reason,
+    string? Error,
+    WorkshopLogEvent? Trigger,
+    DateTime Utc,
+    string LogPath = "");
+
+public sealed record ReconcileSummary(
+    int ShadowsBuilt,
+    int ShadowsRefreshed,
+    int Backups,
+    int Cleaned,
+    int DestinationExists,
+    int Unrecoverable,
+    int Failed);
+
+public sealed class GuardState
+{
+    public string LogPath { get; set; } = "";
+    public long Offset { get; set; }
+    public long CreationTimeUtcTicks { get; set; }
+    public DateTime SavedUtc { get; set; }
+}
+
+internal sealed class StateStore
+{
+    private readonly string _path;
+    private readonly Logger _log;
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public StateStore(string path, Logger log)
+    {
+        _path = path;
+        _log = log;
+    }
+
+    public GuardState? Load()
+    {
+        if (!File.Exists(_path))
+            return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<GuardState>(File.ReadAllText(_path), JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"偏移状态损坏，将从头读取日志：{ex.Message}");
+            try
+            {
+                File.Move(_path, _path + $".bad-{DateTime.Now:yyyyMMddHHmmss}", true);
+            }
+            catch
+            {
+                // 状态损坏不阻断保护。
+            }
+            return null;
+        }
+    }
+
+    public void Save(GuardState state)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            var tmp = _path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(state, JsonOptions));
+            File.Move(tmp, _path, true);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"偏移状态保存失败：{ex.Message}");
+        }
+    }
+}
+
+public sealed class GuardEngine
+{
+    private readonly AppConfig _config;
+    private readonly Logger _log;
+    private readonly INotifier _notifier;
+    private readonly ShadowStore _shadows;
+    private readonly WorkshopLogReader _reader;
+    private readonly string _logPath;
+    private readonly string _statePath;
+    private readonly StateStore _stateStore;
+    private readonly SemaphoreSlim _reconcileGate = new(1, 1);
+    private readonly object _primeGate = new();
+    private readonly object _statusGate = new();
+    private readonly object _indexGate = new();
+    private readonly ConcurrentDictionary<uint, object> _itemLocks = new();
+    private readonly ConcurrentDictionary<uint, DateTime> _pendingUpdates = new();
+    private readonly CancellationTokenSource _stop = new();
+    private Dictionary<uint, WorkshopItem> _contentById = new();
+    private Dictionary<uint, string?> _acfTimes = new();
+    private GuardStatus _status;
+    private string? _lastError;
+    private string? _lastBackupPath;
+    private BackupDetail? _lastBackupDetail;
+    private long _offset;
+    private long _logCreationTicks;
+    private bool _primed;
+    private bool _firstReconcile = true;
+    private int _started;
+    private Task? _loop;
+    private volatile bool _paused;
+    private DateTime? _pauseUntilUtc;
+    private volatile bool _resumeReconcilePending;
+    private BackupInventory? _backupUsage;
+
+    public GuardEngine(
+        AppConfig config,
+        Logger log,
+        INotifier? notifier = null,
+        string? statePath = null,
+        string? logPath = null)
+    {
+        _config = config;
+        _config.Normalize();
+        _log = log;
+        _notifier = notifier ?? NullNotifier.Instance;
+        _shadows = new ShadowStore(_config, log);
+        _reader = new WorkshopLogReader(_config.AppId);
+        _logPath = logPath ?? Path.Combine(_config.SteamPath, "logs", "workshop_log.txt");
+        _statePath = statePath ?? Path.Combine(AppConfig.DataDir, "state.json");
+        _stateStore = new StateStore(_statePath, log);
+        _status = new GuardStatus(_shadows.ShadowIds().Count, "未启动", null, null, DateTime.UtcNow);
+    }
+
+    public string LogFilePath => _logPath;
+    public string StateFilePath => _statePath;
+
+    public GuardStatus Status
+    {
+        get
+        {
+            lock (_statusGate)
+                return _status;
+        }
+    }
+
+    public event Action<GuardStatus>? StatusChanged;
+
+    /// <summary>是否处于“暂停监控”状态：暂停期间不读日志、不推进偏移，事件留到恢复后处理。</summary>
+    public bool IsPaused
+    {
+        get
+        {
+            lock (_statusGate)
+                return _paused;
+        }
+    }
+
+    /// <summary>暂停结束时刻（UTC）；未暂停时为 null。</summary>
+    public DateTime? PauseUntilUtc
+    {
+        get
+        {
+            lock (_statusGate)
+                return _paused ? _pauseUntilUtc : null;
+        }
+    }
+
+    /// <summary>暂停监控：到点自动恢复并补一次对账；重启后不保留暂停状态。</summary>
+    public void Pause(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(duration), "暂停时长必须大于零。");
+
+        DateTime until;
+        lock (_statusGate)
+        {
+            _paused = true;
+            until = DateTime.UtcNow + duration;
+            _pauseUntilUtc = until;
+        }
+
+        _log.Info($"暂停监控：{duration.TotalMinutes:0.#} 分钟（到 {until.ToLocalTime():HH:mm:ss}）。");
+        UpdateStatus("已暂停");
+        Notify(NotificationLevel.Info, "已暂停监控", $"暂停 {duration.TotalMinutes:0.#} 分钟，恢复后会自动补一次对账。");
+    }
+
+    /// <summary>立即恢复监控；恢复后由轮询循环补一次对账，避免暂停期间漏掉的下架。</summary>
+    public void Resume(string reason = "手动恢复")
+    {
+        lock (_statusGate)
+        {
+            if (!_paused)
+                return;
+            _paused = false;
+            _pauseUntilUtc = null;
+        }
+
+        _resumeReconcilePending = true;
+        _log.Info($"恢复监控：{reason}。");
+        UpdateStatus("监控中");
+        Notify(NotificationLevel.Info, "已恢复监控", reason);
+    }
+
+    /// <summary>剩余暂停时间；未暂停返回 null，已到点返回 <see cref="TimeSpan.Zero"/>。</summary>
+    private TimeSpan? RemainingPause()
+    {
+        lock (_statusGate)
+        {
+            if (!_paused)
+                return null;
+
+            if (_pauseUntilUtc is { } until)
+            {
+                var left = until - DateTime.UtcNow;
+                return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+            }
+
+            return TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>结束暂停（到点或恢复）：回到监控中，并补一次对账。</summary>
+    private async Task EndPauseAsync(string reason, CancellationToken ct)
+    {
+        lock (_statusGate)
+        {
+            _paused = false;
+            _pauseUntilUtc = null;
+        }
+
+        _log.Info($"恢复监控：{reason}。");
+        UpdateStatus("监控中");
+        Notify(NotificationLevel.Info, "已恢复监控", reason);
+
+        try
+        {
+            var summary = await ReconcileAsync(ct).ConfigureAwait(false);
+            _log.Info($"恢复监控后对账：建 {summary.ShadowsBuilt}，刷新 {summary.ShadowsRefreshed}，备份 {summary.Backups}，清理 {summary.Cleaned}。");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Error("恢复监控后对账失败", ex);
+        }
+    }
+
+    public void Start()
+    {
+        if (Interlocked.Exchange(ref _started, 1) != 0)
+            return;
+
+        UpdateStatus("启动对账", clearError: true);
+        _loop = Task.Run(async () =>
+        {
+            try
+            {
+                await ReconcileAsync(_stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.Error("启动对账失败", ex);
+                UpdateStatus("错误", error: ex.Message);
+                Notify(NotificationLevel.Error, "WallpaperGuard 对账失败", ex.Message);
+            }
+
+            while (!_stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await PollOnceAsync(_stop.Token).ConfigureAwait(false);
+
+                    // 手动恢复后补一次对账（暂停期间可能漏掉下架）。
+                    if (_resumeReconcilePending)
+                    {
+                        _resumeReconcilePending = false;
+                        await ReconcileAsync(_stop.Token).ConfigureAwait(false);
+                    }
+
+                    await ProcessPendingUpdatesAsync(false, _stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _log.Error("日志监听失败", ex);
+                    UpdateStatus("错误", error: ex.Message);
+                }
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(_config.PollSeconds), _stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        });
+    }
+
+    public async Task StopAsync()
+    {
+        _stop.Cancel();
+        if (_loop != null)
+        {
+            try
+            {
+                await _loop.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 正常停止。
+            }
+        }
+    }
+
+    public async Task<ReconcileSummary> ReconcileAsync(CancellationToken ct = default)
+    {
+        await _reconcileGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            return ReconcileCore(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Error("对账失败", ex);
+            UpdateStatus("错误", error: ex.Message);
+            Notify(NotificationLevel.Error, "WallpaperGuard 对账失败", ex.Message);
+            throw;
+        }
+        finally
+        {
+            _reconcileGate.Release();
+        }
+    }
+
+    public async Task<int> PollOnceAsync(CancellationToken ct = default)
+    {
+        // 暂停中：不读日志、不推进偏移，事件留到恢复后统一处理。
+        if (RemainingPause() is { } left)
+        {
+            if (left > TimeSpan.Zero)
+                return 0;
+
+            await EndPauseAsync("暂停结束", ct).ConfigureAwait(false);
+            return 0;
+        }
+
+        EnsurePrimed();
+
+        var length = GetLogLength();
+        var ticks = GetLogCreationTicks();
+        if (length < _offset ||
+            (_logCreationTicks != 0 && ticks != 0 && ticks != _logCreationTicks))
+        {
+            _reader.ResetHistory();
+            _offset = 0;
+        }
+
+        var result = _reader.ReadFrom(_logPath, _offset);
+        if (result.Reset)
+        {
+            _reader.ResetHistory();
+            _offset = 0;
+            result = _reader.ReadFrom(_logPath, 0);
+        }
+
+        foreach (var evt in result.Events)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await HandleEventAsync(evt, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"处理工坊日志事件失败：{evt.Kind} {evt.ItemId}", ex);
+                UpdateStatus("错误", error: ex.Message);
+            }
+        }
+
+        _offset = result.NextOffset;
+        _logCreationTicks = ticks;
+        SaveState();
+        return result.Events.Count;
+    }
+
+    public async Task HandleEventAsync(WorkshopLogEvent evt, CancellationToken ct = default)
+    {
+        if (evt == null)
+            return;
+
+        ct.ThrowIfCancellationRequested();
+        if (_config.IgnoreItemIds.Contains(evt.ItemId))
+            return;
+
+        switch (evt.Kind)
+        {
+            case LogEventKind.RemovalUnsubscribed:
+                HandleUnsubscribedRemoval(evt.ItemId);
+                break;
+
+            case LogEventKind.RemovalUnknown:
+                HandleUnknownRemoval(evt.ItemId, ct, evt);
+                break;
+
+            case LogEventKind.ChangedCached:
+                ScheduleRefresh(evt.ItemId);
+                break;
+
+            case LogEventKind.Unsubscribed:
+            case LogEventKind.DetailsFailed:
+                break;
+        }
+
+        await Task.CompletedTask;
+    }
+
+    public async Task<int> ProcessPendingUpdatesAsync(bool force = false, CancellationToken ct = default)
+    {
+        // 暂停期间不重建影子，待恢复后由轮询自然处理。
+        if (IsPaused)
+        {
+            await Task.CompletedTask;
+            return 0;
+        }
+
+        var now = DateTime.UtcNow;
+        var count = 0;
+
+        foreach (var pair in _pendingUpdates)
+        {
+            if (!force && pair.Value > now)
+                continue;
+
+            if (!_pendingUpdates.TryRemove(pair.Key, out _))
+                continue;
+
+            ct.ThrowIfCancellationRequested();
+            lock (GetItemLock(pair.Key))
+            {
+                RefreshItemLocked(pair.Key, ct);
+            }
+            count++;
+        }
+
+        await Task.CompletedTask;
+        return count;
+    }
+
+    private ReconcileSummary ReconcileCore(CancellationToken ct)
+    {
+        EnsurePrimed();
+        var (content, acf) = RefreshIndex();
+        UpdateStatus("对账中", clearError: true);
+
+        var summary = new Counts();
+        var ignore = new HashSet<uint>(_config.IgnoreItemIds);
+
+        foreach (var id in _shadows.ShadowIds())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ignore.Contains(id) || content.ContainsKey(id))
+                continue;
+
+            lock (GetItemLock(id))
+            {
+                ProcessOrphanShadowLocked(id, summary);
+            }
+        }
+
+        var ids = new HashSet<uint>(content.Keys);
+        ids.UnionWith(acf.Keys);
+
+        foreach (var id in ids.OrderBy(x => x))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ignore.Contains(id))
+                continue;
+
+            if (!content.TryGetValue(id, out var item))
+            {
+                if (!_shadows.HasShadow(id))
+                {
+                    if (_reader.LastRemoval(id) == LogEventKind.RemovalUnsubscribed)
+                    {
+                        continue;
+                    }
+
+                    var existingDest = Path.Combine(_config.BackupRoot, id.ToString());
+                    if (Directory.Exists(existingDest))
+                    {
+                        try
+                        {
+                            if (_shadows.MeasureDirectory(existingDest).Files > 0)
+                                continue;
+                        }
+                        catch
+                        {
+                            // 目录不可读时继续按无法恢复处理，避免误报已备份。
+                        }
+                    }
+
+                    summary.Unrecoverable++;
+                    _log.Warn($"无法恢复：{id} 既无内容也无影子（ACF 有记录或历史残留）。");
+                }
+                continue;
+            }
+
+            lock (GetItemLock(id))
+            {
+                var entry = _shadows.GetEntry(id);
+                var acfTime = acf.TryGetValue(id, out var time) ? time : null;
+                var hadShadow = _shadows.HasShadow(id);
+                var needRefresh = !hadShadow ||
+                    entry == null ||
+                    (acfTime != null && !string.Equals(entry.TimeUpdated, acfTime, StringComparison.Ordinal));
+
+                if (!needRefresh)
+                    continue;
+
+                if (_config.DryRun)
+                {
+                    _log.Info($"演练：将{(hadShadow ? "刷新" : "建立")}影子 {id}（{item.ContentPath}）");
+                    if (hadShadow) summary.Refreshed++;
+                    else summary.Built++;
+                    continue;
+                }
+
+                var build = _shadows.Build(id, item.ContentPath, acfTime, ct);
+                if (build.Success)
+                {
+                    if (hadShadow) summary.Refreshed++;
+                    else summary.Built++;
+                    if ((summary.Built + summary.Refreshed) % 10 == 0)
+                        _log.Info($"首次对账进度：已处理 {summary.Built + summary.Refreshed} 张，当前 {id}。");
+                }
+                else
+                {
+                    summary.Failed++;
+                    UpdateStatus("对账中", error: build.Error);
+                    Notify(NotificationLevel.Warning, "影子建立失败", $"{id}：{build.Error}");
+                }
+            }
+        }
+
+        // 对账结束顺手重算一次备份容量，保证主界面数字与磁盘一致。
+        _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+        UpdateStatus("监控中", clearError: summary.Failed == 0, error: summary.Failed > 0 ? _lastError : null);
+        var result = new ReconcileSummary(
+            summary.Built,
+            summary.Refreshed,
+            summary.Backups,
+            summary.Cleaned,
+            summary.DestinationExists,
+            summary.Unrecoverable,
+            summary.Failed);
+
+        if (_firstReconcile)
+        {
+            _firstReconcile = false;
+            if (!_config.DryRun)
+            {
+                var level = summary.Failed > 0 ? NotificationLevel.Warning : NotificationLevel.Info;
+                Notify(level, "WallpaperGuard 已开始保护",
+                    $"影子 {summary.Built + summary.Refreshed} 张，备份 {summary.Backups} 张，清理 {summary.Cleaned} 张。");
+            }
+        }
+        else if (summary.Backups > 0 || summary.Cleaned > 0 || summary.Failed > 0)
+        {
+            Notify(summary.Failed > 0 ? NotificationLevel.Warning : NotificationLevel.Info,
+                "WallpaperGuard 对账完成",
+                $"备份 {summary.Backups} 张，清理 {summary.Cleaned} 张，失败 {summary.Failed} 张。");
+        }
+
+        return result;
+    }
+
+    private void ProcessOrphanShadowLocked(uint id, Counts summary)
+    {
+        var removal = _reader.LastRemoval(id);
+        if (removal == LogEventKind.RemovalUnsubscribed)
+        {
+            summary.Cleaned++;
+            if (_config.DryRun)
+            {
+                _log.Info($"演练：将清理用户取消订阅的影子 {id}。");
+                return;
+            }
+
+            if (_shadows.Remove(id))
+                Notify(NotificationLevel.Info, "已忽略取消订阅", $"{id} 为用户主动取消订阅，已清理影子，不备份。");
+            return;
+        }
+
+        BackupShadowLocked(
+            id,
+            summary,
+            removal == LogEventKind.RemovalUnknown ? "作品被下架或删除" : "内容消失且无日志记录",
+            _reader.LastRemovalEvent(id));
+    }
+
+    private void BackupShadowLocked(uint id, Counts summary, string reason, WorkshopLogEvent? trigger = null)
+    {
+        var dest = Path.Combine(_config.BackupRoot, id.ToString());
+        if (Directory.Exists(dest))
+        {
+            if (_shadows.IsDestinationComplete(id, dest))
+            {
+                if (!_config.DryRun)
+                    _shadows.Remove(id);
+                summary.Cleaned++;
+                Notify(NotificationLevel.Info, "备份已存在", $"{id} 的目标目录已完整，清理影子。");
+            }
+            else
+            {
+                summary.DestinationExists++;
+                Notify(NotificationLevel.Warning, "目标已存在，未覆盖",
+                    $"{id} 的备份目录已存在且不完整；影子已保留，请人工检查。");
+            }
+            return;
+        }
+
+        if (_config.DryRun)
+        {
+            _log.Info($"演练：将备份 {id}（{reason}）到 {dest}。");
+            summary.Backups++;
+            return;
+        }
+
+        var outcome = _shadows.Backup(id, _config.BackupRoot, out var actualDest, out var error);
+        switch (outcome)
+        {
+            case BackupOutcome.Moved:
+            case BackupOutcome.Copied:
+                summary.Backups++;
+                var success = new BackupDetail(
+                    id,
+                    actualDest,
+                    true,
+                    reason,
+                    null,
+                    trigger,
+                    DateTime.UtcNow,
+                    _logPath);
+                _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+                UpdateStatus("监控中", backup: actualDest, detail: success);
+                _log.Info($"备份成功：{id} -> {actualDest}（{reason}；{DashboardText.BackupTrigger(success)}）。");
+                Notify(NotificationLevel.Info, "壁纸已备份",
+                    $"{id} 已保存到 {actualDest}（{DashboardText.BackupTrigger(success)}）。");
+                break;
+
+            case BackupOutcome.DestinationExists:
+                if (_shadows.IsDestinationComplete(id, actualDest))
+                {
+                    _shadows.Remove(id);
+                    summary.Cleaned++;
+                    Notify(NotificationLevel.Info, "备份已存在", $"{id} 的目标目录已完整，清理影子。");
+                }
+                else
+                {
+                    summary.DestinationExists++;
+                    Notify(NotificationLevel.Warning, "目标已存在，未覆盖",
+                        $"{id} 的备份目录已存在且不完整；影子已保留。");
+                }
+                break;
+
+            case BackupOutcome.ShadowMissing:
+                summary.Failed++;
+                var missing = new BackupDetail(
+                    id,
+                    actualDest,
+                    false,
+                    reason,
+                    "影子不存在，无法备份",
+                    trigger,
+                    DateTime.UtcNow,
+                    _logPath);
+                UpdateStatus("监控中", error: $"影子缺失：{id}", detail: missing);
+                _log.Warn($"备份失败：{id} 的影子不存在，无法备份（{DashboardText.BackupTrigger(missing)}）。");
+                break;
+
+            case BackupOutcome.Failed:
+                summary.Failed++;
+                var failure = new BackupDetail(
+                    id,
+                    actualDest,
+                    false,
+                    reason,
+                    error,
+                    trigger,
+                    DateTime.UtcNow,
+                    _logPath);
+                UpdateStatus("监控中", error: error ?? "备份失败", detail: failure);
+                _log.Warn($"备份失败：{id} -> {actualDest}（{error}；{DashboardText.BackupTrigger(failure)}）。");
+                Notify(NotificationLevel.Error, "壁纸备份失败",
+                    $"{id}：{error}（{DashboardText.BackupTrigger(failure)}）");
+                break;
+        }
+    }
+
+    private void HandleUnsubscribedRemoval(uint id)
+    {
+        lock (GetItemLock(id))
+        {
+            if (!_shadows.HasShadow(id))
+            {
+                _log.Info($"用户取消订阅：{id}，无影子需要清理。");
+                return;
+            }
+
+            if (_config.DryRun)
+            {
+                _log.Info($"演练：将清理用户取消订阅的影子 {id}。");
+                return;
+            }
+
+            if (_shadows.Remove(id))
+                Notify(NotificationLevel.Info, "已忽略取消订阅", $"{id} 为用户主动取消订阅，已清理影子，不备份。");
+        }
+    }
+
+    private void HandleUnknownRemoval(uint id, CancellationToken ct, WorkshopLogEvent? trigger = null)
+    {
+        lock (GetItemLock(id))
+        {
+            if (!_shadows.HasShadow(id))
+            {
+                var contentPath = FindContentPath(id);
+                if (contentPath == null)
+                {
+                    _log.Warn($"下架事件无法备份：{id} 的内容与影子都不存在。");
+                    UpdateStatus("监控中", error: $"无法恢复：{id}");
+                    Notify(NotificationLevel.Warning, "壁纸无法恢复", $"{id} 的内容和影子都不存在，无法备份。");
+                    return;
+                }
+
+                if (_config.DryRun)
+                {
+                    _log.Info($"演练：将从内容补建影子 {id} 后备份。");
+                    return;
+                }
+
+                var acfTime = GetAcfTime(id);
+                var build = _shadows.Build(id, contentPath, acfTime, ct);
+                if (!build.Success)
+                {
+                    _log.Error($"下架事件补建影子失败：{id}：{build.Error}");
+                    UpdateStatus("监控中", error: build.Error);
+                    Notify(NotificationLevel.Error, "壁纸备份失败", $"{id}：{build.Error}");
+                    return;
+                }
+            }
+
+            var summary = new Counts();
+            BackupShadowLocked(id, summary, "作品被下架或删除", trigger ?? _reader.LastRemovalEvent(id));
+            if (summary.Failed > 0)
+                UpdateStatus("监控中", error: _lastError);
+        }
+    }
+
+    private void ScheduleRefresh(uint id)
+    {
+        var delay = Math.Max(1, _config.UpdateRefreshDelaySeconds);
+        _pendingUpdates[id] = DateTime.UtcNow.AddSeconds(delay);
+        _log.Info($"工坊更新：{id}，将在 {delay} 秒后刷新影子。");
+    }
+
+    private void RefreshItemLocked(uint id, CancellationToken ct)
+    {
+        var contentPath = FindContentPath(id);
+        if (contentPath == null)
+        {
+            _log.Warn($"工坊更新无法刷新：{id} 的内容目录不存在。");
+            return;
+        }
+
+        if (_config.DryRun)
+        {
+            _log.Info($"演练：将刷新影子 {id}。");
+            return;
+        }
+
+        var build = _shadows.Build(id, contentPath, GetAcfTime(id), ct);
+        if (build.Success)
+        {
+            _log.Info($"工坊更新已刷新影子：{id}，{build.FileCount} 个文件。");
+            UpdateStatus("监控中", clearError: true);
+        }
+        else
+        {
+            _log.Warn($"工坊更新刷新失败：{id}：{build.Error}");
+            UpdateStatus("监控中", error: build.Error);
+            Notify(NotificationLevel.Warning, "影子刷新失败", $"{id}：{build.Error}");
+        }
+    }
+
+    private (Dictionary<uint, WorkshopItem> Content, Dictionary<uint, string?> Acf) RefreshIndex()
+    {
+        var content = new Dictionary<uint, WorkshopItem>();
+        foreach (var item in SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log))
+            content[item.Id] = item;
+
+        var acf = new Dictionary<uint, string?>();
+        foreach (var library in SteamWorkshop.FindLibraries(_config.SteamPath))
+        {
+            var acfPath = SteamWorkshop.FindAcfPath(library, _config.AppId);
+            if (acfPath == null)
+                continue;
+
+            try
+            {
+                foreach (var pair in SteamWorkshop.ReadInstalledItems(acfPath))
+                    acf[pair.Key] = pair.Value;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"读取 ACF 失败：{acfPath}：{ex.Message}");
+            }
+        }
+
+        lock (_indexGate)
+        {
+            _contentById = content;
+            _acfTimes = acf;
+        }
+
+        return (content, acf);
+    }
+
+    private string? FindContentPath(uint id)
+    {
+        lock (_indexGate)
+        {
+            if (_contentById.TryGetValue(id, out var item) && Directory.Exists(item.ContentPath))
+                return item.ContentPath;
+        }
+
+        foreach (var item in SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log))
+        {
+            if (item.Id != id)
+                continue;
+
+            lock (_indexGate)
+                _contentById[id] = item;
+
+            return Directory.Exists(item.ContentPath) ? item.ContentPath : null;
+        }
+
+        return null;
+    }
+
+    private string? GetAcfTime(uint id)
+    {
+        lock (_indexGate)
+            return _acfTimes.TryGetValue(id, out var time) ? time : null;
+    }
+
+    private void EnsurePrimed()
+    {
+        lock (_primeGate)
+        {
+            if (_primed)
+                return;
+
+            var state = _stateStore.Load();
+            var length = GetLogLength();
+            var ticks = GetLogCreationTicks();
+            var reset = false;
+
+            if (state != null)
+            {
+                if (!string.IsNullOrEmpty(state.LogPath) &&
+                    !string.Equals(state.LogPath, _logPath, StringComparison.OrdinalIgnoreCase))
+                    reset = true;
+                else if (state.CreationTimeUtcTicks != 0 && ticks != 0 &&
+                         state.CreationTimeUtcTicks != ticks)
+                    reset = true;
+                else if (state.Offset > length)
+                    reset = true;
+            }
+
+            if (reset)
+            {
+                _reader.ResetHistory();
+                _offset = 0;
+            }
+            else if (state != null)
+            {
+                _offset = Math.Max(0, state.Offset);
+            }
+            else
+            {
+                _offset = 0;
+            }
+
+            if (File.Exists(_logPath))
+            {
+                try
+                {
+                    _reader.ReadFrom(_logPath, 0);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"读取历史日志失败：{ex.Message}");
+                }
+            }
+
+            if (state == null)
+                _offset = length;
+
+            _logCreationTicks = ticks;
+            _primed = true;
+            SaveState();
+        }
+    }
+
+    private void SaveState()
+    {
+        _stateStore.Save(new GuardState
+        {
+            LogPath = _logPath,
+            Offset = _offset,
+            CreationTimeUtcTicks = _logCreationTicks,
+            SavedUtc = DateTime.UtcNow
+        });
+    }
+
+    private long GetLogLength()
+    {
+        try
+        {
+            return File.Exists(_logPath) ? new FileInfo(_logPath).Length : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private long GetLogCreationTicks()
+    {
+        try
+        {
+            return File.Exists(_logPath) ? new FileInfo(_logPath).CreationTimeUtc.Ticks : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private object GetItemLock(uint id) => _itemLocks.GetOrAdd(id, _ => new object());
+
+    private void UpdateStatus(
+        string phase,
+        string? error = null,
+        bool clearError = false,
+        string? backup = null,
+        BackupDetail? detail = null)
+    {
+        GuardStatus status;
+        lock (_statusGate)
+        {
+            if (clearError)
+                _lastError = null;
+            else if (error != null)
+                _lastError = error;
+
+            if (backup != null)
+                _lastBackupPath = backup;
+
+            if (detail != null)
+                _lastBackupDetail = detail;
+
+            // 暂停期间后台动作仍可能刷状态，统一压回“已暂停”，避免药丸颜色乱跳。
+            if (_paused && phase == "监控中")
+                phase = "已暂停";
+
+            status = new GuardStatus(
+                _shadows.ShadowIds().Count,
+                phase,
+                _lastError,
+                _lastBackupPath,
+                DateTime.UtcNow,
+                _lastBackupDetail,
+                _paused ? _pauseUntilUtc : null,
+                _backupUsage);
+            _status = status;
+        }
+
+        try
+        {
+            StatusChanged?.Invoke(status);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"状态通知失败：{ex.Message}");
+        }
+    }
+
+    private void Notify(NotificationLevel level, string title, string message)
+    {
+        if (!_config.Notify)
+            return;
+
+        try
+        {
+            _notifier.Notify(level, title, message);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"通知失败：{ex.Message}");
+        }
+    }
+
+    private sealed class Counts
+    {
+        public int Built;
+        public int Refreshed;
+        public int Backups;
+        public int Cleaned;
+        public int DestinationExists;
+        public int Unrecoverable;
+        public int Failed;
+    }
+}

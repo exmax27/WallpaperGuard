@@ -1,0 +1,23 @@
+# 构建产物
+bin/
+obj/
+
+# 发布产物（xcopy 部署源，可由 dotnet publish 重建）
+dist/
+
+# 本地临时区：截图、冒烟配置、探针脚本、自绘实验（体积大且可重建）
+.test-temp/
+
+# 代理工具索引缓存（16 MB 生成物，非源码）
+.dsh-super-code/
+
+# IDE / 用户级文件
+.vs/
+*.user
+*.suo
+*.cache
+
+# 系统与工具缓存
+Thumbs.db
+desktop.ini
+.DS_Store

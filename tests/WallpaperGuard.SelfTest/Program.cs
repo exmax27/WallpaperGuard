@@ -1,0 +1,1000 @@
+using System.Diagnostics;
+using WallpaperGuard.Core;
+
+namespace WallpaperGuard.SelfTest;
+
+internal static class Program
+{
+    private static int _failures;
+    private static int _checks;
+
+    private static int Main(string[] args)
+    {
+        var phase = "all";
+        string? realSteam = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--phase" && i + 1 < args.Length)
+                phase = args[++i].ToLowerInvariant();
+            else if (args[i] == "--real" && i + 1 < args.Length)
+                realSteam = args[++i];
+        }
+
+        if (realSteam != null)
+        {
+            Console.WriteLine($"WallpaperGuard 真实只读扫描：{realSteam}");
+            RunReal(realSteam);
+            return _failures == 0 ? 0 : 1;
+        }
+
+        Console.WriteLine($"WallpaperGuard SelfTest phase={phase}");
+
+        if (phase is "all" or "p0")
+            RunP0();
+        if (phase is "all" or "p1")
+            RunP1();
+        if (phase is "all" or "p2")
+            RunP2();
+        if (phase is "all" or "p3")
+            RunP3();
+        if (phase is "all" or "p4")
+            RunP4();
+        if (phase is "all" or "p5")
+            RunP5();
+        if (phase is "all" or "p8")
+            RunP8();
+        if (phase is "all" or "p9")
+            RunP9();
+        if (phase is "all" or "p10")
+            RunP10();
+
+        Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void RunReal(string steamPath)
+    {
+        var appId = 431960u;
+        var logger = new Logger(Path.Combine(Directory.GetCurrentDirectory(), ".test-temp", "real-scan-logs"));
+        var libraries = SteamWorkshop.FindLibraries(steamPath);
+        Console.WriteLine($"库数量：{libraries.Count}");
+        var contentIds = new HashSet<uint>();
+        var acfIds = new HashSet<uint>();
+
+        foreach (var library in libraries)
+        {
+            var contentDir = SteamWorkshop.FindContentDir(library, appId);
+            var contentCount = 0;
+            if (contentDir != null && Directory.Exists(contentDir))
+            {
+                try
+                {
+                    contentCount = Directory.EnumerateDirectories(contentDir)
+                        .Count(path => uint.TryParse(Path.GetFileName(path), out _));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"内容扫描失败：{contentDir}：{ex.Message}");
+                }
+            }
+
+            var acfPath = SteamWorkshop.FindAcfPath(library, appId);
+            var installed = acfPath != null && File.Exists(acfPath)
+                ? SteamWorkshop.ReadInstalledItems(acfPath)
+                : new Dictionary<uint, string?>();
+            foreach (var id in installed.Keys)
+                acfIds.Add(id);
+
+            Console.WriteLine($"库：{library}");
+            Console.WriteLine($"  内容：{contentCount} 项");
+            Console.WriteLine($"  ACF：{installed.Count} 项（{acfPath ?? "缺失"}）");
+        }
+
+        foreach (var item in SteamWorkshop.ScanItems(appId, steamPath, logger))
+            contentIds.Add(item.Id);
+
+        Console.WriteLine($"内容总计：{contentIds.Count}");
+        Console.WriteLine($"ACF 合计：{acfIds.Count}");
+
+        var logPath = Path.Combine(PathUtil.Normalize(steamPath), "logs", "workshop_log.txt");
+        var reader = new WorkshopLogReader(appId);
+        var changed = 0;
+        var removalUnknown = 0;
+        var removalUnsubscribed = 0;
+        var unsubscribed = 0;
+        var detailsFailed = 0;
+        if (File.Exists(logPath))
+        {
+            var read = reader.ReadFrom(logPath, 0);
+            foreach (var evt in read.Events)
+            {
+                switch (evt.Kind)
+                {
+                    case LogEventKind.ChangedCached: changed++; break;
+                    case LogEventKind.RemovalUnknown: removalUnknown++; break;
+                    case LogEventKind.RemovalUnsubscribed: removalUnsubscribed++; break;
+                    case LogEventKind.Unsubscribed: unsubscribed++; break;
+                    case LogEventKind.DetailsFailed: detailsFailed++; break;
+                }
+            }
+
+            Console.WriteLine($"日志：{logPath}（{read.FileLength} 字节，{read.Events.Count} 个事件）");
+        }
+        else
+        {
+            Console.WriteLine($"日志：缺失（{logPath}）");
+        }
+
+        Console.WriteLine($"事件计数：changed={changed}，removing-unknown={removalUnknown}，removing-unsubscribed={removalUnsubscribed}，unsubscribed={unsubscribed}，details-failed={detailsFailed}");
+
+        var ids = new HashSet<uint>(contentIds);
+        ids.UnionWith(acfIds);
+        var reasonNone = 0;
+        var reasonUnknown = 0;
+        var reasonUnsubscribed = 0;
+        foreach (var id in ids)
+        {
+            switch (reader.LastRemoval(id))
+            {
+                case LogEventKind.RemovalUnknown: reasonUnknown++; break;
+                case LogEventKind.RemovalUnsubscribed: reasonUnsubscribed++; break;
+                default: reasonNone++; break;
+            }
+        }
+
+        Console.WriteLine($"当前条目历史原因：无记录={reasonNone}，下架未知={reasonUnknown}，取消订阅={reasonUnsubscribed}");
+        Console.WriteLine($"只读检查：未创建影子或备份目录（本次仅枚举与读取）。");
+        Check(contentIds.Count > 0, "真实内容扫描非空");
+        Check(acfIds.Count > 0, "真实 ACF 扫描非空");
+    }
+
+    private static void RunP0()
+    {
+        Section("P0 配置与日志");
+
+        var root = NewTemp();
+        try
+        {
+            var log = new Logger(Path.Combine(root, "logs"));
+            log.Info("自检日志");
+            var logFile = log.CurrentLogPath;
+            Check(File.Exists(logFile), "日志文件已创建");
+            Check(File.ReadAllText(logFile).Contains("自检日志"), "日志内容写入");
+
+            var expectedDataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "WallpaperGuard");
+            Equal(expectedDataDir, AppConfig.DataDir, "默认数据目录位于 %APPDATA%");
+            Equal(Path.Combine(expectedDataDir, "config.json"), AppConfig.ConfigPath, "默认配置路径");
+
+            var configPath = Path.Combine(root, "config", "config.json");
+            var config = AppConfig.LoadOrCreateAt(configPath, log);
+            Check(File.Exists(configPath), "默认配置已创建");
+            Equal(431960u, config.AppId, "默认 AppId");
+
+            config.SteamPath = Path.Combine(root, "steam");
+            config.ShadowRoot = Path.Combine(root, "shadow");
+            config.BackupRoot = Path.Combine(root, "backup");
+            config.SaveAt(configPath);
+
+            var loaded = AppConfig.LoadOrCreateAt(configPath, log);
+            Equal(config.SteamPath, loaded.SteamPath, "配置往返 SteamPath");
+            Equal(config.ShadowRoot, loaded.ShadowRoot, "配置往返 ShadowRoot");
+            Equal(config.BackupRoot, loaded.BackupRoot, "配置往返 BackupRoot");
+
+            File.WriteAllText(configPath, "{ 这不是 JSON");
+            var recovered = AppConfig.LoadOrCreateAt(configPath, log);
+            Equal(431960u, recovered.AppId, "损坏配置回退默认值");
+            var badFiles = Directory.GetFiles(Path.GetDirectoryName(configPath)!, "config.invalid-*.json");
+            Equal(1, badFiles.Length, "损坏配置已保留");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP1()
+    {
+        Section("P1 路径、KeyValues 与 Steam 扫描");
+
+        Equal(@"D:\a", PathUtil.Normalize(@"D:\a\"), "Normalize 去除尾部斜杠");
+        Equal(@"\\?\C:\x", PathUtil.Long(@"C:\x"), "Long 本地路径前缀");
+        Equal(@"\\?\UNC\server\share\x", PathUtil.Long(@"\\server\share\x"), "Long UNC 前缀");
+        Check(PathUtil.SameVolume(@"D:\a", @"D:\b"), "同一磁盘卷");
+        Check(!PathUtil.SameVolume(@"C:\a", @"D:\b"), "不同磁盘卷");
+
+        var kv = KeyValues.Parse("// 注释\n\"root\" { \"AppId\" \"431960\" \"Items\" { \"111\" { \"timeupdated\" \"123\" } } }");
+        Equal("431960", kv.Child("root")?.Child("APPID")?.Value, "KeyValues 大小写不敏感");
+        Equal("123", kv.Child("root")?.Child("Items")?.Child("111")?.Child("timeupdated")?.Value, "KeyValues 嵌套");
+        Equal(null, kv.Child("root")?.Child("missing"), "KeyValues 缺失键");
+
+        var acfPath = SteamWorkshop.FindAcfPath(@"D:\steam", 431960);
+        Check(acfPath != null, "真实 ACF 存在");
+        if (acfPath != null)
+        {
+            var items = SteamWorkshop.ReadInstalledItems(acfPath);
+            Equal(1085, items.Count, "真实 ACF 项目数");
+            Check(items.ContainsKey(1116186855), "真实 ACF 包含已知项目");
+        }
+
+        var libraries = SteamWorkshop.FindLibraries(@"D:\steam");
+        Check(libraries.Any(x => string.Equals(x, @"D:\steam", StringComparison.OrdinalIgnoreCase)), "发现主 Steam 库");
+
+        var root = NewTemp();
+        try
+        {
+            var log = new Logger(Path.Combine(root, "logs"));
+            var scanned = SteamWorkshop.ScanItems(431960, @"D:\steam", log);
+            Equal(1085, scanned.Count, "真实内容目录项目数");
+            Check(scanned.All(x => Directory.Exists(x.ContentPath)), "扫描路径均存在");
+
+            var itemDir = Path.Combine(root, "999");
+            Directory.CreateDirectory(itemDir);
+            File.WriteAllText(Path.Combine(itemDir, "project.json"), "{\"title\":\"测试标题\"}");
+            Equal("测试标题", SteamWorkshop.ReadTitle(itemDir), "读取 project.json 标题");
+            File.WriteAllText(Path.Combine(itemDir, "project.json"), "{ 无效");
+            Equal(null, SteamWorkshop.ReadTitle(itemDir), "无效 project.json 回退 null");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP2()
+    {
+        Section("P2 硬链接影子与备份");
+
+        var root = NewTemp();
+        try
+        {
+            var log = new Logger(Path.Combine(root, "logs"));
+            var sourceRoot = Path.Combine(root, "content");
+            var shadowRoot = Path.Combine(root, "shadow");
+            var backupRoot = Path.Combine(root, "backup");
+            var config = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "fake-steam"),
+                ShadowRoot = shadowRoot,
+                BackupRoot = backupRoot
+            };
+            Directory.CreateDirectory(config.SteamPath);
+
+            var store = new ShadowStore(config, log);
+            var source = Path.Combine(sourceRoot, "123");
+            CreateShadowSource(source);
+            var build = store.Build(123, source, "111", CancellationToken.None);
+            Check(build.Success, "建立影子成功");
+            Equal(3, build.FileCount, "影子文件数");
+            Equal(8L, build.TotalBytes, "影子字节数");
+            Check(store.HasShadow(123), "影子目录存在");
+            Equal(3, store.GetEntry(123)?.FileCount, "索引文件数");
+
+            Directory.Delete(source, true);
+            Equal("hello", File.ReadAllText(Path.Combine(shadowRoot, "123", "中文 目录", "壁纸.txt")), "删除源后影子可读");
+            Equal(3, File.ReadAllBytes(Path.Combine(shadowRoot, "123", "sub", "data.bin")).Length, "删除源后二进制影子可读");
+            Equal(0L, new FileInfo(Path.Combine(shadowRoot, "123", "empty.txt")).Length, "零字节文件保留");
+
+            var refreshed = Path.Combine(sourceRoot, "123");
+            Directory.CreateDirectory(refreshed);
+            File.WriteAllText(Path.Combine(refreshed, "new.txt"), "v2");
+            var rebuild = store.Build(123, refreshed, "222", CancellationToken.None);
+            Check(rebuild.Success, "刷新影子成功");
+            Equal("v2", File.ReadAllText(Path.Combine(shadowRoot, "123", "new.txt")), "刷新后内容为新版本");
+            Check(!File.Exists(Path.Combine(shadowRoot, "123", "中文 目录", "壁纸.txt")), "刷新替换旧影子");
+            Equal("222", store.GetEntry(123)?.TimeUpdated, "刷新索引时间");
+
+            Check(store.Remove(123), "清理影子");
+            Check(!store.HasShadow(123), "影子目录已删除");
+            Equal(null, store.GetEntry(123), "索引条目已删除");
+
+            var sourceMove = Path.Combine(sourceRoot, "321");
+            CreateShadowSource(sourceMove);
+            Check(store.Build(321, sourceMove, "1", CancellationToken.None).Success, "移动测试影子建立");
+            var moved = store.Backup(321, backupRoot, out var movedDest, out var movedError);
+            Equal(BackupOutcome.Moved, moved, $"同卷备份移动（{movedError}）");
+            Check(Directory.Exists(movedDest), "移动目标存在");
+            Check(!store.HasShadow(321), "移动后影子清理");
+            Equal(3, Directory.GetFiles(movedDest, "*", SearchOption.AllDirectories).Length, "移动目标文件数");
+
+            var sourceCopy = Path.Combine(sourceRoot, "654");
+            CreateShadowSource(sourceCopy);
+            Check(store.Build(654, sourceCopy, "1", CancellationToken.None).Success, "复制测试影子建立");
+            var copied = store.Backup(654, backupRoot, out var copiedDest, out var copiedError, forceCopy: true);
+            Equal(BackupOutcome.Copied, copied, $"强制复制备份（{copiedError}）");
+            Check(Directory.Exists(copiedDest), "复制目标存在");
+            Check(!store.HasShadow(654), "复制后影子清理");
+            Equal("hello", File.ReadAllText(Path.Combine(copiedDest, "中文 目录", "壁纸.txt")), "复制内容一致");
+
+            var sourceExists = Path.Combine(sourceRoot, "777");
+            CreateShadowSource(sourceExists);
+            Check(store.Build(777, sourceExists, "1", CancellationToken.None).Success, "已存在测试影子建立");
+            Directory.CreateDirectory(Path.Combine(backupRoot, "777"));
+            File.WriteAllText(Path.Combine(backupRoot, "777", "existing.txt"), "keep");
+            var exists = store.Backup(777, backupRoot, out _, out _);
+            Equal(BackupOutcome.DestinationExists, exists, "目标已存在不覆盖");
+            Check(store.HasShadow(777), "目标存在时保留影子");
+            Check(!store.IsDestinationComplete(777, Path.Combine(backupRoot, "777")), "不完整目标被识别");
+            store.Remove(777);
+
+            var sourceFail = Path.Combine(sourceRoot, "888");
+            CreateShadowSource(sourceFail);
+            Check(store.Build(888, sourceFail, "1", CancellationToken.None).Success, "失败清理测试影子建立");
+            var badRoot = Path.Combine(root, "backup-bad");
+            Directory.CreateDirectory(badRoot);
+            File.WriteAllText(Path.Combine(badRoot, "888"), "blocking file");
+            var failed = store.Backup(888, badRoot, out _, out _, forceCopy: true);
+            Equal(BackupOutcome.Failed, failed, "复制到文件目标失败");
+            Check(store.HasShadow(888), "失败后保留影子");
+            Equal(0, Directory.GetDirectories(badRoot, ".888.copying-*").Length, "失败后临时目录已清理");
+            store.Remove(888);
+
+            var corruptRoot = Path.Combine(root, "shadow-corrupt");
+            var corruptConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "fake-steam"),
+                ShadowRoot = corruptRoot,
+                BackupRoot = backupRoot
+            };
+            Directory.CreateDirectory(corruptRoot);
+            File.WriteAllText(Path.Combine(corruptRoot, "index.json"), "not json");
+            var recovered = new ShadowStore(corruptConfig, log);
+            Check(Directory.GetFiles(corruptRoot, "index.json.bad-*").Length == 1, "损坏索引已保留");
+            Equal(0, recovered.ShadowIds().Count, "损坏索引重建为空");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void CreateShadowSource(string path)
+    {
+        Directory.CreateDirectory(Path.Combine(path, "中文 目录"));
+        Directory.CreateDirectory(Path.Combine(path, "sub"));
+        File.WriteAllText(Path.Combine(path, "中文 目录", "壁纸.txt"), "hello");
+        File.WriteAllBytes(Path.Combine(path, "sub", "data.bin"), new byte[] { 1, 2, 3 });
+        File.WriteAllBytes(Path.Combine(path, "empty.txt"), Array.Empty<byte>());
+    }
+
+    private static void RunP3()
+    {
+        Section("P3 日志解析与增量读取");
+
+        var root = NewTemp();
+        try
+        {
+            var logPath = Path.Combine(root, "workshop_log.txt");
+            File.WriteAllText(logPath, string.Join("\n", new[]
+            {
+                "[2026-11-30 20:00:00] [AppID 999] Unsubscribed from item 1",
+                "[2026-11-30 20:00:01] [AppID 999] Detected workshop change : removing unsubscribed item 1",
+                "[2026-11-30 20:00:02] [AppID 431960] Unsubscribed from item 111",
+                "[2026-11-30 20:00:03] [AppID 431960] Detected workshop change : removing unsubscribed item 111",
+                "[2026-11-30 20:00:04] [AppID 431960] Get details for item 222 failed : Access Denied",
+                "[2026-11-30 20:00:05] [AppID 431960] Detected workshop change : removing unknown item 222",
+                "[2026-11-30 20:00:06] [AppID 431960] Detected workshop change : changed cached item 333, new manifest abc",
+                ""
+            }));
+
+            var reader = new WorkshopLogReader(431960);
+            var first = reader.ReadFrom(logPath, 0);
+            Equal(5, first.Events.Count, "日志事件数（过滤其他 AppID）");
+            Check(first.Events.Any(x => x.Kind == LogEventKind.Unsubscribed && x.ItemId == 111), "识别主动取消订阅");
+            Check(first.Events.Any(x => x.Kind == LogEventKind.RemovalUnsubscribed && x.ItemId == 111), "识别取消订阅移除");
+            Check(first.Events.Any(x => x.Kind == LogEventKind.RemovalUnknown && x.ItemId == 222), "识别下架移除");
+            Check(first.Events.Any(x => x.Kind == LogEventKind.ChangedCached && x.ItemId == 333 && x.Detail == "abc"), "识别工坊更新");
+            Equal("Access Denied", first.Events.First(x => x.Kind == LogEventKind.RemovalUnknown).Detail, "下架原因来自失败详情");
+            Equal(LogEventKind.RemovalUnsubscribed, reader.LastRemoval(111), "历史原因：取消订阅");
+            Equal(LogEventKind.RemovalUnknown, reader.LastRemoval(222), "历史原因：下架");
+            Check(!first.Events.Any(x => x.ItemId == 1), "其他 AppID 事件被忽略");
+
+            var second = reader.ReadFrom(logPath, first.NextOffset);
+            Equal(0, second.Events.Count, "未追加时无新事件");
+
+            File.AppendAllText(logPath, "[2026-11-30 20:01:00] [AppID 431960] Detected workshop change : changed cached item 444, new manifest def\n");
+            var third = reader.ReadFrom(logPath, second.NextOffset);
+            Equal(1, third.Events.Count, "追加后只读新增");
+            Equal(444u, third.Events[0].ItemId, "新增事件 id");
+
+            var partialOffset = third.NextOffset;
+            File.AppendAllText(logPath, "[2026-11-30 20:02:00] [AppID 431960] Detected workshop change : changed cached item 555");
+            var partial = reader.ReadFrom(logPath, partialOffset);
+            Equal(0, partial.Events.Count, "未完成行不产生事件");
+            Equal(partialOffset, partial.NextOffset, "未完成行不推进偏移");
+
+            File.AppendAllText(logPath, ", new manifest ghi\n");
+            var completed = reader.ReadFrom(logPath, partialOffset);
+            Equal(1, completed.Events.Count, "补全换行后读取事件");
+            Equal(555u, completed.Events[0].ItemId, "补全事件 id");
+
+            File.WriteAllText(logPath, "[2026-11-30 21:00:00] [AppID 431960] Detected workshop change : changed cached item 666, new manifest x\n");
+            var truncated = reader.ReadFrom(logPath, completed.NextOffset);
+            Check(truncated.Reset, "文件截断触发重置");
+            Equal(1, truncated.Events.Count, "截断后从文件头读取");
+            Equal(666u, truncated.Events[0].ItemId, "截断后事件 id");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP4()
+    {
+        Section("P4 对账引擎五场景");
+
+        var root = NewTemp();
+        try
+        {
+            var steam = Path.Combine(root, "steam");
+            var log = new Logger(Path.Combine(root, "logs"));
+            var config = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = Path.Combine(root, "shadow"),
+                BackupRoot = Path.Combine(root, "backup"),
+                UpdateRefreshDelaySeconds = 1
+            };
+            Directory.CreateDirectory(steam);
+            WriteAcf(steam, new uint[] { 111, 333, 444, 555, 666, 777 });
+            CreateContent(steam, 111);
+
+            var store = new ShadowStore(config, log);
+            foreach (var id in new uint[] { 333, 444, 555, 666 })
+            {
+                var content = CreateContent(steam, id);
+                Check(store.Build(id, content, id.ToString(), CancellationToken.None).Success, $"准备影子 {id}");
+                Directory.Delete(content, true);
+            }
+
+            var dest666 = Path.Combine(config.BackupRoot, "666");
+            Directory.CreateDirectory(dest666);
+            File.WriteAllText(Path.Combine(dest666, "existing.txt"), "keep");
+
+            var logPath = Path.Combine(steam, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath, string.Join("\n", new[]
+            {
+                "[2026-11-30 20:00:00] [AppID 431960] Unsubscribed from item 444",
+                "[2026-11-30 20:00:01] [AppID 431960] Detected workshop change : removing unsubscribed item 444",
+                "[2026-11-30 20:00:02] [AppID 431960] Get details for item 333 failed : Access Denied",
+                "[2026-11-30 20:00:03] [AppID 431960] Detected workshop change : removing unknown item 333",
+                "[2026-11-30 20:00:04] [AppID 431960] Get details for item 666 failed : Access Denied",
+                "[2026-11-30 20:00:05] [AppID 431960] Detected workshop change : removing unknown item 666",
+                ""
+            }));
+
+            var notifier = new TestNotifier();
+            var engine = new GuardEngine(config, log, notifier, Path.Combine(root, "state.json"));
+            var summary = engine.ReconcileAsync().GetAwaiter().GetResult();
+
+            Equal(1, summary.ShadowsBuilt, "111 建立影子");
+            Equal(2, summary.Backups, "333/555 备份");
+            Equal(1, summary.Cleaned, "444 清理");
+            Equal(1, summary.DestinationExists, "666 目标已存在");
+            Equal(1, summary.Unrecoverable, "777 无法恢复");
+            Equal(0, summary.Failed, "五场景无失败");
+            Check(notifier.Messages.Any(m => m.Contains("已忽略取消订阅") && m.Contains("444")), "取消订阅通知 444");
+            Check(notifier.Messages.Any(m => m.Contains("目标已存在，未覆盖") && m.Contains("666")), "不覆盖通知 666");
+            Check(notifier.Messages.Any(m => m.Contains("壁纸已备份") && m.Contains("333")), "下架备份通知 333");
+
+            Check(Directory.Exists(Path.Combine(config.ShadowRoot, "111")), "111 影子存在");
+            Equal("v1-111", File.ReadAllText(Path.Combine(config.ShadowRoot, "111", "wallpaper.png")), "111 影子内容");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "333")), "333 已备份");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "333")), "333 影子已移动");
+            Check(!Directory.Exists(Path.Combine(config.BackupRoot, "444")), "444 取消订阅未备份");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "444")), "444 影子已清理");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "555")), "555 保守备份");
+            Check(Directory.Exists(Path.Combine(config.ShadowRoot, "666")), "666 不覆盖并保留影子");
+            Equal("keep", File.ReadAllText(Path.Combine(dest666, "existing.txt")), "666 原文件未被覆盖");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "777")), "777 无影子");
+            Equal(2, engine.Status.ProtectedCount, "对账后保护张数");
+
+            var inventory = BackupInventory.Scan(config.BackupRoot);
+            Equal(3, inventory.Items, "备份容量：张数");
+            Equal(5, inventory.Files, "备份容量：文件数");
+            Check(inventory.Bytes > 0, "备份容量：字节数大于零");
+            Check(inventory.LargestItemId != null, "备份容量：能指出最大一张");
+            Check(engine.Status.BackupUsage is { Items: 3 }, "对账后状态带备份容量");
+
+            // 复制中的临时目录（.333.copying-xxx）不能算成一张备份。
+            Directory.CreateDirectory(Path.Combine(config.BackupRoot, ".333.copying-temp"));
+            File.WriteAllText(Path.Combine(config.BackupRoot, ".333.copying-temp", "junk.txt"), "junk");
+            Equal(3, BackupInventory.Scan(config.BackupRoot).Items, "临时目录不计入备份张数");
+
+            var second = engine.ReconcileAsync().GetAwaiter().GetResult();
+            Equal(0, second.ShadowsBuilt, "重复对账不重复建立");
+            Equal(0, second.Backups, "重复对账不重复备份");
+            Equal(1, second.DestinationExists, "重复对账仍报告目标存在");
+            Check(Directory.Exists(dest666), "重复对账不覆盖目标");
+
+            var dryRoot = NewTemp();
+            try
+            {
+                var drySteam = Path.Combine(dryRoot, "steam");
+                Directory.CreateDirectory(drySteam);
+                WriteAcf(drySteam, new uint[] { 111 });
+                CreateContent(drySteam, 111);
+                var dryConfig = new AppConfig
+                {
+                    SteamPath = drySteam,
+                    ShadowRoot = Path.Combine(dryRoot, "shadow"),
+                    BackupRoot = Path.Combine(dryRoot, "backup"),
+                    DryRun = true
+                };
+                var dryEngine = new GuardEngine(dryConfig, new Logger(Path.Combine(dryRoot, "logs")), new TestNotifier(), Path.Combine(dryRoot, "state.json"));
+                var drySummary = dryEngine.ReconcileAsync().GetAwaiter().GetResult();
+                Equal(1, drySummary.ShadowsBuilt, "演练统计将建立影子");
+                Check(!Directory.Exists(Path.Combine(dryConfig.ShadowRoot, "111")), "演练不写影子");
+            }
+            finally
+            {
+                Cleanup(dryRoot);
+            }
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+
+        RunP4Events();
+    }
+
+    private static void RunP4Events()
+    {
+        Section("P4 事件、并发与状态");
+
+        var root = NewTemp();
+        try
+        {
+            var steam = Path.Combine(root, "steam");
+            var log = new Logger(Path.Combine(root, "logs"));
+            var config = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = Path.Combine(root, "shadow"),
+                BackupRoot = Path.Combine(root, "backup"),
+                UpdateRefreshDelaySeconds = 1
+            };
+            Directory.CreateDirectory(steam);
+            WriteAcf(steam, new uint[] { 777, 888, 999 });
+            CreateContent(steam, 777);
+            CreateContent(steam, 888);
+            CreateContent(steam, 999);
+
+            var logPath = Path.Combine(steam, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath, "");
+
+            var notifier = new TestNotifier();
+            var statePath = Path.Combine(root, "state.json");
+            var engine = new GuardEngine(config, log, notifier, statePath);
+            var initial = engine.ReconcileAsync().GetAwaiter().GetResult();
+            Equal(3, initial.ShadowsBuilt, "事件测试初始影子");
+            Check(notifier.Messages.Any(m => m.Contains("WallpaperGuard 已开始保护")), "首次对账通知已发送");
+
+            var content777 = Path.Combine(steam, "steamapps", "workshop", "content", "431960", "777");
+            Directory.Delete(content777, true);
+            File.AppendAllText(logPath, "[2026-11-30 21:00:00] [AppID 431960] Get details for item 777 failed : File Not Found\n[2026-11-30 21:00:01] [AppID 431960] Detected workshop change : removing unknown item 777\n");
+            var processed = engine.PollOnceAsync().GetAwaiter().GetResult();
+            Equal(2, processed, "监听读取下架事件");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "777")), "下架事件自动备份");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "777")), "下架事件备份后清理影子");
+            Check(notifier.Messages.Any(m => m.Contains("壁纸已备份") && m.Contains("777")), "下架事件备份通知 777");
+            var detail777 = engine.Status.LastBackupDetail;
+            Check(detail777 != null && detail777.ItemId == 777 && detail777.Success, "备份详情记录 777 成功");
+            Equal(2L, detail777?.Trigger?.LineNumber ?? -1, "备份详情绑定工坊日志行号");
+            Equal(LogEventKind.RemovalUnknown, detail777?.Trigger?.Kind ?? LogEventKind.Unsubscribed, "备份详情绑定事件类型");
+            Check(
+                notifier.Messages.Any(m => m.Contains("壁纸已备份") && m.Contains("777") && m.Contains("workshop_log.txt:2")),
+                "备份通知带触发日志行号");
+            Equal(0, engine.PollOnceAsync().GetAwaiter().GetResult(), "重复轮询不重放");
+
+            var content888 = Path.Combine(steam, "steamapps", "workshop", "content", "431960", "888");
+            File.Delete(Path.Combine(content888, "wallpaper.png"));
+            File.WriteAllText(Path.Combine(content888, "wallpaper.png"), "v2-888");
+            File.AppendAllText(logPath, "[2026-11-30 21:01:00] [AppID 431960] Detected workshop change : changed cached item 888, new manifest def\n");
+            engine.PollOnceAsync().GetAwaiter().GetResult();
+            engine.ProcessPendingUpdatesAsync(force: true).GetAwaiter().GetResult();
+            Equal("v2-888", File.ReadAllText(Path.Combine(config.ShadowRoot, "888", "wallpaper.png")), "工坊更新刷新影子");
+
+            var content999 = Path.Combine(steam, "steamapps", "workshop", "content", "431960", "999");
+            Directory.Delete(content999, true);
+            var evt = new WorkshopLogEvent(LogEventKind.RemovalUnknown, 999, DateTime.Now, "test", 1, "Access Denied");
+            var tasks = Enumerable.Range(0, 8).Select(_ => engine.HandleEventAsync(evt)).ToArray();
+            Task.WhenAll(tasks).GetAwaiter().GetResult();
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "999")), "并发下架只产生一个备份");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "999")), "并发下架影子已清理");
+            Equal(0, Directory.GetDirectories(config.BackupRoot, ".999.copying-*").Length, "并发下架无临时残留");
+
+            var restarted = new GuardEngine(config, log, notifier, statePath);
+            Equal(0, restarted.PollOnceAsync().GetAwaiter().GetResult(), "重启后不重放日志");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "777")), "重启后备份仍在");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP5()
+    {
+        Section("P5 引擎生命周期");
+
+        var root = NewTemp();
+        try
+        {
+            var steam = Path.Combine(root, "steam");
+            var config = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = Path.Combine(root, "shadow"),
+                BackupRoot = Path.Combine(root, "backup"),
+                PollSeconds = 1,
+                Notify = false
+            };
+            Directory.CreateDirectory(steam);
+            WriteAcf(steam, new uint[] { 111 });
+            CreateContent(steam, 111);
+            var logPath = Path.Combine(steam, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath, "");
+
+            var notifier = new TestNotifier();
+            var engine = new GuardEngine(config, new Logger(Path.Combine(root, "logs")), notifier, Path.Combine(root, "state.json"));
+            var statusEvents = 0;
+            engine.StatusChanged += _ => Interlocked.Increment(ref statusEvents);
+
+            engine.Start();
+            engine.Start();
+            Check(WaitUntil(() => engine.Status.Phase == "监控中", 10000), "启动后进入监控中");
+            Equal(1, engine.Status.ProtectedCount, "启动对账保护 1 张");
+            Check(Directory.Exists(Path.Combine(config.ShadowRoot, "111")), "启动对账建立影子");
+            Check(statusEvents > 0, "状态事件已触发");
+
+            engine.StopAsync().GetAwaiter().GetResult();
+            engine.StopAsync().GetAwaiter().GetResult();
+            Check(true, "停止幂等");
+            Thread.Sleep(1200);
+            Check(!Directory.Exists(Path.Combine(config.BackupRoot, "111")), "停止后不再处理事件");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP10()
+    {
+        Section("P10 暂停监控");
+
+        var root = NewTemp();
+        try
+        {
+            var steam = Path.Combine(root, "steam");
+            var config = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = Path.Combine(root, "shadow"),
+                BackupRoot = Path.Combine(root, "backup"),
+                PollSeconds = 1,
+                Notify = true
+            };
+            Directory.CreateDirectory(steam);
+            WriteAcf(steam, new uint[] { 321 });
+            CreateContent(steam, 321);
+
+            var logPath = Path.Combine(steam, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath, "");
+
+            var notifier = new TestNotifier();
+            var engine = new GuardEngine(
+                config,
+                new Logger(Path.Combine(root, "logs")),
+                notifier,
+                Path.Combine(root, "state.json"));
+
+            var built = engine.ReconcileAsync().GetAwaiter().GetResult();
+            Equal(1, built.ShadowsBuilt, "暂停测试初始影子");
+
+            Check(!engine.IsPaused, "初始未暂停");
+            var threw = false;
+            try
+            {
+                engine.Pause(TimeSpan.Zero);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                threw = true;
+            }
+
+            Check(threw, "零时长暂停被拒绝");
+
+            engine.Pause(TimeSpan.FromSeconds(2));
+            Check(engine.IsPaused, "暂停后 IsPaused");
+            Equal("已暂停", engine.Status.Phase, "暂停后阶段");
+            Check(engine.Status.PauseUntilUtc != null, "暂停带结束时刻");
+            Check(notifier.Messages.Any(m => m.Contains("已暂停监控")), "暂停通知已发送");
+
+            // 暂停期间工坊日志里有下架事件：不读日志、不备份、偏移不推进。
+            var content321 = Path.Combine(steam, "steamapps", "workshop", "content", "431960", "321");
+            Directory.Delete(content321, true);
+            File.AppendAllText(
+                logPath,
+                "[2026-11-30 22:00:00] [AppID 431960] Get details for item 321 failed : Access Denied\n" +
+                "[2026-11-30 22:00:01] [AppID 431960] Detected workshop change : removing unknown item 321\n");
+
+            Equal(0, engine.PollOnceAsync().GetAwaiter().GetResult(), "暂停期间不处理事件");
+            Check(!Directory.Exists(Path.Combine(config.BackupRoot, "321")), "暂停期间不备份");
+            Check(Directory.Exists(Path.Combine(config.ShadowRoot, "321")), "暂停期间影子保留");
+
+            // 手动恢复：回到监控中；对账补做在轮询循环里，这里只断言状态与标记。
+            engine.Resume("自检手动恢复");
+            Check(!engine.IsPaused, "恢复后 IsPaused=false");
+            Equal("监控中", engine.Status.Phase, "恢复后阶段");
+            Check(notifier.Messages.Any(m => m.Contains("已恢复监控")), "恢复通知已发送");
+
+            // 再暂停一次，等它到点自动恢复：到点后第一次 Poll 只负责恢复，第二次才处理积压事件。
+            engine.Pause(TimeSpan.FromSeconds(2));
+            Thread.Sleep(2600);
+            Equal(0, engine.PollOnceAsync().GetAwaiter().GetResult(), "到点那次只做恢复");
+            Check(!engine.IsPaused, "到点自动恢复");
+            Equal("监控中", engine.Status.Phase, "到点后阶段回到监控中");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "321")), "到点恢复后补对账并完成备份");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "321")), "到点恢复后影子已清理");
+
+            var backlog = engine.PollOnceAsync().GetAwaiter().GetResult();
+            Equal(2, backlog, "暂停期间积压的事件在恢复后补处理");
+
+            engine.StopAsync().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP8()
+    {
+        Section("P8 主界面文本");
+        var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        Equal("监控中", DashboardText.Phase(new GuardStatus(3, "监控中", null, null, now)), "状态阶段");
+        Equal("未知", DashboardText.Phase(new GuardStatus(0, "  ", null, null, now)), "空阶段回退");
+        Equal("已保护 1,085 张壁纸", DashboardText.ProtectedSummary(new GuardStatus(1085, "监控中", null, null, now)), "保护数量千分位");
+        Equal("尚无备份", DashboardText.LastBackup(new GuardStatus(0, "监控中", null, null, now)), "无备份文案");
+        Equal("wallpaper.png", DashboardText.LastBackup(new GuardStatus(1, "监控中", null, "C:\\backup\\1085\\wallpaper.png", now)), "备份文件名");
+        Equal("1085", DashboardText.LastBackup(new GuardStatus(1, "监控中", null, "C:\\backup\\1085\\", now)), "备份目录名");
+        Equal(string.Empty, DashboardText.LastError(new GuardStatus(0, "监控中", null, null, now)), "无错误为空");
+        Equal("读取失败", DashboardText.LastError(new GuardStatus(0, "监控中", "读取失败", null, now)), "错误原文");
+        Equal("刚刚", DashboardText.RelativeTime(now, now), "刚刚");
+        Equal("刚刚", DashboardText.RelativeTime(now.AddSeconds(-30), now), "30 秒内仍是刚刚");
+        Equal("3 分钟前", DashboardText.RelativeTime(now.AddSeconds(-180), now), "分钟文案");
+        Equal("2 小时前", DashboardText.RelativeTime(now.AddHours(-2), now), "小时文案");
+        Equal("4 天前", DashboardText.RelativeTime(now.AddDays(-4), now), "天文案");
+        Equal("更新于 刚刚", DashboardText.Updated(new GuardStatus(0, "监控中", null, null, now), now), "更新时间");
+        Equal(
+            "对账完成：建立 1，刷新 2，备份 3，清理 4，目标已存在 5，无法恢复 6，失败 7。",
+            DashboardText.ReconcileResult(new ReconcileSummary(1, 2, 3, 4, 5, 6, 7)),
+            "对账摘要文案");
+
+        var logPath = "D:\\steam\\logs\\workshop_log.txt";
+        var unknownTrigger = new WorkshopLogEvent(
+            LogEventKind.RemovalUnknown, 777, new DateTime(2026, 11, 30, 21, 0, 1), "removing unknown item 777", 42, "Access Denied");
+        var okDetail = new BackupDetail(777, "C:\\backup\\777", true, "作品被下架或删除", null, unknownTrigger, now, logPath);
+        var failDetail = new BackupDetail(778, "C:\\backup\\778", false, "作品被下架或删除", "磁盘已满", null, now, logPath);
+        var noLogDetail = new BackupDetail(779, "C:\\backup\\779", true, "内容消失且无日志记录", null, null, now, logPath);
+
+        Equal("备份成功", DashboardText.BackupStatusWord(okDetail), "备份成功短语");
+        Equal("备份失败：磁盘已满", DashboardText.BackupStatusWord(failDetail), "备份失败短语");
+        Equal("备份失败：未知原因", DashboardText.BackupStatusWord(failDetail with { Error = null }), "备份失败无原因");
+        Equal("触发：下架/未知删除 21:00:01 · workshop_log.txt:42", DashboardText.BackupTrigger(okDetail), "备份触发含日志行号");
+        Equal("触发：启动对账发现内容消失（workshop_log.txt 无相关记录）", DashboardText.BackupTrigger(noLogDetail), "无日志记录时的触发说明");
+        Equal(
+            "备份成功｜触发：下架/未知删除 21:00:01 · workshop_log.txt:42",
+            DashboardText.BackupDetailText(okDetail),
+            "备份详情整行文案");
+
+        var changedTrigger = unknownTrigger with { Kind = LogEventKind.ChangedCached, Timestamp = null };
+        Equal("触发：工坊更新 · workshop_log.txt:42", DashboardText.BackupTrigger(okDetail with { Trigger = changedTrigger }), "缺时间戳的触发文案");
+        Equal(
+            "触发：取消订阅 21:00:01 · workshop_log.txt:42",
+            DashboardText.BackupTrigger(okDetail with { Trigger = unknownTrigger with { Kind = LogEventKind.RemovalUnsubscribed } }),
+            "取消订阅触发文案");
+
+        Equal("剩余 45 秒", DashboardText.RemainingText(TimeSpan.FromSeconds(45)), "剩余秒数");
+        Equal("剩余 5 分钟", DashboardText.RemainingText(TimeSpan.FromMinutes(5)), "剩余整分钟");
+        Equal("剩余 3 分 20 秒", DashboardText.RemainingText(TimeSpan.FromSeconds(200)), "剩余分秒");
+        Equal("已到点", DashboardText.RemainingText(TimeSpan.Zero), "已到点");
+
+        // 暂停时间按本地时区展示：这里用本地 kind 的 DateTime 让断言与机器时区无关。
+        var localUntil = DateTime.SpecifyKind(now.AddMinutes(30), DateTimeKind.Local);
+        Equal(
+            string.Empty,
+            DashboardText.PauseStatus(new GuardStatus(3, "监控中", null, null, now)),
+            "未暂停无暂停文案");
+        Equal(
+            "已暂停监控，12:30:00 自动恢复",
+            DashboardText.PauseStatus(new GuardStatus(3, "已暂停", null, null, now, null, localUntil)),
+            "暂停说明文案");
+        Equal(
+            "暂停监控",
+            DashboardText.PauseMenuText(new GuardStatus(3, "监控中", null, null, now), now),
+            "托盘暂停菜单未暂停文案");
+        Equal(
+            "暂停中（剩余 30 分钟）",
+            DashboardText.PauseMenuText(new GuardStatus(3, "已暂停", null, null, now, null, now.AddMinutes(30)), now),
+            "托盘暂停菜单暂停中文案");
+
+        // 备份容量文案：主界面“备份目录”行与托盘菜单共用。
+        Equal("尚无备份", DashboardText.BackupUsage(null), "空容量文案");
+        Equal("尚无备份", DashboardText.BackupUsage(BackupInventory.Empty), "零张容量文案");
+        Equal("备份 3 张 · 1.5 KB", DashboardText.BackupUsage(new BackupInventory(3, 12, 1536)), "容量摘要");
+        Equal("备份目录为空：D:\bak", DashboardText.BackupUsageDetail(null, "D:\bak"), "空容量明细");
+        Equal(
+            "备份 3 张，共 12 个文件，占用 1.5 KB；最大一张 42（1 KB）",
+            DashboardText.BackupUsageDetail(new BackupInventory(3, 12, 1536, 42, 1024), "D:\bak"),
+            "容量明细含最大一张");
+        Equal(
+            "备份 1 张，共 2 个文件，占用 1 KB",
+            DashboardText.BackupUsageDetail(new BackupInventory(1, 2, 1024), "D:\bak"),
+            "容量明细不含最大一张");
+    }
+
+private static void RunP9()
+    {
+        Section("P9 DPI 缩放布局");
+
+        Equal(1f, DpiLayout.DpiFactor(0), "非法 DPI 视为 96");
+        Equal(1f, DpiLayout.DpiFactor(96), "96 DPI 系数");
+        Equal(1.25f, DpiLayout.DpiFactor(120), "120 DPI 系数");
+        Equal(1.5f, DpiLayout.DpiFactor(144), "144 DPI 系数");
+
+        Equal(1350, DpiLayout.Px(DpiLayout.LogicalWidth, 1.5f), "900 逻辑宽在 150% 下的像素");
+        Equal(1020, DpiLayout.Px(DpiLayout.LogicalHeight, 1.5f), "680 逻辑高在 150% 下的像素");
+        Equal(7, DpiLayout.Px(6.5f, 1f), "浮点像素按远离零取整");
+
+        Equal(12, DpiLayout.FontPx(9f, 1f), "9 磅在 96 DPI 下的像素字号");
+        Equal(18, DpiLayout.FontPx(9f, 1.5f), "9 磅在 150% 下的像素字号");
+        Equal(21, DpiLayout.FontPx(16f, 1f), "16 磅在 96 DPI 下的像素字号");
+        Equal(32, DpiLayout.FontPx(16f, 1.5f), "16 磅在 150% 下的像素字号");
+        Equal(1, DpiLayout.FontPx(1f, 0.75f), "极小字号不低于 1 像素");
+
+        Equal(51, DpiLayout.LineBox(19f, 1.5f), "19 磅在 150% 下的文本行盒");
+        Equal(44, DpiLayout.RowHeight(44, 19f, 1f, 8), "96 DPI 下卡片数值行保持设计高");
+        Equal(66, DpiLayout.RowHeight(44, 19f, 1.5f, 8), "150% 下卡片数值行随字号放大");
+        Equal(51, DpiLayout.RowHeight(34, 9f, 1.5f, 10), "150% 下状态胶囊不矮于文本行盒");
+        Check(
+            DpiLayout.RowHeight(44, 19f, 1.5f, 8) > DpiLayout.RowHeight(44, 19f, 1f, 8),
+            "行高随缩放单调变大");
+
+        var plan96 = DpiLayout.Plan(96, 0, 0);
+        Equal(1f, plan96.Scale, "96 DPI 不缩放");
+        Equal(DpiLayout.LogicalWidth, plan96.Width, "96 DPI 客户区宽");
+        Equal(DpiLayout.LogicalHeight, plan96.Height, "96 DPI 客户区高");
+
+        var plan120 = DpiLayout.Plan(120, 0, 0);
+        Equal(1125, plan120.Width, "125% 客户区宽");
+        Equal(850, plan120.Height, "125% 客户区高");
+
+        var plan144 = DpiLayout.Plan(144, 0, 0);
+        Equal(1.5f, plan144.Scale, "150% 系数");
+        Equal(1350, plan144.Width, "150% 客户区宽");
+        Equal(1020, plan144.Height, "150% 客户区高");
+
+        // 1536x864 的笔记本屏开 150%：整体收缩到放得下，而不是把窗口撑出屏幕。
+        var laptop = DpiLayout.Plan(144, 1536, 864);
+        Check(Math.Abs(laptop.Scale - (864f - 69f) / 680f) < 0.0005f, "小屏按高度收缩缩放系数");
+        Check(laptop.Scale < 1.5f, "小屏缩放小于 DPI 系数");
+        Equal(1052, laptop.Width, "小屏收缩后客户区宽");
+        Check(
+            laptop.Height + DpiLayout.Px(DpiLayout.FrameHeight, 1.5f) <= 864,
+            "150% 下窗口整体不超出屏幕工作区");
+
+        var tiny = DpiLayout.Plan(144, 700, 500);
+        Equal(DpiLayout.MinScale, tiny.Scale, "极小屏夹到最小缩放");
+        Equal(675, tiny.Px(DpiLayout.LogicalWidth), "最小缩放下客户区宽");
+        Equal(510, tiny.Px(DpiLayout.LogicalHeight), "最小缩放下客户区高");
+
+        var wide = DpiLayout.Plan(96, 1920, 1040);
+        Equal(1f, wide.Scale, "大屏 96 DPI 不放大");
+    }
+
+    private static bool WaitUntil(Func<bool> predicate, int timeoutMs)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < timeoutMs)
+        {
+            if (predicate())
+                return true;
+            Thread.Sleep(50);
+        }
+
+        return predicate();
+    }
+
+    private static void WriteAcf(string steam, IEnumerable<uint> ids)
+    {
+        var contentRoot = Path.Combine(steam, "steamapps", "workshop");
+        Directory.CreateDirectory(contentRoot);
+        var lines = new List<string>
+        {
+            "\"AppWorkshop\"",
+            "{",
+            "  \"appid\" \"431960\"",
+            "  \"WorkshopItemsInstalled\"",
+            "  {"
+        };
+
+        foreach (var id in ids)
+        {
+            lines.Add("    \"" + id + "\" { \"size\" \"100\" \"timeupdated\" \"" + id + "\" }");
+        }
+
+        lines.Add("  }");
+        lines.Add("}");
+        File.WriteAllText(Path.Combine(contentRoot, "appworkshop_431960.acf"), string.Join("\n", lines));
+    }
+
+    private static string CreateContent(string steam, uint id)
+    {
+        var dir = Path.Combine(steam, "steamapps", "workshop", "content", "431960", id.ToString());
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "project.json"), "{\"title\":\"item " + id + "\"}");
+        File.WriteAllText(Path.Combine(dir, "wallpaper.png"), "v1-" + id);
+        return dir;
+    }
+
+    private sealed class TestNotifier : INotifier
+    {
+        public List<string> Messages { get; } = new();
+
+        public void Notify(NotificationLevel level, string title, string message)
+        {
+            Messages.Add($"{level}: {title}: {message}");
+        }
+    }
+
+    private static string NewTemp()
+    {
+        var path = Path.Combine(Directory.GetCurrentDirectory(), ".test-temp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static void Cleanup(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, true);
+        }
+        catch
+        {
+            // 测试清理失败不改变测试结果。
+        }
+    }
+
+    private static void Section(string name) => Console.WriteLine($"== {name} ==");
+
+    private static void Check(bool condition, string message)
+    {
+        _checks++;
+        if (condition)
+        {
+            Console.WriteLine($"  OK   {message}");
+            return;
+        }
+
+        _failures++;
+        Console.WriteLine($"  FAIL {message}");
+    }
+
+    private static void Equal<T>(T expected, T actual, string message)
+    {
+        Check(EqualityComparer<T>.Default.Equals(expected, actual), $"{message}（期望 {expected}，实际 {actual}）");
+    }
+}

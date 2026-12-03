@@ -1,0 +1,564 @@
+# WallpaperGuard 验证记录
+
+版本：**v1.1.8**（v1.0.0 基线见第 1-7 节，v1.1.0 见第 8 节，v1.1.1 首次 UI 改版见第 9 节，v1.1.2 界面完善与盾牌 P 图标见第 10 节，v1.1.3 蓝色光泽盾牌图标见第 11 节，v1.1.4 直接使用用户提供的原图见第 12 节，v1.1.5 DPI 等比缩放见第 13 节，v1.1.6 备份触发详情见第 14 节，v1.1.7 暂停监控见第 15 节，v1.1.8 备份容量统计见第 16 节）  
+验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02）  
+环境：Windows 10/11 x64、.NET 8 SDK、Steam 库 D:\steam（Wallpaper Engine AppID 431960）
+
+## 结论
+
+P0-P5 自检、P6 真实规模影子建立与逐文件校验、P7 dist 冒烟启动/退出均通过。真实 Steam 目录在验证中只读；未改 Steam 权限、未写工坊内容、未执行真实取消订阅或下架操作。
+
+## 1. 构建与自检
+
+三条 Release 构建命令均退出码 0，0 警告、0 错误：
+
+    dotnet build src/WallpaperGuard.Core/WallpaperGuard.Core.csproj -c Release
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+
+完整自检命令：
+
+    dotnet run --project tests/WallpaperGuard.SelfTest -c Release --no-build -- --phase all
+
+结果：**检查 130 项，失败 0 项，SELFTEST_EXIT=0**。覆盖 P0 配置/日志/损坏配置、P1 路径与 ACF、P2 影子/备份/硬链接、P3 日志解析与偏移、P4 对账五场景与并发事件、P5 引擎生命周期，并新增 7 项断言：默认数据目录与配置路径位于 %APPDATA%\WallpaperGuard；首次对账通知、取消订阅 444、不覆盖 666、下架备份 333/777。
+
+## 2. 真实只读扫描
+
+命令：
+
+    dotnet run --project tests/WallpaperGuard.SelfTest -c Release --no-build -- --real "D:\steam"
+
+结果（REAL_EXIT=0）：
+
+| 项目 | 实测 |
+|---|---:|
+| Steam 库 | 1 |
+| 工坊内容项 | 1085 |
+| ACF 项 | 1085 |
+| workshop_log.txt | 2,530,975 字节 |
+| 日志事件 | 4,329 |
+| changed | 396 |
+| removing-unknown | 1,818 |
+| removing-unsubscribed | 162 |
+| unsubscribed | 126 |
+| details-failed | 1,827 |
+| 历史原因：无记录 | 1,079 |
+| 历史原因：下架未知 | 0 |
+| 历史原因：取消订阅 | 6 |
+
+扫描只枚举和读取，未创建影子或备份目录。
+
+## 3. P6 真实规模影子
+
+为避免测试写入真实工坊，D:\steam 经工作区 junction 只读暴露为 .test-temp/realrun/steam-view；影子与状态均写入工作区：
+
+    dotnet dist/WallpaperGuard.dll --config .test-temp/realrun/config-dotnet.json --log-dir .test-temp/realrun/log-dotnet --state .test-temp/realrun/state-dotnet.json --smoke-ms 20000 --skip-startup
+
+| 项目 | 实测 |
+|---|---:|
+| 影子 item | 1085 |
+| 影子文件 | 18,498 |
+| 影子字节（index 前） | 57,960,875,141 |
+| 源文件 | 18,498 |
+| 源字节 | 57,960,875,141 |
+| index.json | 328,809 字节，1085 条，1085 个唯一 Id |
+| 每项 FileCount/TotalBytes 不一致 | 0 |
+| 逐文件缺失/多余 | 0 |
+| 逐文件 inode 或 size 不一致 | 0 |
+| 隐藏 .building 临时目录 | 0 |
+| 日志“影子建立完成” | 1085 |
+| 日志“创建硬链接失败” | 0 |
+
+日志时间：20:09:07.821 启动，20:09:25.724 最后一条建立完成，20:09:27.924 退出，APP_EXIT=0。影子根含 index.json 的总量为 18,499 文件、57,961,203,950 字节。
+
+逐文件校验比较每个源文件与影子文件的 inode 和 size；全部相同，说明影子文件是硬链接而非复制。
+
+### 本机沙箱说明
+
+DSH 沙箱启动 dist/WallpaperGuard.exe 时，进程完整性级别为 low（IL=0x1000）；创建硬链接需要写文件属性，被 Windows no-write-up 规则拒绝，错误为 Win32 5。PowerShell 的 CreateHardLinkW、BusyBox ln 对同一路径均成功，且 dist app 对工作区内文件可正常建链接，因此不是应用代码、路径或 Steam ACL 缺陷。为完成真实规模验证，改用 medium 完整性级别的 dotnet 宿主运行同一份 dist/WallpaperGuard.dll。普通用户从 Explorer 双击启动 apphost 不属于该沙箱限制。未修改 Steam ACL。
+
+## 4. PRD 第 10 节验收对照
+
+| # | 验收项 | 结果与证据 |
+|---|---|---|
+| 1 | 影子完整 | 通过。1085 项、18,498 文件、57,960,875,141 字节全量比对；0 缺失、0 多余、0 inode/size 不一致。 |
+| 2 | 取消订阅不备份 | 通过。临时环境 444 清理影子，备份目录无 444；通知“已忽略取消订阅”已断言。 |
+| 3 | 下架备份 | 通过。临时环境 333、555 备份；事件 777 自动备份并清理影子；project.json/wallpaper.png 可读。 |
+| 4 | 更新刷新 | 通过。临时环境 changed 888 延迟后刷新为 v2-888。 |
+| 5 | 对账补建/清理/备份 | 通过。五场景 111/333/444/555/666 + 777 无法恢复；重复对账无重复建立/备份；重启不重放。 |
+| 6 | 不覆盖 | 通过。666 目标已存在时不覆盖，原 existing.txt 内容保持 keep，影子保留并提示。 |
+| 7 | 偏移正确 | 通过。P3 覆盖未完成行、截断、AppID 过滤；P4 重复轮询与重启不重放。 |
+| 8 | 日志与提示 | 日志通过：启动/退出/建立/备份/清理均记录；P7 日志可打开。通知器调用已断言 444/666/333/777；托盘图标和气泡的视觉显示未在本环境截图验收。 |
+| 9 | 自检通过 | 通过。130 项检查、0 失败、退出码 0。 |
+| 10 | 真实扫描一致 | 通过。内容 1085、ACF 1085，与 DEVELOPMENT_PLAN.md 期望一致。 |
+
+## 5. P7 发布与交付检查
+
+dist 内容：WallpaperGuard.exe、WallpaperGuard.dll、WallpaperGuard.Core.dll、WallpaperGuard.deps.json、WallpaperGuard.runtimeconfig.json 及 PDB。
+
+冒烟命令：
+
+    ./dist/WallpaperGuard.exe --config .test-temp/p5app/config.json --log-dir .test-temp/p7final/logs --state .test-temp/p7final/state.json --smoke-ms 5000 --skip-startup
+
+结果：APP_EXIT=0；日志记录“WallpaperGuard 启动 20:22:22.283”和“WallpaperGuard 退出 20:22:27.378”；退出后无残留 WallpaperGuard 进程。
+
+| 检查项 | 结果 |
+|---|---|
+| dist 可启动 | 通过（冒烟退出码 0） |
+| 配置默认位置 | 代码与自检通过：DataDir=%APPDATA%\WallpaperGuard，ConfigPath=DataDir\config.json；缺失时 LoadOrCreateAt 创建并写日志。测试使用隔离路径，未在真实 %APPDATA% 留文件。 |
+| 日志可打开 | 通过（日志文件已生成并可读） |
+| 退出不残留进程 | 通过 |
+| 自检/真实扫描附交付说明 | 通过（本文件） |
+| README | 通过（安装、首次运行、配置、托盘、日志、卸载、FAQ、验收步骤） |
+
+## 6. 验证边界
+
+- 真实 Steam 的取消订阅、下架、更新属于破坏性操作，按“数据安全优先”约束未在真实库执行；由隔离环境的五场景、事件、并发和重启测试等价覆盖。
+- 托盘菜单点击、气泡视觉、开机自启动注册表写入未在本轮自动化中执行；相关实现与启动/退出进程已核对。--skip-startup 用于避免写当前用户注册表。
+- 默认配置的真实 %APPDATA% 创建未在测试中执行，以避免留下测试配置；路径派生、缺失时创建和损坏恢复由自检覆盖。
+
+## 7. 复现
+
+    dotnet build -c Release
+    dotnet run --project tests/WallpaperGuard.SelfTest -c Release -- --phase all
+    dotnet run --project tests/WallpaperGuard.SelfTest -c Release -- --real "D:\steam"
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+## 8. v1.1.0 主界面增量验证（2026-12-01）
+
+### 8.1 构建与自检
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+
+- 两条构建：0 警告、0 错误；
+- 自检：**检查 145 项，失败 0 项，退出码 0**（v1.0 的 130 项 + P8 主界面文本 15 项）；
+- P8 断言覆盖：阶段文本（监控中、未知回退）、千分位数量“已保护 1,085 张壁纸”、最近备份无/文件名/目录名、最近错误空/原文、相对时间（刚刚、30 秒、3 分钟前、2 小时前、4 天前）、更新时间前缀、对账摘要全文。
+
+### 8.2 发布与冒烟
+
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+dist 产物与 v1.0 一致（exe、dll、Core.dll、deps/runtimeconfig、pdb）。冒烟使用隔离配置 .test-temp/v11smoke/config.json（SteamPath 指向空目录）：
+
+| 场景 | 命令要点 | 结果 |
+|---|---|---|
+| 自启动形态 | --minimized --smoke-ms 6000 --skip-startup | 22:05:49 启动，22:05:55 退出，退出码 0；日志有启动/退出 |
+| 手动启动形态 | --smoke-ms 6000 --skip-startup | 22:05:55 启动，22:06:01 退出，退出码 0；日志有启动/退出 |
+
+### 8.3 主窗口与第二实例唤醒
+
+用 PowerShell 读取进程 MainWindowTitle（控制台编码导致的乱码不影响判断，标题确为“WallpaperGuard 壁纸保护”）：
+
+| 检查 | 结果 |
+|---|---|
+| 默认启动主窗口标题 | “WallpaperGuard 壁纸保护” |
+| --minimized 启动标题 | 空（仅托盘，无可见主窗口） |
+| 第二实例退出码 | 0（不弹错误框，唤醒后立即退出） |
+| 唤醒后原最小化实例标题 | 变为“WallpaperGuard 壁纸保护” |
+
+时间线：22:07:35 最小化实例启动；22:07:37 第二实例启动并退出；22:07:39 原实例标题出现；22:07:47 最小化实例按 --smoke-ms 正常退出。
+
+### 8.4 验证中发现的环境问题
+
+首轮冒烟两轮均瞬间退出且日志目录为空。原因是上一轮遗留的 WallpaperGuard.exe（PID 29092）仍持有互斥量 Local\WallpaperGuard.SingleInstance，新进程按单实例逻辑唤醒旧实例后退出。结束遗留进程后复测恢复正常。该行为符合“第二实例唤醒”设计，但说明冒烟前必须确认无遗留进程。
+
+Git Bash 下 taskkill /PID 会被路径转换，改用 PowerShell Stop-Process 结束进程。
+
+### 8.5 边界
+
+- 主界面布局、DPI 缩放、深色/浅色主题的视觉检查未做像素级截图验收，仅验证窗口创建、标题、状态文本与交互代码路径（v1.1.1 已补充 125% DPI 截图验收，见第 9 节；150% 缩放与深色主题仍未验证）；
+- 开机自启动注册表写入未在自动化中执行（--skip-startup）；CheckBox 逻辑与 StartupManager 命令构造由代码审查和自检覆盖；
+- 未对真实 Steam 库执行任何写操作，主界面在此轮只展示空/隔离环境状态。
+
+### 8.6 复现
+
+    dotnet build -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    ./dist/WallpaperGuard.exe --config .test-temp/v11smoke/config.json --log-dir .test-temp/v11smoke/logs1 --state .test-temp/v11smoke/state1.json --smoke-ms 6000 --minimized --skip-startup
+    ./dist/WallpaperGuard.exe --config .test-temp/v11smoke/config.json --log-dir .test-temp/v11smoke/logs2 --state .test-temp/v11smoke/state2.json --smoke-ms 6000 --skip-startup
+
+## 9. v1.1.1 UI/图标增量验证（2026-12-01）
+
+### 9.1 改版内容
+
+- 主界面视觉层重写为浅色瓷片卡片：顶部品牌区（48x48 图标、名称、副标题、状态胶囊）、三张统计卡、五个操作按钮、数据路径卡、页脚；
+- 新增 UiControls.cs：UiTheme、RoundedPanel、RoundedButton、StatusPill；
+- 图标采用 H+G 线性风格：assets/icon.ico 为浅色瓷片 + 蓝色照片线稿（应用图标）；assets/tray.ico 为透明底同款蓝线（托盘/窗口）；16/20/24 使用专门粗线小图，32 以上由 1024 源缩放；ICO 使用 32bpp BMP 帧，兼容 System.Drawing.Icon；
+- 新增 AppIcon.cs 从嵌入资源加载图标，缺失时回退 SystemIcons.Shield；Program.cs 托盘与 DashboardForm 窗口图标均使用 AppIcon.Tray；
+- DashboardForm.cs:83 使用 AutoScaleMode.None 固定像素布局，ClientSize 900x680，避免 125% DPI 下子控件不缩放导致右侧裁剪；
+- 页脚由 TableLayoutPanel 改为 Panel 手动坐标（复选框 x=2、结果文本 x=132、退出按钮右对齐），修复文字与按钮垂直错位。
+
+### 9.2 构建、自检与发布
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+- 构建：0 警告、0 错误；
+- 自检：检查 145 项、失败 0 项、退出码 0；
+- 发布成功，部署到 D:\WallpaperGuard\app 后 FileVersion 1.1.1.0、ProductVersion 1.1.1。
+
+### 9.3 视觉与交互实测
+
+| 检查 | 结果 |
+|---|---|
+| 125% DPI 主窗口尺寸 | GetWindowRect 918x727（屏幕 1536x864），卡片、按钮、路径与页脚均在窗口内，无裁剪 |
+| 主窗口图标/标题 | 图标为透明底蓝线托盘图标；标题“WallpaperGuard 壁纸保护” |
+| exe 应用图标 | ExtractAssociatedIcon 成功返回图标（40x40 帧） |
+| 真实点击标题栏 X | 日志“关闭请求：UserClosing（allowClose=False）”；窗口隐藏、句柄保留、进程存活 |
+| 命名事件唤醒 | Local\WallpaperGuard.ShowDashboard Set 后窗口 visible=True，PrintWindow 成功 |
+| 最终截图 | .test-temp/dashboard-print.png，918x727 |
+
+### 9.4 复现与注意
+
+- 截图/部署：.test-temp/deploy-capture.ps1（停止进程、复制 dist、启动、SetProcessDPIAware 后 PrintWindow + CopyFromScreen，输出 dashboard-print.png / dashboard-screen.png）；
+- 关闭/唤醒：.test-temp/click-test.ps1（真实鼠标点击关闭按钮，再 Set 命名事件并截图）；
+- 用外部 PostMessage WM_CLOSE 或 Process.CloseMainWindow 模拟关闭时，CloseReason 为 TaskManagerClosing，窗口会被销毁；这不能代表用户点 X，验收必须用真实点击；
+- 诊断日志“关闭请求：{CloseReason}（allowClose=...）”保留在 DashboardForm.OnFormClosing，便于区分关闭来源。
+
+## 10. v1.1.2 界面完善与盾牌 P 图标（2026-12-02）
+
+### 10.1 改版内容
+
+- 图标换为线条风骑士盾轮廓（顶部中间起拱、两肩下压、长斜边收成尖底）内嵌圆润大写字母 P：.test-temp/gen_p_icons.py 生成 assets/icon.ico（浅瓷片底，9 帧 16/20/24/32/40/48/64/128/256）与 assets/tray.ico / tray-running.ico / tray-stopped.ico / tray-unknown.ico（透明底，同字形）；
+- 小尺寸可读性：≤24px 用实心盾 + P 挖空（SOLID_MAX=24），≥32px 用线条；超采样 16x/8x + LANCZOS；ICO 为 32bpp BMP 帧 + AND mask，256 宽高字节写 0，兼容 System.Drawing.Icon；
+- 托盘图标按状态着色：AppIcon.TrayRunning（绿 34,197,94）/TrayStopped（灰 141,147,155）/Tray（黑 17,24,39），TrayContext.UpdateStatus 依据 GuardStatus.Phase 切换（“监控中”→绿、“未启动”→灰、其他→黑），仅在变化时写日志（v1.1.3 起这三个色值被渐变色版取代，见第 11 节）；
+- UiControls.cs 新增 Glyph 枚举、GlyphBadge（34x34 浅色圆角底板 + 单线字形）、PathRow（小标题 + 路径两行 + 右侧“打开”按钮 + 分隔线）；
+- DashboardForm.cs：logo 48→52、标题 15→16pt；三张统计卡右侧加彩色字形徽标（盾/文件夹/时钟）；数据位置卡由 3 列改为 PathRow 单列 5 行；页脚改为“开机自启动 + 结果文案 + 退出程序”按实测宽度对齐（OnShown 二次布局）。
+
+### 10.2 构建、自检与发布
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+- 构建：0 警告、0 错误；
+- 自检：合计 145 项、失败 0 项、退出码 0；
+- 发布并部署到 D:\WallpaperGuard\app，dist 与 app 的 WallpaperGuard.dll SHA256 一致（A592498211715A28034275FC625C461F43EBC602C947F7485C94FF50AA90EA99），FileVersion 1.1.2.0。
+
+### 10.3 实测
+
+| 检查 | 结果 |
+|---|---|
+| 125% DPI 主窗口 | PrintWindow 918x727；品牌区、三卡、按钮、路径卡、页脚均在窗口内 |
+| 统计卡徽标 | 盾/文件夹/时钟三色字形渲染正常，与数值不重叠 |
+| 数据位置卡 | 4 行 PathRow（小标题 + 路径 + 打开按钮），分隔线不穿过按钮 |
+| 页脚对齐 | 复选框、“就绪”、退出按钮基线一致（.test-temp/footer-zoom.png 4 倍放大复核） |
+| 嵌入图标颜色 | 从部署 DLL 读回资源：tray 主色 (18,26,42) 黑、tray-running (37,212,101) 绿、tray-stopped (152,158,167) 灰，32x32 渲染于浅/深底均清晰（.test-temp/tray-set.png） |
+| 托盘状态切换 | 日志依次记录“未启动 → 灰色（已停止）”“启动对账 → 黑色（其他）”“对账中 → 黑色（其他）”“监控中 → 绿色（运行中）” |
+| 窗口/任务栏图标 | 标题栏与 exe 图标均为骑士盾 P；256/64/48/32/24/20/16 各尺寸见 .test-temp/app-set.png |
+
+### 10.4 复现与注意
+
+- 部署截图：.test-temp/deploy-capture.ps1；页脚放大复核：.test-temp/crop_footer.py；
+- 托盘图标颜色读取：.test-temp/check-tray-ink.ps1（从部署 DLL 取嵌入资源，统计主色）；三态合成图：.test-temp/render-tray-states.ps1；
+- 通知区域折叠面板在 Windows 11 上是 XAML 岛（TopLevelWindowForOverflowXamlIsland），GetWindowRect 返回 0x0，无法用 PrintWindow 截取；托盘图标验收改为“读取嵌入资源 + 统计主色 + 日志状态切换”三重证据，未直接截取任务栏像素；
+- Panel 无 Load 事件，页脚二次布局必须挂在 Form.OnShown 或 Resize 上。
+
+## 11. v1.1.3 蓝色光泽盾牌图标（2026-12-02）
+
+### 11.1 改版内容
+
+- 按用户给的参考图重做图标：应用/界面图标改为蓝色光泽盾牌（竖直渐变 (74,168,255)→(9,74,190)、左侧高光、左上椭圆高斯高光、内缘 (150,214,255) 描边、外缘 (6,52,140) 描边）内嵌浅蓝渐变字母 P（(244,251,255)→(188,224,252)，带 (120,186,246) 边缘描边与投影）；
+- 托盘图标改为同形剪影盾牌挖空字母 P，按状态着色：运行中为微信绿渐变 (86,230,130)→(7,178,92)，已停止灰 (148,155,165)，其他黑 (17,24,39)；
+- 生成脚本 .test-temp/gen_ref_icons.py（shrink_mask 缩放腐蚀取内缘高光、stamp_stroke 沿贝塞尔采样点盖圆点消除描边毛刺、手写 32bpp BMP 帧 ICO）；应用图标 9 帧 16/20/24/32/40/48/64/128/256，托盘图标 8 帧 16/20/24/32/40/48/64/256，≤64px 用 16 倍超采样、更大尺寸 8 倍；**（v1.1.4 起该自绘脚本不再使用，图标改为直接打包用户原图，见第 12 节）**；
+- 代码无需改动：AppIcon.cs 已按同名嵌入资源（WallpaperGuard.App.icon.ico / tray.ico / tray-running.ico / tray-stopped.ico / icon.png）加载，替换 assets 内文件即可；csproj Version 升到 1.1.3。
+
+### 11.2 构建与自检
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+- 构建：0 警告、0 错误；自检：合计 145 项、失败 0 项、退出码 0；
+- 发布：dist 中 WallpaperGuard.exe FileVersion 1.1.3.0 / ProductVersion 1.1.3。
+
+### 11.3 图标实测
+
+| 检查 | 结果 |
+|---|---|
+| exe 关联图标 | [System.Drawing.Icon]::ExtractAssociatedIcon(dist\\WallpaperGuard.exe) → 32x32 蓝色盾牌 P，预览 .test-temp/exe-icon.png |
+| 应用图标多尺寸 | 256/64/48/32/24/20/16 见 .test-temp/app-set3.png；256 放大见 .test-temp/icon256-3.png |
+| 托盘三态 | 灰/黑/绿三行 × 32/24/20/16 见 .test-temp/tray-set3.png；绿渐变 256 见 .test-temp/tray-run256.png |
+| 主色统计（1024 PNG） | tray → (16,24,32) 黑；tray-running → (64,216,120)/(56,208,112) 绿渐变；tray-stopped → (144,152,160) 灰；icon → (0,48,136) 深蓝 + (240,248,248)/(208,232,248) P 亮面 |
+| 缩放观感 | .test-temp/scale-tray-running.png、scale-tray-stopped.png（16/20/24px 在浅底与深底各一份，4 倍放大） |
+| 卡片内 logo | 52x52 贴合白卡，见 .test-temp/logo-on-card.png |
+
+### 11.4 复现与注意
+
+- 重新生成图标：用捆绑 Python 运行 .test-temp/gen_ref_icons.py；预览拼图：.test-temp/preview3.py（输出 app-set3.png / tray-set3.png / icon256-3.png）；
+- Pillow 的 ICO 只能选已有帧（ico.size=(96,96) 报 ValueError: This is not one of the allowed sizes）；Pillow 10 的部分版本 ImageFilter.MinFilter 抛 AttributeError: 'Image' object has no attribute 'expand'，本脚本改用缩放腐蚀 shrink_mask 规避；
+- 部署到 D:\\WallpaperGuard\\app 需用户明确授权（会停止正在运行的进程并覆盖安装目录），本轮未执行。
+
+## 12. v1.1.4 直接使用用户提供的原图（2026-12-02）
+
+### 12.1 改版内容
+
+- 用户明确指出“还是直接用我给你的文件吧，不要你自己做的”，因此 v1.1.3 的 Python 自绘方案作废，图标改为**纯打包**，不做任何重绘：
+  - assets/icon-src.png（1024x1024，蓝色光泽盾牌 + 浅蓝 P，用户原图，731568 字节）→ 应用/界面/exe 图标；
+  - assets/tray-src.png（1314x1314，黑色线稿盾牌 + 实心 P，用户原图，48495 字节）→ 托盘三态图标；
+- 新增工具 tools/IconPack（net8.0-windows 控制台程序，纯 System.Drawing，无第三方依赖）：读源图 → 按 alpha 求内容外接框 → 裁 8px 边距 → 等比居中缩放进正方形透明画布（fill=0.96）→ 手写 32bpp BMP 帧 ICO（含 AND mask，256 尺寸宽/高字节写 0，兼容 System.Drawing.Icon）；
+- 应用图标打包前先把右下角“即梦AI”水印区域 (x≥780, y≥930) 清成透明，实测原图 y<936 无水印、盾牌右缘最大 x≈891，清除区域不与内容重叠；
+- 托盘图标按状态整幅着色（非线性重绘，仅替换 RGB，保留原图 alpha 抗锯齿）：运行中竖直线性渐变 (96,232,138)→(7,193,96)（微信绿基调，上亮下深），已停止纯灰 (148,155,165)，其他保持原图纯黑 (0,0,0)；
+- 尺寸：应用图标 9 帧 16/20/24/32/40/48/64/128/256，托盘图标 8 帧 16/20/24/32/40/48/64/256；
+- 代码几乎未改：AppIcon.cs 仍按同名嵌入资源（WallpaperGuard.App.icon.ico / tray.ico / tray-running.ico / tray-stopped.ico / icon.png）加载，TrayContext.IconForPhase 仍按 Phase 切换；唯一改动是 src/WallpaperGuard.App/DashboardForm.cs:91 由 `Icon = AppIcon.Tray;` 改为 `Icon = AppIcon.App;`，让标题栏使用蓝色应用图标而不是黑色线稿托盘图标；csproj Version 升到 1.1.4。
+
+### 12.2 构建与自检
+
+    dotnet run --project tools/IconPack/IconPack.csproj -c Release -- "D:\Work place\DSH\wallpaper"
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+- IconPack 输出：`app art 777x956`、`tray art 924x1188`、`ok 0`；assets/icon.ico 381038 字节（9 帧），tray*.ico 各 313398 字节（8 帧）；
+- 构建：0 警告、0 错误；自检：合计 145 项、失败 0 项、退出码 0；
+- 发布：dist 中 WallpaperGuard.exe FileVersion 1.1.4.0 / ProductVersion 1.1.4。
+
+### 12.3 图标实测
+
+| 检查 | 结果 |
+|---|---|
+| exe 关联图标 | ExtractAssociatedIcon(dist\WallpaperGuard.exe) → 32x32 蓝色光泽盾牌 P（用户原图缩版），见 .test-temp/exe-icon-114.png |
+| 应用图标多尺寸 | 16/24/32/48 浅底与深底 + 256 缩览，见 .test-temp/v1113-sheet.png |
+| 托盘三态 256 | 绿=运行中渐变、灰=已停止、黑=其他，见 .test-temp/v1113-tray256.png（16/32 帧见 v1113-tray16.png、v1113-tray32.png） |
+| 托盘小尺寸观感 | 16/24/32 十倍数放大复核描边与 P 挖空，绿色 (94,231,137)→(9,194,97)、灰色 (148,155,165)、黑色 (0,0,0)，见 .test-temp/tray-small-zoom.png |
+| 主界面 | dist 构建 125% DPI PrintWindow 918x727，品牌卡 logo 与标题栏均为用户蓝色盾牌，见 .test-temp/dist-print.png |
+| 托盘三态切换 | TrayContext.UpdateStatus 按 Phase 使用 AppIcon.TrayRunning / TrayStopped / Tray，托盘逻辑未改，日志仍输出“托盘图标切换：<阶段> → <颜色>” |
+| 标题栏图标 | DashboardForm.cs 第 91 行改为 `Icon = AppIcon.App;`，标题栏由黑色线稿改为蓝色光泽盾牌，4 倍放大复核见 .test-temp/titlebar-zoom.png |
+
+### 12.4 复现与注意
+
+- 重新生成图标：`dotnet run --project tools/IconPack/IconPack.csproj -c Release -- "<项目根>"`；源图固定为 assets/icon-src.png 与 assets/tray-src.png，替换源图即可换图标；
+- 水印清除区域与托盘着色都写在 tools/IconPack/Program.cs（ClearRect 与 ApplyTint），改色号只需改 Tint.Running / Tint.Stopped；
+- 踩坑：① 记录类型与分析函数同名会触发 CS0102（已把方法改名 ApplyTint）；② Bitmap.LockBits 传入局部矩形后按整幅 stride 拷贝会触发 `Fatal error. Internal CLR error. (0x80131506) at System.Buffer._Memmove`，必须 LockBits 整幅再按行清空；
+- 部署到 D:\WallpaperGuard\app 需用户明确授权（会停止正在运行的进程并覆盖安装目录），本轮仅发布到工作区内 dist。
+
+## 13. v1.1.5 按系统 DPI 等比缩放（2026-12-02）
+
+### 13.1 改动内容
+
+- 背景：v1.1.0-v1.1.4 的 `DashboardForm` 用 `AutoScaleMode.None` + 写死像素（`ClientSize 900x680`），只在开发机 125%（AppliedDPI=120）下“碰巧”正常；100% 与 150% 从未验证，命题是“150% 会不会裁字/裁卡片”。
+- 根因有两条：
+  1. `UiTheme.Font` 用 `GraphicsUnit.Point` 建字体，字号不随 DPI 联动，而控件坐标全是固定像素 —— 两套尺度不一致；
+  2. 卡片数值行高写死 44px，150% 下 19pt 的行盒实测 50px，必然裁掉下缘。
+- 方案（不引入第三方包，仍 xcopy 可部署）：
+  - `src/WallpaperGuard.Core/DpiLayout.cs`（Core，可被 SelfTest 直接断言）：纯函数式布局计算，含 `DpiFactor`/`Px`/`FontPx`/`LineBox`/`RowHeight`/`Plan`；`Plan` 负责“按工作区收缩”，上下限 `MinScale 0.75` 与“系统 DPI 系数”。
+  - `src/WallpaperGuard.App/UiControls.cs` 的 `UiScale`：启动时定一次系数（`--dpi-override` 优先，否则系统 DPI），全局 `Px/F/Size` 都乘它；`UiTheme.Font` 改 `GraphicsUnit.Pixel` 让字号与坐标同一尺度。
+  - `DashboardForm` 去掉/替换所有写死像素，行高统一改成“设计高度与行盒高度取大”（`DpiLayout.RowHeight`），从而任何 DPI 下都不会把文字挤出去。
+- 新增 `--dpi-override <int>`：可在同一台机器上强制 96/120/144 渲染，用于回归与复现（日志会打印实际生效的 DPI 与系数）。
+
+### 13.2 构建与自检
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+- 两份构建均 0 警告、0 错误；
+- 自检 `--phase all`：**178 项、失败 0 项、退出码 0**（v1.1.4 为 145 项，新增 `RunP9` 33 项）；
+- 新增断言（`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP9`，673-730 行）：
+
+| 断言组 | 覆盖点 |
+|---|---|
+| `DpiFactor` | 0 / 96 / 120 / 144 → 1 / 1 / 1.25 / 1.5（非法 DPI 回退 1） |
+| `Px` | 900@1.5=1350、680@1.5=1020、6.5@1=7（四舍五入 AwayFromZero） |
+| `FontPx` | 9pt@1=12、9pt@1.5=18、16pt@1=21、16pt@1.5=32、1pt@0.75=1（下限 1） |
+| `LineBox` | 19pt@1.5=51（19*96/72*1.5*1.35） |
+| `RowHeight` | 44/19pt/1/8=44、44/19pt/1.5/8=66、34/9pt/1.5/10=51 |
+| `Plan` | (96,0,0)=1/900x680、(120)=1125x850、(144)=1.5/1350x1020、(144,1536,864) 按高度收缩且宽 1052、(144,700,500) 夹到 0.75=675x510、(96,1920,1040)=1 |
+
+### 13.3 DPI 实测
+
+| 检查 | 结果 |
+|---|---|
+| 100% DPI（`--dpi-override 96`） | 日志 `界面缩放：DPI 96（覆盖 96），系数 1，客户区 900x680`；外框 918x727；截图 .test-temp/dpi-96.png |
+| 150% DPI（`--dpi-override 144`） | 日志 `界面缩放：DPI 144（覆盖 144），系数 1.399，客户区 1259x951`；外框 1277x998；截图 .test-temp/dpi-144.png |
+| 125% DPI（系统实际，不给覆盖） | 日志 `界面缩放：DPI 120（覆盖 无），系数 1.25，客户区 1125x850`；外框 1143x897；截图 .test-temp/dpi-125.png。实测：退出按钮白框 993,813–1096,854（104x42），距右 46px、距底 42px；左侧描边列为 `:.:` 抗锯齿、**无蓝像素**；全图 `(0,95,184)` 命中 211 处，全部落在页脚“开机自启动”复选框（x<100） |
+| 系数为何是 1.399 而非 1.5 | 反算自洽：`--dpi-override 144` 下 `Screen.PrimaryScreen.WorkingArea` 返回物理像素 1536x1020（屏 1080 高 − 60px 任务栏），宽度约束 `(1536-27)/900=1.677`、高度约束 `(1020-69)/680=1.3985`，取小者 1.3985 → 日志四舍五入到 1.399，`Px(900)=1259`、`Px(680)=951` 与实测完全吻合。即：不是 1.5，是因为本机屏幕高度放不下 1020px 客户区（150% 设计高度），属于预期内的收缩 |
+| 100% 画面完整性 | 标题栏 logo/标题、三张卡片（1,085 / 尚無备份 / 刚刚）、五个操作按钮、四行数据位置（影子/备份/日志/配置 + 打开按钮）、页脚（开机自启动 / 就绪 / 退出程序）全部完整无裁剪 |
+| 150% 画面完整性 | 同上，全部完整；页脚右侧按钮右缘与下缘距画布各 9px，与 100% 档一致（像素包围盒实测） |
+| 未触边检查 | 两档各自 6px 边缘环带的非画布像素数 19596 / 27156，内容包围盒等于整幅，无被裁切证据 |
+
+### 13.4 三路捕获对照（排除截图伪影）
+
+- 现象：150% 截图里“退出程序”按钮左缘 x≈1109 有一条竖直蓝线，100% 同位置没有。
+- 做法：同一窗口依次产出 `PrintWindow(flags=2)`、`CopyFromScreen`、`InvalidateRect+UpdateWindow` 后重拍 —— 三者逐像素一致（页脚右侧蓝像素数 96 档 166 个、144 档 229 个，首点坐标相同）。
+- 结论：蓝线是**真实渲染**，不是捕获脏区或重绘残留。产物 .test-temp/dual-96.{print,screen,print2}.png 与 dual-144.{print,screen,print2}.png。
+
+### 13.5 已知外观问题：150% 下按钮左边框上段泛蓝
+
+- 位置：150% 下“退出程序”按钮左侧描边列 x=1109 的 y=910..923 共 14 行；同列下半段 y=924..945 是正常灰 `(229,231,236)`。
+- 像素值：`(0,95,184)` 实色 + `(43,122,195)/(77,141,201)/(115,163,210)/(138,181,221)/(153,190,224)` 抗锯齿过渡；该值等于 Windows 11 系统强调色 #005FB8。
+- 排查范围：全 `src` 的字面量 `FromArgb` 枚举无此色；无 `SystemColors`/`ProfessionalColors` 引用；`RoundedButton.OnPaint`（`src/WallpaperGuard.App/UiControls.cs:212-259`）只有“填充 → 描边 → 文字 → 焦点矩形”四步，焦点矩形仅在 `Focused && ShowFocusCues` 时画在内侧 inset 4px，不在边框上。
+- 定性：**根因未定位**，与功能/布局/数据无关，记为已知外观问题，DPI 回归照常通过。若后续要彻底定位，建议用 `DrawToBitmap` 直接抓控件位图与 GDI 句柄/主题对比。
+
+### 13.6 复现与注意
+
+- 复现任意 DPI：`dist\WallpaperGuard.exe --config <cfg> --log-dir <logs> --state <state> --skip-startup --dpi-override 96|120|144`，日志首段会打印实际生效的 DPI、系数与客户区尺寸。
+- 截图必须 `SetProcessDPIAware()` 后再 `PrintWindow`，否则 150% 下会得到被系统缩放的假边界；脚本见 .test-temp/dpi-run.ps1、dpi-dual.ps1。
+- 单实例互斥量 `Local\WallpaperGuard.SingleInstance` 会让第二个实例只唤醒旧窗口后退出，截新构建前必须先停真实实例。
+- 部署：本轮只发布到工作区内 `dist`；`D:\WallpaperGuard\app` 仍是 v1.1.4，覆盖安装位（会停止运行中的进程）需用户明确授权。
+
+## 14. v1.1.6 备份触发详情（2026-12-02）
+
+### 14.1 改动内容
+
+- 问题：备份成功的通知只有“壁纸已备份：777”，事后无法回答“是工坊日志哪一行、哪类事件触发的，备份到底成功还是失败”。用户要求（m00016）在备份触发时通知并显示触发文件与结果。
+- 方案（Core 承载数据，App 只渲染，纯文案仍在 `DashboardText`）：
+  - `src/WallpaperGuard.Core/GuardEngine.cs:15` 新增 `public sealed record BackupDetail(uint ItemId, string BackupPath, bool Success, string Reason, string? Error, WorkshopLogEvent? Trigger, DateTime Utc, string LogPath = "")`；`GuardStatus` 追加末位可选参数 `BackupDetail? LastBackupDetail = null`。
+  - `BackupShadowLocked`（`GuardEngine.cs:504`）的三个出口（移动成功 / 复制成功 / 失败 / 影子缺失）各构造一条详情并随 `UpdateStatus` 下发；失败分支同时置 `LastError`。
+  - `src/WallpaperGuard.Core/WorkshopLog.cs:60` 新增 `_lastRemovalEvent` 与 `LastRemovalEvent(uint id)`（`WorkshopLog.cs:72`），`RemovalUnsubscribed`/`RemovalUnknown` 在返回前登记事件（含 1 基行号），使“日志先被轮询读过、稍后才备份”的路径也能拿到触发点。
+  - `src/WallpaperGuard.Core/DashboardText.cs` 新增 `BackupTrigger`(45) / `BackupStatusWord`(70) / `BackupDetailText`(74) 三个纯函数，界面与通知共用同一段文案。
+  - `src/WallpaperGuard.App/DashboardForm.cs`：“最近备份”卡片 inner 由 2 行改 3 行，`BuildCard`(235) 增加 `out Label detail`，`UpdateStatus`(557) 写入/隐藏详情行；卡片行高 `UiScale.Px(108)` → `UiScale.Px(126)`。
+
+### 14.2 构建与自检
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+
+- 两份构建 0 警告、0 错误；
+- 自检 `--phase all`：**190 项、失败 0 项、退出码 0**（v1.1.5 基线 178，新增 12 项；日志 `.test-temp/selftest-v116.log`）；
+- 新增断言：
+
+| 位置 | 覆盖点 |
+|---|---|
+| `RunP8`（`tests/WallpaperGuard.SelfTest/Program.cs:655`） | `BackupStatusWord` 成功 / 失败带异常 / 失败无原因回退“未知原因”；`BackupTrigger` 带行号（`触发：下架/未知删除 21:00:01 · workshop_log.txt:42`）、无日志记录兜底（`触发：启动对账发现内容消失（workshop_log.txt 无相关记录）`）、缺时间戳（`触发：工坊更新 · workshop_log.txt:42`）、取消订阅；`BackupDetailText` 整行拼接 |
+| `RunP4Events`（531） | 端到端：`engine.Status.LastBackupDetail` 非空且 `ItemId == 777`、`Success`、`Trigger.LineNumber == 2`、`Trigger.Kind == RemovalUnknown`；通知文案包含 `workshop_log.txt:2` |
+
+### 14.3 界面实测
+
+- 脚本 `.test-temp/v116-demo.ps1`：造隔离 Steam 树（`appworkshop_431960.acf` + `content\431960\777\{project.json,wallpaper.png}` + 空 `workshop_log.txt`）→ 启动 `dist\WallpaperGuard.exe`（`--dpi-override 96|144`）→ 删内容目录并追加两行日志（`Get details ... failed : Access Denied` + `removing unknown item 777`）→ `EnumWindows` 找 >=600x400 主窗 → `SetProcessDPIAware` + `PrintWindow(flags=2)` 出图。
+- 96 档 `.test-temp/v116demo-96.png`（918x727）、144 档 `.test-temp/v116demo-144.png`（1277x998）：
+  - 中间卡片数值为 `777`，下一行 `备份成功｜触发：下架/未知删除 21:10:01 · workshop_log.txt:3`（144 档末尾省略号）；
+  - 卡片说明文字“最近备份”完整可见（首次 96 档截图 `.test-temp/v116-96.png` 曾显示被裁一半，据此把卡片行高由 `UiScale.Px(108)` 提到 `UiScale.Px(126)`）。
+- 启动日志：96 档 `界面缩放：DPI 96（覆盖 96），系数 1，客户区 900x680`；144 档 `DPI 144（覆盖 144），系数 1.399，客户区 1259x951`。
+- 端到端日志实证（两档一致）：`备份成功：777 -> …\v116demo-96\backup\777（作品被下架或删除；触发：下架/未知删除 21:10:01 · workshop_log.txt:3）。`
+
+### 14.4 产物与部署
+
+- 发布：`dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist` 退出码 0；
+- `dist\WallpaperGuard.exe` 533,504 B，FileVersion `1.1.6.0`；`WallpaperGuard.dll` SHA256 前 16 位 `F497BA7CA32F877B`，exe `3A301E2F01AAB0AD`；
+- **本节写于 v1.1.6 时未部署**：`D:\WallpaperGuard\app` 当时仍是 v1.1.4；后续 v1.1.7 已按用户授权部署（见第 15.4 节），安装位现为 v1.1.7.0。
+
+### 14.5 复现与注意
+
+- 详情是单行 + `AutoEllipsis`（`Margin(0,0,Px(40),0)`，行高 `Math.Max(font.Height + Px(2), DpiLayout.LineBox(8.5f, Factor))`），完整文案在 ToolTip 与气泡通知里；两行换行方案因无法再截图验证已回退。
+- 截图脚本必须 ASCII-only（PowerShell 解析中文会 `UnexpectedToken`）；`$p.MainWindowHandle` 可能指到托盘的 470x30 上下文菜单，必须自己 `EnumWindows` 过滤尺寸。
+- 本机在 auto-mode 下 `danger-full-access` 的整段 PowerShell 截图命令会被审核拒绝；截图这一步由用户确认后在会话内单条执行。
+
+## 15. v1.1.7 暂停监控（2026-12-02）
+
+### 15.1 改动内容
+
+- 问题：用户临时整理工坊库、拷贝大批文件时，不想让程序在中间做备份/重建；此前只能退出程序，代价是彻底失去保护且要手动重启。
+- 方案（状态机在 Core，交互在 App，文案仍在 `DashboardText`）：
+  - `src/WallpaperGuard.Core/GuardEngine.cs`：`GuardStatus` 末位新增 `DateTime? PauseUntilUtc = null`；`IsPaused`(165) / `PauseUntilUtc`(175) / `Pause(TimeSpan)`(185) / `Resume(string)`(204) / `RemainingPause()`(221) / `EndPauseAsync`(239)。
+  - `PollOnceAsync`(367) 开头：暂停未到点 → `return 0`（**不读日志、不推进 offset**）；到点 → `EndPauseAsync("暂停结束")`。`ProcessPendingUpdatesAsync`(453) 暂停时同样返回 0。
+  - `Start()` 轮询循环消费 `_resumeReconcilePending`：手动恢复后补一次对账。
+  - `UpdateStatus`(986)：暂停期间 `phase == "监控中"` 被改写为 `"已暂停"`，保证后台动作不会把胶囊刷回绿色。
+  - `src/WallpaperGuard.Core/DashboardText.cs`：`RemainingText`(78) / `PauseStatus`(95) / `PauseMenuText`(106)。
+  - `src/WallpaperGuard.App/TrayContext.cs`：`RefreshPauseItems`(104) / `Pause`(116) / `ResumeMonitor`(131)，菜单项 15/30/60 分钟 + 立即恢复；`TrayIconColor`(145) / `IconForPhase`(154) 新增 `已暂停` → 灰。
+  - `src/WallpaperGuard.App/DashboardForm.cs`：`BuildActions`(365) 插入 `_pauseButton`(381)，`OnTogglePause`(620)，`PhasePalette`(606) 新增橙色系。
+- 新增阶段 `已暂停`，按 AGENTS.md 第 4 节要求同步改了三处：`IconForPhase` / `TrayIconColor` / `PhasePalette`。
+
+### 15.2 构建与自检
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+
+- 两份构建 0 警告、0 错误（App 首次构建曾报 `MSB3027/MSB3021`：`bin\Release\WallpaperGuard.exe` 被上一轮截图脚本启动的测试实例占用，用 `.test-temp/stop-test-instance.ps1` 按路径前缀停掉后恢复为 0/0，与代码无关）；
+- 自检 `--phase all`：**217 项、失败 0 项、退出码 0**（v1.1.6 基线 190；日志 `.test-temp/selftest-v117.log`，`OK` 计数 217、`FAIL` 计数 0）；
+- 新增断言：
+
+| 位置 | 覆盖点 |
+|---|---|
+| `RunP10`（`tests/WallpaperGuard.SelfTest/Program.cs:657`） | 初始未暂停；`Pause(TimeSpan.Zero)` 抛 `ArgumentOutOfRangeException`；`Pause` 后 `IsPaused` / `Phase == "已暂停"` / `PauseUntilUtc != null` / 通知含“已暂停监控”；暂停期间删内容 + 追加日志后 `PollOnceAsync` 返回 0 且**无备份、影子保留**；`Resume` 后 `Phase == "监控中"` / 通知含“已恢复监控”；`Pause(2s)` + 等待 2.6s 后第一次 `PollOnce` 返回 0、`IsPaused == false`、补对账完成备份；第二次 `PollOnce` 返回 2（积压事件不丢） |
+| `RunP8`（748） | `RemainingText`：`剩余 45 秒` / `剩余 5 分钟` / `剩余 3 分 20 秒` / `已到点`；`PauseStatus`：未暂停空串、`已暂停监控，12:30:00 自动恢复`（断言值用 `DateTimeKind.Local` 构造，否则东八区会差 8 小时）；`PauseMenuText`：`暂停监控` 与 `暂停中（剩余 5 分钟）` |
+
+### 15.3 界面实测
+
+- 脚本 `.test-temp/dpi-run.ps1`（已存在）按 `--dpi-override 96|144` 启动新构建并 `PrintWindow`：96 档 `.test-temp/dpi-96.png` 捕获 918x727，144 档 `.test-temp/dpi-144.png` 捕获 1277x998（脚本末尾自动重启真实实例）。
+- 两档截图确认：新增“暂停监控”按钮位于“立即对账”右侧，操作栏六个按钮同一行不换行、右端未越界；页脚“就绪/退出程序”仍对齐，无裁剪。
+- **暂停态外观未截图**：模拟点击（枚举窗口 + `PostMessage`/`SendInput`）需要整段桌面自动化的提权，auto-mode 审核判定为用户未授权的操作并连续拒绝，因此改为以 `RunP10` 状态机 + `PhasePalette` 断言替代。若需视觉确认，请用户手动点一次按钮后截图；脚本 `.test-temp/pause-shot4.ps1` 已写好（只差授权）。
+
+### 15.4 产物与部署
+
+- 发布：`dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist` 退出码 0；
+- `dist\WallpaperGuard.exe` 533,504 B，FileVersion `1.1.7.0`；`WallpaperGuard.dll` SHA256 前 16 位 `106835DFCF005494`，exe `C0886DDBD5920719`；`ExtractAssociatedIcon` → 32x32；
+- **已部署**（用户 m00805 在聊天中明确授权「部署到 D:\WallpaperGuard\app」）：
+  - 脚本 `.test-temp/deploy-v117.ps1`（ASCII-only）：停进程（本次 `NONE_RUNNING`）→ 整目录备份到 `D:\WallpaperGuard\app.bak-v114` → 覆盖 7 个文件 → 打版本号 → 以 `--minimized --skip-startup` 重启 → 5 秒后确认进程 → 打印最新日志尾部；
+  - 覆盖后安装位文件：`WallpaperGuard.exe` 533,504 B、`WallpaperGuard.dll` 3,121,152 B、`WallpaperGuard.Core.dll` 76,800 B、`WallpaperGuard.pdb` 24,560 B、`WallpaperGuard.Core.pdb` 29,568 B、`WallpaperGuard.deps.json` 900 B、`WallpaperGuard.runtimeconfig.json` 458 B；`FileVersion = 1.1.7.0`；
+  - 启动结果：`RUNNING PID 33332`；日志 `%APPDATA%\WallpaperGuard\logs\guard-20261202.log` 22:04:54 那一段记录 `界面缩放：DPI 120（覆盖 无），系数 1.25，客户区 1125x850`，托盘图标依序 未启动→启动对账→对账中→监控中；全文 148 行，`[WARN]`/`[ERROR]` 计数 **0**；
+  - 回滚方式：停进程后把 `D:\WallpaperGuard\app.bak-v114` 整目录复制回 `D:\WallpaperGuard\app`。
+
+### 15.5 复现与注意
+
+- `RunP10` 的 `AppConfig` 必须 `Notify = true`（默认 false 时 `TestNotifier` 收不到消息，两条通知断言会 FAIL）。
+- 暂停判定只在轮询里发生（默认 2s 一次），所以“到点自动恢复”最多滞后一个 `PollSeconds`；`Pause` 时日志记录的是暂停时长与目标时刻，不依赖定时器。
+- 暂停期间 `state.json` 的 offset 停在暂停前：恢复后一次性补处理积压事件，事件多时会集中备份一次（顺序与日志一致，`_itemLocks` 保证幂等，P4Events 的 8 并发用例已覆盖同类路径）。
+- 别把“已暂停”写成“未启动”：前者仍持有互斥量、仍可一键恢复；后者是进程刚起来还没对账。
+
+## 16. v1.1.8 备份容量统计（2026-12-02）
+
+### 16.1 改动内容
+
+- 目标：让用户在主界面与托盘一眼看到备份占了多少（张数 / 文件数 / 总字节 / 最大一张），并能从界面直接进备份目录清理；**不改布局骨架、程序不代删任何备份**。
+- `src/WallpaperGuard.Core/BackupInventory.cs`（新增，Core 第 13 个 .cs）：
+  - `public sealed record BackupInventory(int Items, int Files, long Bytes, uint? LargestItemId = null, long LargestBytes = 0)`(7)，另有 `Empty`(14) 与 `HasItems`；
+  - `public static BackupInventory Scan(string backupRoot, CancellationToken ct = default)`(21)：根为空 / 不存在 / 枚举抛异常 → `Empty`；只把文件名能 `uint.TryParse` 的子目录算作一张（`.copying-*` 之类临时目录自动跳过），用 `ShadowStore.MeasureTree` 累加并记最大一张。
+- `src/WallpaperGuard.Core/ShadowStore.cs`：`MeasureDirectory(string)`(266) 改为一行委托；新增 `public static (int Files, long Bytes) MeasureTree(string path, CancellationToken ct = default)`(269)，方法体沿用原实现（`EnumerateFilesSafe` 跳过重解析点，单文件取长度失败静默忽略）。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`GuardStatus` 末位追加第 8 个可选参数 `BackupInventory? BackupUsage = null`（旧调用不破）；字段 `_backupUsage`(131)；刷新点两处——`ReconcileCore` 尾部 584 与 `BackupShadowLocked` 成功分支 682，均在 `UpdateStatus("监控中")` 之前扫描，`UpdateStatus`(991) 在 1024 行把 `_backupUsage` 下发。
+- `src/WallpaperGuard.Core/DashboardText.cs`：`BackupUsage`(115) → `尚无备份` / `备份 3 张 · 1.5 KB`；`BackupUsageDetail`(126，`root` 可选) → `备份目录为空：<root>` 或 `备份 3 张，共 12 个文件，占用 1.5 KB；最大一张 42（1 KB）`；`ReconcileResult` 顺延到 145。
+- `src/WallpaperGuard.App/UiControls.cs`：`PathRow`(494) 的 `Caption`(535) 改为可写（变化时刷新 `AccessibleName` 并重绘），自带 `ToolTip`（`AutoPopDelay` 12000 / `InitialDelay` 400 / `ReshowDelay` 200），新增 `SetHint`(554)，`Dispose` 先释放 ToolTip。
+- `src/WallpaperGuard.App/DashboardForm.cs`：`_backupPathRow`(37) 由 `AddPathRow`(459) 返回（`BuildPaths` 448），`UpdateStatus`(565) 在 593/594 把「备份目录」行标题改成 `备份目录 · 备份 3 张 · 1.5 KB`，并把完整明细挂到 ToolTip——**行高与布局未动**。
+- `src/WallpaperGuard.App/TrayContext.cs`：只读菜单项 `_usageItem`(16 / 52) 显示 `备份：备份 3 张 · 1.5 KB`，`ToolTipText` 给明细；`RefreshUsageItem`(125) 由 `UpdateStatus`(81) 与菜单 `Opening` 触发。
+- 版本 `1.1.7` → `1.1.8`（`src/WallpaperGuard.App/WallpaperGuard.App.csproj`）。
+
+### 16.2 构建与自检
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+
+- 两份构建 0 警告、0 错误；
+- 自检 `--phase all`：**229 项、失败 0 项、退出码 0**（v1.1.7 基线 217；本轮新增 `RunP4` 7 项 + `RunP8` 5 项，日志 `.test-temp/selftest-v118.log`，`OK` 计数 229、`FAIL` 计数 0）；
+- 新增断言：
+
+| 位置 | 覆盖点 |
+|---|---|
+| `RunP4`（`tests/WallpaperGuard.SelfTest/Program.cs:424`） | 既定场景下 `BackupInventory.Scan` 得 `Items=3` / `Files=5` / `Bytes>0` / `LargestItemId != null`；`engine.Status.BackupUsage is { Items: 3 }` 证明对账后状态自带容量；再建 `{BackupRoot}\.333.copying-temp` 后仍为 3 张，证明**临时目录不计入** |
+| `RunP8`（760） | `BackupUsage(null)` 与 `BackupUsage(Empty)` 均为 `尚无备份`；`BackupUsage(new(3,12,1536))` = `备份 3 张 · 1.5 KB`；`BackupUsageDetail(null,"D:\bak")` = `备份目录为空：D:\bak`；带最大一张 = `备份 3 张，共 12 个文件，占用 1.5 KB；最大一张 42（1 KB）`；不带最大一张 = `备份 1 张，共 2 个文件，占用 1 KB` |
+
+- 修正记录：首版断言把 1024 字节写成 `1024 B`，实际 `ShadowStore.FormatBytes` 在 `>=1024` 时进位到 `1 KB`，按实现修正后 229/0 通过。
+
+### 16.3 界面实测
+
+- 本轮只改「备份目录」行标题文案与悬停提示，`PathRow.BlockHeight`、`BuildPaths` 行数与 `_root` 行高均未改动，因此**未重新截图**；96 / 144 两档既有结论（第 13 节）仍适用。
+- 如需视觉确认：`--dpi-override 96` 启动后看路径卡第二行标题是否以 `备份目录 · ` 开头、数字随备份变化即可（文案与 ToolTip 均有 P8 断言兜底）。
+
+### 16.4 产物与部署
+
+- **已 publish、未部署**：auto-mode 先以「用户最近表态是先等等/保持现状、产物发布需本人授权」拒过一次提权；用户在聊天中明确授权（m01266「明确授权」）后执行下列命令，退出码 0：
+
+      dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o "D:\Work place\DSH\wallpaper\dist"
+
+- 产物（`.test-temp/check-v118.ps1` 实测）：`dist\WallpaperGuard.exe` 533,504 B / FileVersion **1.1.8.0** / ProductVersion 1.1.8 / `ExtractAssociatedIcon` **32x32**；`WallpaperGuard.dll` 3,121,664 B / 1.1.8.0 / SHA256 前 16 位 `0AA485C93AAE28D4`；`WallpaperGuard.Core.dll` 80,896 B / `5EE3D79A9F23FADD`；exe `88EECF8E8EDF74FC`。dist 共 7 个文件。
+- **部署（用户 m01300「部署」授权，脚本 `.test-temp/deploy-v118.ps1`）**：部署前无进程在跑（`NONE_RUNNING`）→ 把 1.1.7.0 的安装目录整份备份到 `D:\WallpaperGuard\app.bak-v117` → 覆盖 7 个文件（exe 533,504 B / dll 3,121,664 B / Core.dll 80,896 B / pdb 24,752+30,544 B / deps.json 900 B / runtimeconfig.json 458 B）→ 校验 `FileVersion = 1.1.8.0`、`ProductVersion = 1.1.8`、exe SHA16 `88EECF8E8EDF74FC`、dll SHA16 `0AA485C93AAE28D4` → 以 `--minimized --skip-startup` 启动，**RUNNING PID 25208**。
+- 启动后日志 `C:\Users\31158\AppData\Roaming\WallpaperGuard\logs\guard-20261202.log`：155 行，`[WARN]|[ERROR]` 计数 **0**；22:29:10 起依次记录"WallpaperGuard 启动 → 界面缩放 DPI 120 系数 1.25 客户区 1125x850 → 托盘 未启动→启动对账→对账中→监控中"。
+- 回滚：把 `D:\WallpaperGuard\app.bak-v117` 整目录复制回 `app`（1.1.7.0），或 `app.bak-v114`（1.1.4）。
+
+### 16.5 复现与注意
+
+- `BackupInventory.Scan` 是**全量遍历**：每次对账结束、每次备份成功都会扫一遍备份根。备份目录很大时对账会变慢，但备份目录平时静态、扫描次数低，暂不做缓存。
+- 只统计「以作品 id 命名的子目录」：`.copying-*`、`.building-*`、用户手工放的其它目录都不计入，所以容量数字与“备份了多少张壁纸”严格对应。
+- `RunP4` 的容量断言依赖该用例固定的 3 张备份（333 / 555 / 666）与 5 个文件；改 P4 场景时要同步这几条。
+- 写容量断言必须按 `FormatBytes` 的进位规则（`>=1024` 进下一单位），别按直觉写 `1024 B`。
+
