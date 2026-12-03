@@ -87,7 +87,8 @@
 - **中文乱码**：bash 管道里 dotnet/PowerShell 输出是 GBK，判定只看计数与退出码，要看干净输出就重定向到文件再 `read`。
 - **截图**：必须 `SetProcessDPIAware()` 后 `PrintWindow`；截新构建前先停真实实例（单实例互斥量会让第二个进程只唤醒旧窗口后退出）。
 - **托盘 Win11 折叠面板**是 XAML 岛，`GetWindowRect` 返回 0x0 截不到；托盘验收靠读嵌入资源主色 + 日志里的状态切换。
-- **无 git**（用户已决定不安装）：版本历史看 `CHANGELOG.md`，不要再提议装 git。
+- **git 已启用**（2026-12-02 起，git 2.56.1）：仓库根即项目根、分支 `master`，仓库级占位身份 `WallpaperGuard Dev <dev@localhost>`。`git log` 记改了什么，`CHANGELOG.md` 记为什么这么改。
+- **Git 在 Machine PATH**（`C:\Program Files\Git\cmd`，2026-12-02 22:44 安装）：新的终端能直接解析到；**在 Git 安装之前打开的终端（含启动更早的 Explorer 派生的子进程）持有旧环境变量**，表现为 `'git' 不是内部或外部命令`——重开终端即可，不是 PATH 配置错误，不要去改系统 PATH。
 
 ## 7. 未完成与边界
 

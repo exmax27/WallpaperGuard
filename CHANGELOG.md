@@ -12,6 +12,7 @@
 - 提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（`git config` 不带 `--global`，未污染用户全局配置）。
 - `.gitignore` 重写为 23 行：`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` `*.user` `*.suo` `*.cache` `Thumbs.db` `desktop.ini` `.DS_Store`。其中 `.dsh-super-code/` 是本轮新发现的：`.dsh-super-code/index/workbench-v1.json` 单文件 16,774,073 B（约 16 MB 的代理工具索引缓存，非源码），不排除会直接撑大仓库。
 - 新增 `.gitattributes`：`* text=auto eol=lf` + `*.cs`/`*.csproj`/`*.md`/`*.json`/`*.manifest`/`*.ps1` 强制 LF，`*.png`/`*.ico`/`*.exe`/`*.dll` 标 `binary`。目的：消除 `warning: in the working copy of '...', LF will be replaced by CRLF`，并防止图片被当文本做行尾转换。
+- `HANDOFF.md` 第 90 行「无 git（用户已决定不安装）」改写为「git 已启用」，并记录实测结论：Git 装在 Machine PATH（`C:\Program Files\Git\cmd`，2026-12-02 22:44 写入），新终端可直接解析到；安装前就已打开的终端会继承旧环境变量、表现为 `'git' 不是内部或外部命令`，重开终端即可，**不是 PATH 配置错误**。
 - 文档同步：`AGENTS.md` 第 8 节「无 git」条目改写为「git 已启用」（含仓库级身份、忽略清单、提交前须过第 9 节门禁）；`PROGRESS.md` 第 6 节「无 `.git`」条目与第 7 节待办 1「版本控制（已评估，暂不做）」同步改写为已完成。
 
 ### 为什么
