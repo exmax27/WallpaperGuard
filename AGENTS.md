@@ -11,7 +11,7 @@
 | `PROGRESS.md` | ≈2.9K tok | **必读**：现在什么状态、改 X 去哪、待办 |
 | `CHANGELOG.md` | ≈5.6K tok | 只在问“这版为什么这么改 / 某版本干过什么”时读对应小节 |
 | `README.md` | ≈4.8K tok | 只在改**面向用户**的功能说明/安装/FAQ 时读 |
-| `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节按版本） |
+| `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节按版本，17 节是 144 DPI 蓝线排查） |
 | `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
 | `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
 | `HANDOFF.md` | ≈4.0K tok | **默认不读**：v1.1.8 全量快照（结构/行号/部署历史/回滚），只在需要“整体导览或某版部署记录”时读 |
@@ -142,7 +142,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **中文乱码**：bash 管道里 dotnet/PowerShell 中文是 GBK；不影响判定，要干净输出就重定向到文件再 `read`。
 - **截图**：必须 `SetProcessDPIAware()` 后 `PrintWindow`/`CopyFromScreen`，否则得到被系统缩放的假边界。现成脚本：`.test-temp/deploy-capture.ps1`、`capture-dist.ps1`、`capture-tray.ps1`、`.test-temp/dpi-run.ps1`（按 DPI 批量截）、`.test-temp/dpi-dual.ps1`（PrintWindow + 屏幕拷贝 + 重绘后对照）。
 - **截新构建前先停真实实例**：单实例互斥量会让第二个进程只唤醒旧窗口后退出（表现为"没截到"）。
-- **150%（144 DPI）下退出按钮左边框上段泛蓝**：实测确有 1px 系统强调色 `(0,95,184)`，三路截图一致证明是真实渲染，但代码里找不到出处，已知外观问题（详见 `VERIFICATION.md` 第 13.5 节）。
+- **150%（144 DPI）下退出按钮左上圆角有 1px 半透明蓝线**：2026-12-03 已排查一轮（10 组假设全部排除），确认是**叠加在自绘之上的半透明系统层**且**随按钮移动**（左移 40px 时 x 1109 → 1069），但根因未定位；已停手并降级为记录的外观问题，**别再加临时探针或掩盖式补丁**（详见 `VERIFICATION.md` 第 17 节）。
 - **托盘的 Win11 折叠面板**是 XAML 岛（`TopLevelWindowForOverflowXamlIsland`），`GetWindowRect` 返回 0x0 截不到；托盘验收靠“读嵌入资源主色 + 日志里的状态切换”。
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。

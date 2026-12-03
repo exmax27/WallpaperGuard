@@ -562,3 +562,36 @@ Git Bash 下 taskkill /PID 会被路径转换，改用 PowerShell Stop-Process �
 - `RunP4` 的容量断言依赖该用例固定的 3 张备份（333 / 555 / 666）与 5 个文件；改 P4 场景时要同步这几条。
 - 写容量断言必须按 `FormatBytes` 的进位规则（`>=1024` 进下一单位），别按直觉写 `1024 B`。
 
+## 17. 144 DPI「退出程序」按钮左上 1px 蓝线排查（2026-12-03，未定位根因）
+
+### 17.1 现象与复现
+
+- 现象：150%（144 DPI）下主界面右下角「退出程序」按钮**左上圆角外侧**有一小段 1px 蓝线（基础版实测：按钮位图坐标 x=1109，y=909..922；前两行呈斜角 `##`/`###`，其后为单像素竖线，y=923 之后消失）。
+- 复现：`--dpi-override 144` 启动后 PrintWindow 截图，144 档窗口 1277x998；96 档看不到（按钮圆角处只有灰色描边）。
+- 半透明证据：绿底探针下按钮左列仍被覆盖，混合色 `(0,175,92)`；红底探针下呈 `(242,116,118)` —— 说明这是**叠加在自绘之上的半透明强调色**，不是自绘像素。全图精确 `(0,95,184)` 的 211 处**全在**「开机自启动」复选框方块（x52..66 / y924..939），按钮上没有任何精确强调色。
+
+### 17.2 已排除的假设（每条都有实测）
+
+| 假设 | 实验 | 结果 |
+|---|---|---|
+| GDI+ 圆角描边本身泛蓝 | `.test-temp/repro/`：纯内存位图跑同一份 `UiTheme.RoundedRect` + FillPath/DrawPath，6 组 scale×pen | 全部 `blue=0`，自绘不可能产出强调色 |
+| 单控件自身绘制 | `.test-temp/btnrepro/`：最小 WinForms 窗口 + 复制 `RoundedButton.OnPaint` | 按钮左上角无蓝 |
+| 按钮自绘的描边 | `WG_DEBUG_NOBORDER=1`（跳过 DrawPath） | 蓝线仍在 |
+| 焦点矩形 | `WG_DEBUG_NOFOCUS=1`、`TabStop=false`、启动后把焦点移到复选框 | 三者掩码与基版**逐像素一致** |
+| 默认按钮（BS_DEFPUSHBUTTON） | 全仓库 grep `AcceptButton/CancelButton/IsDefault` | 零命中 |
+| 窗口激活 / 失焦 | 分别截未激活、激活、按 TAB 三态 | exact-accent 均 211，掩码一致 |
+| 陈旧脏矩形 | MoveWindow 右移 30px 再移回，强制整窗重绘 | repaint 1/2/3 掩码一致 |
+| 父面板或背景留下 | `WG_DEBUG_HIDEEXIT=1` 隐藏按钮 | 蓝线随之消失（蓝线属于按钮区域） |
+| 抓图工件 | PrintWindow 与 CopyFromScreen 对照 | 两种来源一致 |
+| 按钮位置带来的边缘效应 | `WG_DEBUG_SHIFT=40` 把按钮左移 40px | 蓝线**跟着按钮走**（x 由 1109 → 1069），左移后原位置全为画布色 `246,247,249` |
+
+### 17.3 尚未排除的方向
+
+- 蓝线在 `OnPaint` 完成之后才出现（绿底被覆盖），且只出现在**按钮自身窗口的最左一列**、只覆盖圆角那一段高度。可疑层：`ButtonBase` 在 `WM_PAINT` 之后由 `ControlPaint`/主题 `DrawThemeBackground` 补画的状态提示、`WM_UPDATEUISTATE`/`WM_CHANGEUISTATE` 相关绘制，或 DWM 对该窗口类的叠加。
+- 下一步（若要继续）：给 `RoundedButton.WndProc` 记录收到的消息序列，并在 `OnPaint` 返回后立即对按钮左上角做一次局部 `CopyFromScreen` 5x5，确认叠加发生在 `base.OnPaint` 之后还是窗口合成阶段。
+
+### 17.4 结论与处置
+
+- 按约定（半小时未定位即停）本轮**停手**，不加临时补丁掩盖：现有症状是 1px 半透明强调色，不影响功能与可读性。
+- 所有 `WG_DEBUG_*` 探针已从 `src/WallpaperGuard.App/UiControls.cs` 与 `src/WallpaperGuard.App/DashboardForm.cs` 移除（`grep -rn "WG_DEBUG" src/` 无命中，`git diff` 为空），回滚后重新构建 0 警告 0 错误、自检 **229 项 / 0 失败 / 退出码 0**。
+- 复现脚本保留在 `.test-temp/`（被 `.gitignore` 排除）：`probe-env.ps1`（按环境变量跑单个探针并截图）、`px.ps1`（统计精确强调色与坐标）、`scan2.ps1`（按矩形打印蓝色掩码）、`edge.ps1`（打印指定矩形原始像素）、`dpi-map.ps1`（子控件相对坐标映射）。
