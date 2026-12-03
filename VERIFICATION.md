@@ -1,7 +1,7 @@
 # WallpaperGuard 验证记录
 
-版本：**v1.1.8**（v1.0.0 基线见第 1-7 节，v1.1.0 见第 8 节，v1.1.1 首次 UI 改版见第 9 节，v1.1.2 界面完善与盾牌 P 图标见第 10 节，v1.1.3 蓝色光泽盾牌图标见第 11 节，v1.1.4 直接使用用户提供的原图见第 12 节，v1.1.5 DPI 等比缩放见第 13 节，v1.1.6 备份触发详情见第 14 节，v1.1.7 暂停监控见第 15 节，v1.1.8 备份容量统计见第 16 节）  
-验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02）  
+版本：**v1.1.9**（v1.0.0 基线见第 1-7 节，v1.1.0 见第 8 节，v1.1.1 首次 UI 改版见第 9 节，v1.1.2 界面完善与盾牌 P 图标见第 10 节，v1.1.3 蓝色光泽盾牌图标见第 11 节，v1.1.4 直接使用用户提供的原图见第 12 节，v1.1.5 DPI 等比缩放见第 13 节，v1.1.6 备份触发详情见第 14 节，v1.1.7 暂停监控见第 15 节，v1.1.8 备份容量统计见第 16 节，第 17 节为 144 DPI 蓝线排查，v1.1.9 首次运行引导见第 18 节）  
+验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02，v1.1.9 节为 2026-12-03）  
 环境：Windows 10/11 x64、.NET 8 SDK、Steam 库 D:\steam（Wallpaper Engine AppID 431960）
 
 ## 结论
@@ -595,3 +595,66 @@ Git Bash 下 taskkill /PID 会被路径转换，改用 PowerShell Stop-Process �
 - 按约定（半小时未定位即停）本轮**停手**，不加临时补丁掩盖：现有症状是 1px 半透明强调色，不影响功能与可读性。
 - 所有 `WG_DEBUG_*` 探针已从 `src/WallpaperGuard.App/UiControls.cs` 与 `src/WallpaperGuard.App/DashboardForm.cs` 移除（`grep -rn "WG_DEBUG" src/` 无命中，`git diff` 为空），回滚后重新构建 0 警告 0 错误、自检 **229 项 / 0 失败 / 退出码 0**。
 - 复现脚本保留在 `.test-temp/`（被 `.gitignore` 排除）：`probe-env.ps1`（按环境变量跑单个探针并截图）、`px.ps1`（统计精确强调色与坐标）、`scan2.ps1`（按矩形打印蓝色掩码）、`edge.ps1`（打印指定矩形原始像素）、`dpi-map.ps1`（子控件相对坐标映射）。
+
+## 18. v1.1.9 首次运行引导（2026-12-03）
+
+### 18.1 做了什么
+
+首次运行（`%APPDATA%\WallpaperGuard\config.json` 不存在）时先弹一个向导，让用户确认三处路径，保存后再启动保护；不再要求用户先手改 JSON。仅覆盖 **Steam 根目录 / 影子目录 / 备份目录** 三项，其余配置仍走 `config.json`（刻意不做通用配置编辑器，见 `PRD.md` 第 3 节）。
+
+| 文件 | 角色 |
+|---|---|
+| `src/WallpaperGuard.Core/SetupProbe.cs` | 探测与校验：`DetectSteamPath`(58) 读注册表、`SuggestShadowRoot`(82)、`SuggestBackupRoot`(95)、`Inspect`(104) 压成 `SetupIssue` |
+| `src/WallpaperGuard.Core/DashboardText.cs` | 引导相关纯文案（152-211），SelfTest 只引用 Core 即可断言 |
+| `src/WallpaperGuard.App/SetupWizardForm.cs` | 向导窗体（App 新增的第 11 个 .cs），780x540 设计尺寸、全像素走 `UiScale` |
+| `src/WallpaperGuard.App/Program.cs` | `RunSetupIfNeeded`(121) 在 `LoadOrCreateAt` 之前 `ShowDialog` |
+| `src/WallpaperGuard.App/CommandLineOptions.cs` | `--setup` / `--no-wizard` / `ShouldRunSetup`(24) |
+
+### 18.2 触发条件（为什么不会在自动化里弹窗）
+
+`ShouldRunSetup` 为真当且仅当「`--setup` 强制」或「未给 `--no-wizard`、`--smoke-ms` 为 0、`--dpi-override` 为 0、并且 `--config` 就是默认的 `%APPDATA%\WallpaperGuard\config.json`」。
+
+- `.test-temp` 下所有脚本（`dpi-dual.ps1`、`dpi-run.ps1`、`capture-dist.ps1`、`wizard-capture.ps1`、冒烟命令）都传了 `--config` 或 `--dpi-override`，因此**永远不会弹向导**，既有自动化无一改动。
+- 老用户升级不弹：配置已存在就不进入引导分支。
+- 用户点「稍后再说」且原本没有配置时，仍会把探测结果 `SaveAt` 成初始配置，避免落回硬编码的 `D:\steam`。
+
+### 18.3 探测与校验规则（SetupProbe）
+
+| 项 | 规则 |
+|---|---|
+| Steam 根目录 | 依次读 `HKCU\Software\Valve\Steam` 的 `SteamPath` → `HKLM\SOFTWARE\WOW6432Node\Valve\Steam` 的 `InstallPath` → `HKLM\SOFTWARE\Valve\Steam` 的 `InstallPath`（`RegistryView.Registry64`）；多个候选取**含 `steamapps`** 的那个。校验：空→`Empty`、目录不存在→`Missing`、无 `steamapps`→`NotSteamRoot` |
+| 影子目录 | 推荐 `<Steam 盘根>\WallpaperGuard\shadow`。校验：在工坊内容目录内→`InsideWorkshop`（会被 Steam 一起删）、与 Steam 不同卷→`CrossVolume`（硬链接必然失败） |
+| 备份目录 | 推荐 `<Steam>\steamapps\common\wallpaper_engine\projects\myprojects`。校验：与影子相同→`SameAsShadow`、在工坊内容目录内→`InsideWorkshop` |
+| 附带信息 | 数工坊内容目录里**纯数字**子目录（`.temp_write` 之类不计）、`appworkshop_431960.acf` 是否存在、`logs\workshop_log.txt` 是否存在，用于底部状态行 |
+
+三项全部为 `None` 才点亮「保存并启动」；任一有问题则该行提示文字变红并说明原因。
+
+### 18.4 实测
+
+构建（Release；workspace-write 下 Bash 起不来，必须 `sandbox_permissions: danger-full-access`）：
+
+    dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release           → 0 警告 0 错误（2.89s）
+    dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release → 0 警告 0 错误（1.66s）
+
+自检：
+
+    dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
+    → 检查 264 项，失败 0 项，退出码 0
+
+v1.1.8 基线是 229 项，v1.1.9 新增 `RunP11`(908) 的 35 项：假 Steam 目录里放 2 个数字 id + 1 个 `1234.temp_write` → `ItemCount == 2`；空/缺失/非 Steam 根/影子或备份落在内容目录/备份等于影子/跨卷七个问题码逐个覆盖；推荐路径两条；注册表探测只断言「为空或是绝对路径」（本机可能残留已卸载 Steam 的键值）；六条问题码文案、`SetupFieldHint` 两种分支、`SetupSummary` 三个分支、`SetupSaved` 含路径、`SetupTip` 与 `SetupSaveFailed`（含 null 入参）全部断言。
+
+界面（`.test-temp/wizard-capture.ps1`，`--setup --dpi-override <dpi>` 各起一次，PrintWindow 截图）：
+
+| DPI | 外框尺寸 | 结果 |
+|---|---:|---|
+| 96 | 798x587 | 三字段（Steam 根目录 / 影子目录 / 备份目录）与提示行、「已检测到工坊内容 1085 个作品」、右下「重新检测 / 稍后再说 / 保存并启动」均在框内，无裁剪 |
+| 144（系数 1.399） | 1109x802 | 字号、输入框、按钮同步放大，按钮仍右对齐，无裁剪 |
+
+- 96 档「稍后再说」按钮右边框中部有一小段蓝紫竖纹（像素取样 x=545..549 为 `#2563EB`，y 519-521），与第 17 节同源（半透明系统强调色叠在自绘之上），按第 17 节约定**不加掩盖式补丁**。
+- 截图时先 `Stop-Process` 掉真实安装位实例再起测试进程，截完重启 `D:\WallpaperGuard\app\WallpaperGuard.exe --minimized`（脚本末尾打印 `RESTARTED count=1`）。
+
+### 18.5 未做 / 边界
+
+- 本轮只到「构建 + 自检 + 双 DPI 截图」，`dist` 与 `D:\WallpaperGuard\app` 仍是 v1.1.8；部署需用户明确授权，并按既有流程先备份为 `app.bak-v118`。
+- 向导不做路径存在性之外的检查（比如 Steam 是否在运行、库是否为空），这些由启动后的对账与状态栏负责。
+- `--no-wizard` 只在「想跳过引导但仍要默认配置」时有意义；已有配置时它天然无作用。

@@ -11,7 +11,7 @@
 | `PROGRESS.md` | ≈2.9K tok | **必读**：现在什么状态、改 X 去哪、待办 |
 | `CHANGELOG.md` | ≈5.6K tok | 只在问“这版为什么这么改 / 某版本干过什么”时读对应小节 |
 | `README.md` | ≈4.8K tok | 只在改**面向用户**的功能说明/安装/FAQ 时读 |
-| `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节按版本，17 节是 144 DPI 蓝线排查） |
+| `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16 节与 18 节按版本，17 节是 144 DPI 蓝线排查） |
 | `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
 | `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
 | `HANDOFF.md` | ≈4.0K tok | **默认不读**：v1.1.8 全量快照（结构/行号/部署历史/回滚），只在需要“整体导览或某版部署记录”时读 |
@@ -22,7 +22,7 @@
 ```bash
 cd "D:\Work place\DSH\wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release   # 期望 0 警告 0 错误
-dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 229 项 / 0 失败 / 退出码 0
+dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 264 项 / 0 失败 / 退出码 0
 ```
 
 ## 1. 项目是什么
@@ -42,9 +42,9 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 
 | 路径 | 内容 |
 |---|---|
-| `src/WallpaperGuard.Core/` | 14 个文件（13 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout |
-| `src/WallpaperGuard.App/` | 12 个文件（10 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / WinNotifier |
-| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，229 项断言 |
+| `src/WallpaperGuard.Core/` | 15 个文件（14 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout / SetupProbe |
+| `src/WallpaperGuard.App/` | 13 个文件（11 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / WinNotifier |
+| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，264 项断言 |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
@@ -77,7 +77,9 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
   --smoke-ms 6000 --minimized --skip-startup
 ```
 
-命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）。
+命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）。
+
+**首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(24) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(121) 在 `LoadOrCreateAt` 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
 
 ## 4. 运行逻辑（够用版，细节看代码）
 
@@ -151,7 +153,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 229 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(151) / `RunP1`(197) / `RunP2`(245) / `RunP3`(361) / `RunP4`(424，含备份容量 7 项) / `RunP4Events`(545) / `RunP5`(622) / `RunP10`(669，暂停监控) / `RunP8`(760，含容量文案) / `RunP9`(847)）；
+2. `SelfTest --phase all` → 264 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(153) / `RunP1`(199) / `RunP2`(247) / `RunP3`(363) / `RunP4`(426，含备份容量 7 项) / `RunP4Events`(547) / `RunP5`(624) / `RunP10`(671，暂停监控) / `RunP8`(762，含容量文案) / `RunP9`(849) / `RunP11`(908，首次运行引导探测)）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。

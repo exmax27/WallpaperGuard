@@ -34,6 +34,10 @@ internal static class Program
             logger.Info(
                 $"界面缩放：DPI {UiScale.Dpi}（覆盖 {(options.DpiOverride > 0 ? options.DpiOverride.ToString() : "无")}），" +
                 $"系数 {plan.Scale:0.###}，客户区 {plan.Width}x{plan.Height}");
+            // 首次运行引导：只在缺配置（或 --setup 强制）且不在自动化入口时弹，写完配置再启动保护。
+            if (options.ShouldRunSetup)
+                RunSetupIfNeeded(options, logger);
+
             var config = AppConfig.LoadOrCreateAt(options.ConfigPath, logger);
             config.Validate(logger);
             if (!options.SkipStartup)
@@ -108,5 +112,51 @@ internal static class Program
                 // 已由系统释放时忽略。
             }
         }
+    }
+
+    /// <summary>
+    /// 首次运行（或 --setup）时先让用户确认三处路径。配置已存在且非强制时直接跳过。
+    /// 用户点“稍后再说”且此前没有配置时，用检测到的路径写一份初始配置，避免落到硬编码的 D:steam。
+    /// </summary>
+    private static void RunSetupIfNeeded(CommandLineOptions options, Logger logger)
+    {
+        var exists = File.Exists(options.ConfigPath);
+        if (exists && !options.ForceSetup)
+            return;
+
+        var seed = exists
+            ? AppConfig.LoadOrCreateAt(options.ConfigPath, logger)
+            : SeedConfig();
+
+        using var wizard = new SetupWizardForm(seed, options.ConfigPath, logger, autoDetect: !exists);
+        wizard.ShowDialog();
+        if (wizard.Saved || exists)
+            return;
+
+        try
+        {
+            seed.SaveAt(options.ConfigPath);
+            logger.Info($"引导被跳过，已按检测结果写入初始配置：{options.ConfigPath}");
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"引导跳过时写初始配置失败：{options.ConfigPath}", ex);
+        }
+    }
+
+    /// <summary>首次运行用的种子配置：优先采用注册表里探测到的 Steam 位置。</summary>
+    private static AppConfig SeedConfig()
+    {
+        var config = new AppConfig();
+        var detected = SetupProbe.DetectSteamPath();
+        if (!string.IsNullOrWhiteSpace(detected))
+        {
+            config.SteamPath = detected;
+            config.ShadowRoot = SetupProbe.SuggestShadowRoot(detected);
+            config.BackupRoot = SetupProbe.SuggestBackupRoot(detected);
+        }
+
+        config.Normalize();
+        return config;
     }
 }

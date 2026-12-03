@@ -47,6 +47,8 @@ internal static class Program
             RunP9();
         if (phase is "all" or "p10")
             RunP10();
+        if (phase is "all" or "p11")
+            RunP11();
 
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
@@ -901,6 +903,112 @@ private static void RunP9()
 
         var wide = DpiLayout.Plan(96, 1920, 1040);
         Equal(1f, wide.Scale, "大屏 96 DPI 不放大");
+    }
+
+    private static void RunP11()
+    {
+        Section("P11 首次运行引导探测");
+
+        var root = NewTemp();
+        try
+        {
+            var steam = Path.Combine(root, "steam");
+            Directory.CreateDirectory(Path.Combine(steam, "steamapps", "workshop"));
+            Directory.CreateDirectory(Path.Combine(steam, "logs"));
+            File.WriteAllText(Path.Combine(steam, "logs", "workshop_log.txt"), "");
+            WriteAcf(steam, new uint[] { 501, 502 });
+            CreateContent(steam, 501);
+            CreateContent(steam, 502);
+            // Steam 自己会留下的临时目录不算作品。
+            Directory.CreateDirectory(Path.Combine(steam, "steamapps", "workshop", "content", "431960", "1234.temp_write"));
+
+            var shadow = Path.Combine(root, "shadow");
+            var backup = Path.Combine(root, "backup");
+            var ok = SetupProbe.Inspect(steam, shadow, backup);
+            Check(ok.Ok, "三条路径都合法时 Ok");
+            Equal(2, ok.ItemCount, "只统计数字 id 目录");
+            Check(ok.HasManifest, "识别到工坊清单");
+            Check(ok.HasWorkshopLog, "识别到工坊日志");
+
+            var empty = SetupProbe.Inspect("", "", "");
+            Check(!empty.Ok, "空路径不通过");
+            Equal(SetupIssue.Empty, empty.SteamIssue, "Steam 路径为空");
+            Equal(SetupIssue.Empty, empty.ShadowIssue, "影子路径为空");
+            Equal(SetupIssue.Empty, empty.BackupIssue, "备份路径为空");
+
+            Equal(SetupIssue.Missing, SetupProbe.Inspect(Path.Combine(root, "nope"), shadow, backup).SteamIssue, "Steam 目录不存在");
+            var notSteam = Path.Combine(root, "plain");
+            Directory.CreateDirectory(notSteam);
+            Equal(SetupIssue.NotSteamRoot, SetupProbe.Inspect(notSteam, shadow, backup).SteamIssue, "缺少 steamapps 不算 Steam 根");
+
+            var contentRoot = Path.Combine(steam, "steamapps", "workshop", "content", "431960");
+            Equal(
+                SetupIssue.InsideWorkshop,
+                SetupProbe.Inspect(steam, Path.Combine(contentRoot, "shadow"), backup).ShadowIssue,
+                "影子不能放在工坊内容里");
+            Equal(
+                SetupIssue.InsideWorkshop,
+                SetupProbe.Inspect(steam, shadow, Path.Combine(contentRoot, "backup")).BackupIssue,
+                "备份不能放在工坊内容里");
+            Equal(
+                SetupIssue.SameAsShadow,
+                SetupProbe.Inspect(steam, shadow, shadow).BackupIssue,
+                "备份不能与影子相同");
+
+            // 换一个盘符即跨卷；SameVolume 只比较盘根，路径不必真实存在。
+            var otherRoot = Path.GetPathRoot(Path.GetFullPath(root)) ?? "C:\\";
+            var otherDrive = otherRoot[..1].Equals("Z", StringComparison.OrdinalIgnoreCase) ? "Y:" : "Z:";
+            Equal(
+                SetupIssue.CrossVolume,
+                SetupProbe.Inspect(steam, otherDrive + "\\WallpaperGuard\\shadow", backup).ShadowIssue,
+                "影子跨卷不通过");
+
+            Equal(
+                Path.Combine(Path.GetPathRoot(Path.GetFullPath(steam))!, "WallpaperGuard", "shadow"),
+                SetupProbe.SuggestShadowRoot(steam),
+                "推荐影子目录在 Steam 所在卷");
+            Equal(
+                Path.Combine(steam, "steamapps", "common", "wallpaper_engine", "projects", "myprojects"),
+                SetupProbe.SuggestBackupRoot(steam),
+                "推荐备份目录在 myprojects");
+            Equal(string.Empty, SetupProbe.SuggestShadowRoot("  "), "空 Steam 路径没有推荐影子目录");
+            Equal(string.Empty, SetupProbe.SuggestBackupRoot(""), "空 Steam 路径没有推荐备份目录");
+
+            // 注册表里可能残留已卸载的 Steam，探测结果只要求“要么没有、要么是绝对路径”。
+            var detected = SetupProbe.DetectSteamPath();
+            Check(detected == null || Path.IsPathFullyQualified(detected), "探测到的 Steam 路径要么为空要么是绝对路径");
+
+            // 引导页文案（P8 约定：所有面向用户的字符串都在 DashboardText）。
+            Equal("可用", DashboardText.SetupIssueText(SetupIssue.None), "问题码 None 文案");
+            Equal("目录不存在", DashboardText.SetupIssueText(SetupIssue.Missing), "问题码 Missing 文案");
+            Equal("不是 Steam 根目录（缺少 steamapps）", DashboardText.SetupIssueText(SetupIssue.NotSteamRoot), "问题码 NotSteamRoot 文案");
+            Equal("与 Steam 不在同一磁盘卷，硬链接会失败", DashboardText.SetupIssueText(SetupIssue.CrossVolume), "问题码 CrossVolume 文案");
+            Equal("不能放在工坊内容目录里，会被 Steam 一起删掉", DashboardText.SetupIssueText(SetupIssue.InsideWorkshop), "问题码 InsideWorkshop 文案");
+            Equal("不能与影子目录相同", DashboardText.SetupIssueText(SetupIssue.SameAsShadow), "问题码 SameAsShadow 文案");
+            Equal(DashboardText.SetupSteamHint, DashboardText.SetupFieldHint(DashboardText.SetupSteamHint, SetupIssue.None), "无问题时保留原提示");
+            Equal("目录不存在", DashboardText.SetupFieldHint(DashboardText.SetupSteamHint, SetupIssue.Missing), "有问题时替换成问题说明");
+            Equal("请先修正上面标红的问题。", DashboardText.SetupSummary(empty), "未通过时要求先修正");
+            Equal(
+                "已检测到工坊内容 2 个作品",
+                DashboardText.SetupSummary(ok),
+                "通过时报告作品数");
+            Equal(
+                "已检测到工坊内容 2 个作品（未找到工坊清单，可能还没订阅）",
+                DashboardText.SetupSummary(ok with { HasManifest = false }),
+                "缺清单时附加说明");
+            Equal(
+                "这个 Steam 里还没有已订阅的壁纸；启动后随时订阅，程序会自动补建影子。",
+                DashboardText.SetupSummary(ok with { ItemCount = 0 }),
+                "没有作品时的说明");
+            Check(DashboardText.SetupSaved(@"D:\x\config.json").Contains(@"D:\x\config.json", StringComparison.Ordinal), "保存成功文案带路径");
+            Check(DashboardText.SetupTip.Contains("不会", StringComparison.Ordinal), "引导页补充说明涵盖只读承诺");
+            Equal("保存失败：拒绝访问", DashboardText.SetupSaveFailed("拒绝访问"), "保存失败文案");
+            Equal("保存失败：未知原因", DashboardText.SetupSaveFailed(null), "保存失败无原因文案");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
     }
 
     private static bool WaitUntil(Func<bool> predicate, int timeoutMs)

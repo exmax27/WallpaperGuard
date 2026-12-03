@@ -3,6 +3,32 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.9] — 2026-12-03
+
+**首次运行引导：用向导确认 Steam 根目录 / 影子目录 / 备份目录**
+
+### 新增
+- `src/WallpaperGuard.Core/SetupProbe.cs`（232 行）：`DetectSteamPath` 依次读 HKCU `Software\\Valve\\Steam` 的 `SteamPath`、HKLM `SOFTWARE\\WOW6432Node\\Valve\\Steam` 与 `SOFTWARE\\Valve\\Steam` 的 `InstallPath`（`RegistryView.Registry64`，异常吞掉），优先返回含 `steamapps` 的候选；`SuggestShadowRoot` 给 `<盘根>\\WallpaperGuard\\shadow`，`SuggestBackupRoot` 给 `<steam>\\steamapps\\common\\wallpaper_engine\\projects\\myprojects`；`Inspect` 把三条路径压成 `SetupIssue` 枚举（`Empty` / `Missing` / `NotSteamRoot` / `CrossVolume` / `InsideWorkshop` / `SameAsShadow`）并顺带数出工坊内容里的作品数、是否有 `appworkshop_431960.acf` 与 `logs\\workshop_log.txt`。
+- `src/WallpaperGuard.App/SetupWizardForm.cs`（约 480 行）：780x540 的固定尺寸向导（`AutoScaleMode.None`，所有像素走 `UiScale`），三行「标签 + 输入框 + 浏览…」，每行下面一行提示；底部「重新检测 / 稍后再说 / 保存并启动」+ 状态行；`Esc` 等同「稍后再说」。
+- `DashboardText.cs` 第 152-211 行：向导标题 / 字段标签 / 提示 / 问题文案 / 摘要 / 保存结果全部是纯函数，`RunP8`+`RunP11` 直接断言，Form 里不拼字符串。
+- `CommandLineOptions`：新增 `--setup`（强制打开向导）与 `--no-wizard`（永不打开）；`ShouldRunSetup` 24 行。
+- `Program.cs` 的 `RunSetupIfNeeded` 121：在 `AppConfig.LoadOrCreateAt` 之前用 `ShowDialog` 跑向导（不占用 `Application.Run`），保存成功后照常启动保护；用户跳过且此前没有配置时，用探测到的路径写一份初始配置，避免落到硬编码的 `D:\\steam`。
+- `RunP11`（`tests/WallpaperGuard.SelfTest/Program.cs` 908）：35 项断言——假 Steam 目录里只数数字 id、三个 `Empty`、`Missing`、缺 `steamapps`、影子在工坊内容里、备份在工坊内容里、备份与影子相同、跨卷、推荐路径、空输入、注册表探测结果、六条问题文案、`SetupFieldHint` 保留/替换、`SetupSummary` 三种分支、`SetupSaved`、`SetupTip`、`SetupSaveFailed`。
+
+### 为什么
+- **触发条件刻意保守**：`ShouldRunSetup` 要求 `SmokeMilliseconds == 0 && DpiOverride == 0 && ConfigPath == AppConfig.ConfigPath`。`.test-temp` 下所有冒烟与 DPI 截图脚本都传 `--config` 或 `--dpi-override`，因此自动化永远不会被模态框卡住——这是“引导”能和“无人值守测试”共存的前提。
+- **只在缺配置时自动弹**：老用户升级后配置已存在，不该被拦一次；改路径仍可 `--setup` 显式打开。`RunSetupIfNeeded` 里 `exists && !ForceSetup` 直接 return 就是这个意思。
+- **校验放在 Core、文案放在 Core**：`SetupProbe` 不引用 WinForms，`SelfTest`（只引用 Core）就能把六种问题码与其文案全部断言；Form 只负责取文件/文件夹和画界面，符合 AGENTS.md 第 5 节“纯文本放 Core”。
+- **影子必须同卷**（`CrossVolume`）与**不能放进工坊内容目录**（`InsideWorkshop`）都在向导里前置拦掉：这两个错误一旦写进配置，表现是“对账失败”或“影子被 Steam 一起删”，事后极难归因，值得在第一次就拦。
+- **“稍后再说”仍写配置**：否则用户点了跳过后程序会落到 `AppConfig` 的硬编码 `D:\\steam`（本机碰巧存在，别人机器不存在）。写探测结果至少让第一次启动能跑起来，失败信息也更准确。
+
+### 门禁
+- 构建 App 0 警告 0 错误（2.89s）、SelfTest 0 警告 0 错误（1.66s）。
+- `--phase all` **264 项 / 0 失败 / 退出码 0**（v1.1.8 基线 229 项）。
+- 96 DPI：外框 798x587，三字段与页脚无裁剪（`.test-temp/wizard-96.print.png`）；144 DPI：外框 1109x802，字号与按钮同步放大、三个按钮右对齐（`.test-temp/wizard-144.print.png`）。截图脚本 `.test-temp/wizard-capture.ps1`（用 `--setup --config … --dpi-override`，目录名带时间戳，不改动真实配置）。
+- **已 publish**（2026-12-03 19:09）：`dist\\WallpaperGuard.exe` = 533,504 B / FileVersion **1.1.9.0** / `ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `807243C9BC1244D4`、exe `EADC783303C09CE5`、Core.dll `4259E93422E00F8E`。
+- **未部署**：`D:\\WallpaperGuard\\app` 仍是 1.1.8.0（PID 30704）；覆盖需用户在聊天里明确授权，并先把现安装目录备份为 `app.bak-v118`。
+
 ## [未发布] — 2026-12-03
 
 **排查 144 DPI「退出程序」按钮左上 1px 蓝线（仅取证，无运行时改动）**

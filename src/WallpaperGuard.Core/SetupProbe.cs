@@ -1,0 +1,232 @@
+using Microsoft.Win32;
+
+namespace WallpaperGuard.Core;
+
+/// <summary>引导页三条路径的检查结论；只描述问题，不携带界面文案。</summary>
+public enum SetupIssue
+{
+    /// <summary>没有问题。</summary>
+    None,
+
+    /// <summary>路径为空或无法规范化。</summary>
+    Empty,
+
+    /// <summary>目录不存在。</summary>
+    Missing,
+
+    /// <summary>目录存在，但不是 Steam 根目录（缺少 steamapps）。</summary>
+    NotSteamRoot,
+
+    /// <summary>与 Steam 不在同一磁盘卷，硬链接会失败。</summary>
+    CrossVolume,
+
+    /// <summary>落在创意工坊内容目录里，会随下架/更新一起被删。</summary>
+    InsideWorkshop,
+
+    /// <summary>备份目录与影子目录相同。</summary>
+    SameAsShadow
+}
+
+/// <summary>一次路径检查的结果：三处问题码 + 只读探测到的事实。</summary>
+public sealed record SetupInspection(
+    string SteamPath,
+    string ShadowRoot,
+    string BackupRoot,
+    int ItemCount,
+    bool HasManifest,
+    bool HasWorkshopLog,
+    SetupIssue SteamIssue,
+    SetupIssue ShadowIssue,
+    SetupIssue BackupIssue)
+{
+    /// <summary>三条路径都通过检查时才可以继续。</summary>
+    public bool Ok =>
+        SteamIssue == SetupIssue.None &&
+        ShadowIssue == SetupIssue.None &&
+        BackupIssue == SetupIssue.None;
+}
+
+/// <summary>
+/// 首次运行引导的探测逻辑：注册表找 Steam、按 Steam 根推荐影子/备份目录、校验三条路径。
+/// 只读，不创建目录、不写文件，便于自检直接断言。
+/// </summary>
+public static class SetupProbe
+{
+    public const uint DefaultAppId = 431960;
+
+    /// <summary>探测本机 Steam 安装位置：HKCU SteamPath → HKLM WOW6432Node InstallPath → HKLM InstallPath。</summary>
+    public static string? DetectSteamPath()
+    {
+        string? fallback = null;
+        foreach (var candidate in new[]
+                 {
+                     ReadRegistry(RegistryHive.CurrentUser, @"Software\Valve\Steam", "SteamPath"),
+                     ReadRegistry(RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+                     ReadRegistry(RegistryHive.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath")
+                 })
+        {
+            var path = Normalize(candidate);
+            if (path.Length == 0)
+                continue;
+
+            if (Directory.Exists(Path.Combine(path, "steamapps")))
+                return path;
+
+            fallback ??= path;
+        }
+
+        return fallback;
+    }
+
+    /// <summary>推荐影子目录：放在 Steam 所在卷的独立目录，保证能建硬链接。</summary>
+    public static string SuggestShadowRoot(string? steamPath)
+    {
+        var steam = Normalize(steamPath);
+        if (steam.Length == 0)
+            return string.Empty;
+
+        var root = Path.GetPathRoot(steam);
+        return string.IsNullOrEmpty(root)
+            ? Path.Combine(steam, "WallpaperGuard", "shadow")
+            : Path.Combine(root, "WallpaperGuard", "shadow");
+    }
+
+    /// <summary>推荐备份目录：Wallpaper Engine 的本地项目目录（导入后可直接看到壁纸）。</summary>
+    public static string SuggestBackupRoot(string? steamPath)
+    {
+        var steam = Normalize(steamPath);
+        return steam.Length == 0
+            ? string.Empty
+            : Path.Combine(steam, "steamapps", "common", "wallpaper_engine", "projects", "myprojects");
+    }
+
+    /// <summary>检查三条路径；只读，不会创建目录。</summary>
+    public static SetupInspection Inspect(
+        string? steamPath,
+        string? shadowRoot,
+        string? backupRoot,
+        uint appId = DefaultAppId)
+    {
+        var steam = Normalize(steamPath);
+        var shadow = Normalize(shadowRoot);
+        var backup = Normalize(backupRoot);
+        var contentRoot = steam.Length == 0 ? string.Empty : ContentRoot(steam, appId);
+
+        var itemCount = 0;
+        var hasManifest = false;
+        var hasWorkshopLog = false;
+        var steamIssue = SetupIssue.None;
+
+        if (steam.Length == 0)
+        {
+            steamIssue = SetupIssue.Empty;
+        }
+        else if (!Directory.Exists(steam))
+        {
+            steamIssue = SetupIssue.Missing;
+        }
+        else if (!Directory.Exists(Path.Combine(steam, "steamapps")))
+        {
+            steamIssue = SetupIssue.NotSteamRoot;
+        }
+        else
+        {
+            itemCount = CountItems(contentRoot);
+            hasManifest = File.Exists(Path.Combine(steam, "steamapps", "workshop", $"appworkshop_{appId}.acf"));
+            hasWorkshopLog = File.Exists(Path.Combine(steam, "logs", "workshop_log.txt"));
+        }
+
+        var shadowIssue = SetupIssue.None;
+        if (shadow.Length == 0)
+            shadowIssue = SetupIssue.Empty;
+        else if (contentRoot.Length > 0 && IsInside(shadow, contentRoot))
+            shadowIssue = SetupIssue.InsideWorkshop;
+        else if (steam.Length > 0 && !PathUtil.SameVolume(shadow, steam))
+            shadowIssue = SetupIssue.CrossVolume;
+
+        var backupIssue = SetupIssue.None;
+        if (backup.Length == 0)
+            backupIssue = SetupIssue.Empty;
+        else if (shadow.Length > 0 && string.Equals(backup, shadow, StringComparison.OrdinalIgnoreCase))
+            backupIssue = SetupIssue.SameAsShadow;
+        else if (contentRoot.Length > 0 && IsInside(backup, contentRoot))
+            backupIssue = SetupIssue.InsideWorkshop;
+
+        return new SetupInspection(
+            steam,
+            shadow,
+            backup,
+            itemCount,
+            hasManifest,
+            hasWorkshopLog,
+            steamIssue,
+            shadowIssue,
+            backupIssue);
+    }
+
+    private static string ContentRoot(string steam, uint appId) =>
+        Path.Combine(steam, "steamapps", "workshop", "content", appId.ToString());
+
+    /// <summary>候选是否就是 root 或位于 root 之下（忽略大小写与尾部斜杠）。</summary>
+    private static bool IsInside(string candidate, string root)
+    {
+        if (string.Equals(candidate, root, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int CountItems(string contentRoot)
+    {
+        try
+        {
+            if (!Directory.Exists(contentRoot))
+                return 0;
+
+            var count = 0;
+            foreach (var dir in Directory.EnumerateDirectories(contentRoot))
+            {
+                if (uint.TryParse(Path.GetFileName(dir), out _))
+                    count++;
+            }
+
+            return count;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static string? ReadRegistry(RegistryHive hive, string keyPath, string valueName)
+    {
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+            using var key = baseKey.OpenSubKey(keyPath);
+            return key?.GetValue(valueName) as string;
+        }
+        catch
+        {
+            // 注册表不可读时按“未探测到”处理，引导页由用户手填。
+            return null;
+        }
+    }
+
+    /// <summary>规范化路径；空串或非法路径返回空串，调用方据此判定 Empty。</summary>
+    private static string Normalize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+
+        try
+        {
+            return PathUtil.Normalize(path);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+}

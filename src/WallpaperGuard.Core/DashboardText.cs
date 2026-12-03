@@ -146,4 +146,67 @@ public static class DashboardText
         string.Create(
             CultureInfo.InvariantCulture,
             $"对账完成：建立 {summary.ShadowsBuilt}，刷新 {summary.ShadowsRefreshed}，备份 {summary.Backups}，清理 {summary.Cleaned}，目标已存在 {summary.DestinationExists}，无法恢复 {summary.Unrecoverable}，失败 {summary.Failed}。");
+
+    // ===== 首次运行引导（SetupWizardForm 的全部文案） =====
+
+    public static string SetupWindowTitle => "WallpaperGuard 首次运行设置";
+
+    public const string SetupIntro =
+        "首次运行需要确认三处路径。已按本机 Steam 安装位置预填，确认无误后点“保存并启动”。";
+
+    public const string SetupSteamLabel = "Steam 根目录";
+    public const string SetupShadowLabel = "影子目录";
+    public const string SetupBackupLabel = "备份目录";
+
+    public const string SetupSteamHint = "包含 steamapps 的那一级目录；只读，不会被改动";
+    public const string SetupShadowHint = "必须与 Steam 同一磁盘卷；程序在这里建硬链接影子";
+    public const string SetupBackupHint = "壁纸被下架后复制到这里，Wallpaper Engine 可直接导入";
+
+    public const string SetupBrowseButton = "浏览…";
+    public const string SetupDetectButton = "重新检测";
+    public const string SetupSaveButton = "保存并启动";
+    public const string SetupCancelButton = "稍后再说";
+
+    public const string SetupNoSteamDetected = "未检测到 Steam 安装位置，请手动选择包含 steamapps 的目录。";
+
+    public const string SetupTip =
+        "影子目录与备份目录不存在时会自动创建；Steam 根目录只读取日志与清单，不会被改动。";
+
+    public const string SetupSkipped = "已跳过引导，稍后可在配置文件里修改路径。";
+
+    /// <summary>路径检查结论的一句话说明（标在对应输入框下方）。</summary>
+    public static string SetupIssueText(SetupIssue issue) => issue switch
+    {
+        SetupIssue.None => "可用",
+        SetupIssue.Empty => "路径不能为空",
+        SetupIssue.Missing => "目录不存在",
+        SetupIssue.NotSteamRoot => "不是 Steam 根目录（缺少 steamapps）",
+        SetupIssue.CrossVolume => "与 Steam 不在同一磁盘卷，硬链接会失败",
+        SetupIssue.InsideWorkshop => "不能放在工坊内容目录里，会被 Steam 一起删掉",
+        SetupIssue.SameAsShadow => "不能与影子目录相同",
+        _ => "路径不可用"
+    };
+
+    /// <summary>字段下方提示行：有问题时替换成问题说明，正常情况下显示设计说明。</summary>
+    public static string SetupFieldHint(string hint, SetupIssue issue) =>
+        issue == SetupIssue.None ? hint : SetupIssueText(issue);
+
+    /// <summary>引导页底部状态行：能继续时报告探测到的规模，否则要求先修正。</summary>
+    public static string SetupSummary(SetupInspection inspection)
+    {
+        if (!inspection.Ok)
+            return "请先修正上面标红的问题。";
+
+        if (inspection.ItemCount <= 0)
+            return "这个 Steam 里还没有已订阅的壁纸；启动后随时订阅，程序会自动补建影子。";
+
+        var text = string.Create(CultureInfo.InvariantCulture, $"已检测到工坊内容 {inspection.ItemCount} 个作品");
+        return inspection.HasManifest ? text : text + "（未找到工坊清单，可能还没订阅）";
+    }
+
+    public static string SetupSaved(string configPath) =>
+        "已保存到 " + configPath + "，正在启动保护。";
+
+    public static string SetupSaveFailed(string? error) =>
+        "保存失败：" + (string.IsNullOrWhiteSpace(error) ? "未知原因" : error);
 }

@@ -26,7 +26,7 @@ WallpaperGuard 是一个 Windows 托盘小工具：在后台盯着 Steam 创意�
 - 不自动重新订阅、不自动把壁纸重新应用到桌面；
 - 不修改 Steam 工坊源文件；
 - 不做跨磁盘影子。影子目录必须与工坊内容在**同一 NTFS 卷**；
-- 不做图形化配置编辑器（主界面只展示状态与执行操作，配置仍编辑 config.json）、壁纸预览、备份压缩或多版本保留；
+- 不做通用图形化配置编辑器（主界面只展示状态与执行操作，其余配置仍编辑 config.json）；只提供首次运行向导，覆盖 Steam 根目录 / 影子目录 / 备份目录三项；不做壁纸预览、备份压缩或多版本保留；
 - 不保证在“首次影子建立完成前就被删除”的壁纸能够恢复。
 
 ---
@@ -62,8 +62,9 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 1. 取得发布目录 dist（至少包含 WallpaperGuard.exe、WallpaperGuard.dll、WallpaperGuard.Core.dll、.deps.json、.runtimeconfig.json 等文件）。
 2. 把**整个 dist 目录**复制到固定位置，例如 D:\Apps\WallpaperGuard。不要只复制 exe。
-3. 双击 WallpaperGuard.exe。首次运行会在 %APPDATA%\WallpaperGuard\ 创建配置、日志和状态文件。
-4. 若你的 Steam 不在 D:\steam，先退出程序，编辑 %APPDATA%\WallpaperGuard\config.json 里的 SteamPath、BackupRoot、ShadowRoot，再重新启动。
+3. 双击 WallpaperGuard.exe。首次运行先弹出“首次运行设置”向导：程序从注册表读出 Steam 安装位置并预填 Steam 根目录、影子目录、备份目录，确认无误点“保存并启动”即可。
+4. 若向导预填不对，点“浏览…”自己选目录。Steam 根目录必须是包含 steamapps 的那一级；影子目录必须与 Steam 同卷；三项都通过检查后“保存并启动”才会亮起。点“稍后再说”会按检测结果写一份初始配置并启动，之后可用 `--setup` 再次打开向导。
+5. 配置、日志与状态文件都在 %APPDATA%\WallpaperGuard\ 下，首次运行自动创建。
 
 > 如果启动时提示 `Access to the path '...\WallpaperGuard\logs' is denied`，说明当前进程不能写 %APPDATA%。请把整个 dist 复制到普通用户目录后再运行，不要从沙箱、只读目录或受限工作区直接启动。
 
@@ -73,7 +74,7 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 ## 5. 首次运行
 
-1. 启动后出现主界面，托盘同时出现盾牌图标并提示“WallpaperGuard 已启动”。若由开机自启动拉起，则只驻留托盘。
+1. 首次启动先出现引导向导（见第 4 节），保存后自动继续启动；主界面出现，托盘同时出现盾牌图标并提示“WallpaperGuard 已启动”。若由开机自启动拉起，则只驻留托盘。
 2. 程序读取所有 Steam 库的 ACF 与内容目录，为缺失影子补建。
 3. 首次有 1000+ 张壁纸时需要建立大量硬链接，**可能耗时数分钟**；期间托盘状态会显示对账/监控状态。
 4. 建立完成后，影子目录中每个 <itemid> 子目录应与工坊源目录的文件数、字节数一致。
@@ -274,7 +275,7 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 - Steam 在影子建立完成前删除文件时，仍可能无法恢复；
 - 单个 ShadowRoot 无法覆盖多卷 Steam 库；
 - 日志格式随 Steam 更新可能变化，未知行会保留在日志中便于排查；
-- 无图形化配置编辑器：主界面不编辑配置，修改 SteamPath/ShadowRoot 等仍需编辑 config.json；
+- 只有首次运行向导（Steam 根目录 / 影子目录 / 备份目录），其余配置项仍需编辑 config.json；不修改 Steam 路径时旧值的迁移靠向导的“重新检测”与手填；
 - 无自动恢复桌面壁纸、无备份压缩/版本保留。
 
 ---
@@ -283,12 +284,16 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 
     WallpaperGuard.exe [--config <path>] [--log-dir <path>] [--state <path>]
                        [--smoke-ms <毫秒>] [--minimized] [--skip-startup]
+                       [--setup] [--no-wizard] [--dpi-override <96|120|144>]
 
 - --config：使用指定配置文件；
 - --log-dir：指定日志目录；
 - --state：指定状态文件；
 - --smoke-ms：运行指定毫秒后自动退出，用于冒烟测试；
 - --minimized：启动时不显示主界面，只驻留托盘（自启动项默认使用）；
-- --skip-startup：不修改真实自启动注册表，测试隔离用。
+- --skip-startup：不修改真实自启动注册表，测试隔离用；
+- --setup：强制打开首次运行向导（已配置过也可用来换路径）；
+- --no-wizard：跳过首次运行向导，直接按默认配置启动；
+- --dpi-override：按指定 DPI 渲染界面，用于缩放回归。
 
 正常使用不需要这些参数。

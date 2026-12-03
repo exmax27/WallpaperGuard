@@ -13,8 +13,17 @@ internal sealed record CommandLineOptions(
     int SmokeMilliseconds,
     bool SkipStartup,
     bool Minimized,
-    int DpiOverride)
+    int DpiOverride,
+    bool ForceSetup,
+    bool NoWizard)
 {
+    /// <summary>
+    /// 是否进入首次运行引导：只认默认配置位置，且排除冒烟与 DPI 回归这些自动化入口，
+    /// 保证 .test-temp 下的脚本永不弹窗。--setup 可强制打开（配置已存在时用于改路径）。
+    /// </summary>
+    public bool ShouldRunSetup => ForceSetup || (!NoWizard && SmokeMilliseconds == 0 && DpiOverride == 0 &&
+        string.Equals(Path.GetFullPath(ConfigPath), Path.GetFullPath(AppConfig.ConfigPath), StringComparison.OrdinalIgnoreCase));
+
     public static CommandLineOptions Parse(string[] args)
     {
         var configPath = AppConfig.ConfigPath;
@@ -24,6 +33,8 @@ internal sealed record CommandLineOptions(
         var skipStartup = false;
         var minimized = false;
         var dpiOverride = 0;
+        var forceSetup = false;
+        var noWizard = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -50,6 +61,12 @@ internal sealed record CommandLineOptions(
                 case "--dpi-override" when i + 1 < args.Length && int.TryParse(args[++i], out var dpi):
                     dpiOverride = dpi > 0 ? dpi : 0;
                     break;
+                case "--setup":
+                    forceSetup = true;
+                    break;
+                case "--no-wizard":
+                    noWizard = true;
+                    break;
             }
         }
 
@@ -63,6 +80,8 @@ internal sealed record CommandLineOptions(
             smokeMilliseconds,
             skipStartup,
             minimized,
-            dpiOverride);
+            dpiOverride,
+            forceSetup,
+            noWizard);
     }
 }
