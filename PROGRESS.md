@@ -1,11 +1,11 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-03（v1.1.9 首次运行引导已完成、门禁通过、dist 已发布为 1.1.9；安装位仍是 v1.1.8，待部署）
+> 最后更新：2026-12-03（v1.1.9 首次运行引导已完成、门禁通过、已发布并部署到 `D:\WallpaperGuard\app`，运行中）
 
 ## 1. 一句话状态
 
-**v1.1.9 代码与自检已完成，待发布 / 部署**：新增**首次运行引导**（App 的 `SetupWizardForm` + Core 的 `SetupProbe`）——首次启动时用注册表探测到的 Steam 位置预填「Steam 根目录 / 影子目录 / 备份目录」，三项都通过校验才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置。这替代了此前“手改 `%APPDATA%\WallpaperGuard\config.json`”的第一步，**其余配置项仍只走 config.json**。构建 0 警告 0 错误，**264 项自检全通过**（v1.1.8 为 229 项，新增 `RunP11` 首次运行引导探测 35 项）。**`dist` 已 publish 为 1.1.9.0**（2026-12-03 19:09，533,504 B，图标 32x32）；**安装位 `D:\WallpaperGuard\app` 仍是 v1.1.8.0**，尚未覆盖（覆盖需用户在聊天里明确授权，并先备份为 `app.bak-v118`）。144 DPI 那 1px 蓝线仍只有取证、未修。
+**v1.1.9 代码与自检已完成，待发布 / 部署**：新增**首次运行引导**（App 的 `SetupWizardForm` + Core 的 `SetupProbe`）——首次启动时用注册表探测到的 Steam 位置预填「Steam 根目录 / 影子目录 / 备份目录」，三项都通过校验才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置。这替代了此前“手改 `%APPDATA%\WallpaperGuard\config.json`”的第一步，**其余配置项仍只走 config.json**。构建 0 警告 0 错误，**264 项自检全通过**（v1.1.8 为 229 项，新增 `RunP11` 首次运行引导探测 35 项）。**`dist` 已 publish 为 1.1.9.0**（2026-12-03 19:09，533,504 B，图标 32x32），并已按用户授权**部署到 `D:\WallpaperGuard\app`**（19:25，旧版备份 `app.bak-v118`，重启后日志走完「对账中 → 监控中」，无 WARN/ERROR）。144 DPI 那 1px 蓝线仍只有取证、未修。
 
 ## 2. 版本与落点
 
@@ -15,7 +15,7 @@
 | exe | `dist\WallpaperGuard.exe` = **v1.1.9.0**（533,504 B，2026-12-03 19:09 publish） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 `807243C9BC1244D4`（3,130,368 B）；exe `EADC783303C09CE5`；`WallpaperGuard.Core.dll` `4259E93422E00F8E`（v1.1.9 产物） |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.8.0**，2026-12-02 22:29 部署；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）与 `D:\WallpaperGuard\app.bak-v117`（1.1.7）） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.9.0**，2026-12-03 19:25 部署；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
@@ -31,7 +31,7 @@
 | 引导向导 96 DPI | 客户区 780x540、外框 798x587；三个字段 + 提示行 + 底部按钮全部在框内、无裁剪（`.test-temp/wizard-96.print.png`） |
 | 引导向导 144 DPI | 外框 1109x802（系数 1.399，工作区放不下 1.5 倍）；字号/输入框/按钮同步放大，页脚三按钮右对齐（`.test-temp/wizard-144.print.png`） |
 | 发布（v1.1.9） | **已完成**（2026-12-03 19:09）：`dist\WallpaperGuard.exe` FileVersion **1.1.9.0**、533,504 B、`ExtractAssociatedIcon` 32x32 |
-| 部署（v1.1.9） | **未做**：安装位仍是 1.1.8.0；覆盖 `D:\WallpaperGuard\app` 需用户在聊天里明确授权，且先备份 `app.bak-v118` |
+| 部署（v1.1.9） | **已完成**（2026-12-03 19:25，用户授权）：`app.bak-v118` 备份 1.1.8.0 → 覆盖为 1.1.9.0（533,504 B，dll `807243C9BC1244D4` / Core `4259E93422E00F8E`，图标 32x32）→ 重启后日志 `19:25:50` 走完「对账中 → 监控中 → 绿色（运行中）」，无 WARN/ERROR |
 | 自检 `--phase all`（v1.1.8 基线） | **229 项 / 失败 0 / 退出码 0**（v1.1.7 为 217 项；新增 `RunP4` 备份容量 7 项 + `RunP8` 容量文案 5 项，日志 `.test-temp/selftest-v118.log`） |
 | 发布 | **已完成**（用户 m01266「明确授权」）：`dist\WallpaperGuard.exe` FileVersion **1.1.8.0**，`ExtractAssociatedIcon` 32x32，日志 `.test-temp/publish-v118.log` |
 | exe 图标 | `ExtractAssociatedIcon` → 32x32 |

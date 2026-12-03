@@ -27,7 +27,7 @@
 - `--phase all` **264 项 / 0 失败 / 退出码 0**（v1.1.8 基线 229 项）。
 - 96 DPI：外框 798x587，三字段与页脚无裁剪（`.test-temp/wizard-96.print.png`）；144 DPI：外框 1109x802，字号与按钮同步放大、三个按钮右对齐（`.test-temp/wizard-144.print.png`）。截图脚本 `.test-temp/wizard-capture.ps1`（用 `--setup --config … --dpi-override`，目录名带时间戳，不改动真实配置）。
 - **已 publish**（2026-12-03 19:09）：`dist\\WallpaperGuard.exe` = 533,504 B / FileVersion **1.1.9.0** / `ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `807243C9BC1244D4`、exe `EADC783303C09CE5`、Core.dll `4259E93422E00F8E`。
-- **未部署**：`D:\\WallpaperGuard\\app` 仍是 1.1.8.0（PID 30704）；覆盖需用户在聊天里明确授权，并先把现安装目录备份为 `app.bak-v118`。
+- **已部署**（2026-12-03 19:25，用户在聊天中说了「部署」m00738）：脚本 `.test-temp/deploy-v119.ps1` 先停掉安装位进程（PID 16572）→ 把 1.1.8.0 的安装目录整份备份到 `D:\\WallpaperGuard\\app.bak-v118` → 覆盖为 1.1.9.0（533,504 B，dll `807243C9BC1244D4` / Core `4259E93422E00F8E`，`ExtractAssociatedIcon` 32x32）→ 以 `--minimized` 重启（PID 23636），日志 `19:25:50` 走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色（运行中）」，**WARN/ERROR 0 条**。回滚：把 `app.bak-v118` 整目录复制回 `app`。
 
 ## [未发布] — 2026-12-03
 
