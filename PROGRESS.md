@@ -1,11 +1,13 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-03 20:02（v1.1.10 路径设置入口已完成、门禁通过、已 publish 并**已部署**到安装位 `D:\WallpaperGuard\app`，运行中 PID 20256）
+> 最后更新：2026-12-03 20:48（v1.1.11 磁盘空间预警 + 影子健康检查已完成、门禁通过、已 publish，**尚未部署**；安装位仍是 1.1.10.0）
 
 ## 1. 一句话状态
 
-**v1.1.10 已完成并部署（2026-12-03 20:02）**：在 v1.1.9 首次运行引导之上加了**「路径设置」入口**——主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能随时重新打开同一个向导改 Steam 根目录 / 影子目录 / 备份目录；改动落在 `AppConfig.Clone()` 副本上，保存只写 `config.json`，界面提示「重启 WallpaperGuard 后生效」（刻意不做进程内热重载）。构建 0 警告 0 错误，**280 项自检全通过**（v1.1.9 为 264 项：`RunP0` 加 4 项 `Clone` 深拷贝、`RunP11` 加 12 项路径设置文案），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.10.0**（533,504 B，图标 32x32）；**20:02 已部署到安装位**（旧版 1.1.9.0 整份备份为 `app.bak-v119`，重启 PID 20256，日志 WARN/ERROR 0）。144 DPI 那 1px 蓝线仍只有取证、未修。
+**v1.1.11 已完成并 publish、未部署（2026-12-03 20:47）**：备份**跨卷复制前**按实测字节数预检目标卷剩余空间（复制后必须仍留 2 GB），不足就返回 `BackupOutcome.NotEnoughSpace`、**影子原样保留、一个字节都不写**，界面/托盘/气泡同时报出来；新增**影子体检**——把 `index.json` 记的文件数与字节数跟目录实测值对一遍，得出「与索引不符 / 目录缺失 / 索引无记录」，挂在「已保护壁纸」卡片的详情行上（正常时不占行）。主界面为空间不足提供**琥珀色告警条**（与红色错误条共用同一格）。构建 0 警告 0 错误，**333 项自检全通过**（v1.1.10 为 280 项，新增 `RunP12` 53 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.11.0**（533,504 B，图标 32x32）。**尚未部署**——覆盖安装位需要聊天里的「部署」授权。
+
+**上一版（v1.1.10）回顾**：**v1.1.10 已完成并部署（2026-12-03 20:02）**：在 v1.1.9 首次运行引导之上加了**「路径设置」入口**——主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能随时重新打开同一个向导改 Steam 根目录 / 影子目录 / 备份目录；改动落在 `AppConfig.Clone()` 副本上，保存只写 `config.json`，界面提示「重启 WallpaperGuard 后生效」（刻意不做进程内热重载）。构建 0 警告 0 错误，**280 项自检全通过**（v1.1.9 为 264 项：`RunP0` 加 4 项 `Clone` 深拷贝、`RunP11` 加 12 项路径设置文案），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.10.0**（533,504 B，图标 32x32）；**20:02 已部署到安装位**（旧版 1.1.9.0 整份备份为 `app.bak-v119`，重启 PID 20256，日志 WARN/ERROR 0）。144 DPI 那 1px 蓝线仍只有取证、未修。
 
 **上一版（v1.1.9）回顾**：新增**首次运行引导**（App 的 `SetupWizardForm` + Core 的 `SetupProbe`）——首次启动时用注册表探测到的 Steam 位置预填「Steam 根目录 / 影子目录 / 备份目录」，三项都通过校验才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置。这替代了此前“手改 `%APPDATA%\WallpaperGuard\config.json`”的第一步，**其余配置项仍只走 config.json**。构建 0 警告 0 错误，**264 项自检全通过**（v1.1.8 为 229 项，新增 `RunP11` 首次运行引导探测 35 项）。**`dist` 已 publish 为 1.1.9.0**（2026-12-03 19:09，533,504 B，图标 32x32），并已按用户授权**部署到 `D:\WallpaperGuard\app`**（19:25，旧版备份 `app.bak-v118`，重启后日志走完「对账中 → 监控中」，无 WARN/ERROR）。144 DPI 那 1px 蓝线仍只有取证、未修。
 
@@ -13,11 +15,11 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.10**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.10.0**（533,504 B，2026-12-03 19:57 publish；ProductVersion `1.1.10+164f98d…`） |
-| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`AA01B3AA0E1F9E01`**、`WallpaperGuard.Core.dll` **`D2E5609FF9A5A9F6`**（v1.1.10 产物）；v1.1.9 为 `807243C9BC1244D4` / `4259E93422E00F8E` |
+| 版本 | **v1.1.11**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.11.0**（533,504 B，2026-12-03 20:43 publish；ProductVersion `1.1.11+02827937…`） |
+| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`2322003689A076E2`**、`WallpaperGuard.Core.dll` **`FE8A1CAE6D553A7E`**（v1.1.11 产物）；v1.1.10 为 `AA01B3AA0E1F9E01` / `D2E5609FF9A5A9F6` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.10.0**，2026-12-03 20:02 部署；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前仍是 v1.1.10.0**，2026-12-03 20:02 部署，v1.1.11 尚未部署；旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
@@ -27,6 +29,13 @@
 
 | 门禁 | 结果 |
 |---|---|
+| 构建（App + SelfTest，v1.1.11） | 0 警告 0 错误（2026-12-03 实测） |
+| 自检 `--phase all`（v1.1.11） | **333 项 / 失败 0 / 退出码 0**（v1.1.10 为 280 项：新增 `RunP12` 53 项——阈值边界、`HasRoom` 四种边界、`Check` 空路径、体检三态、空间不足不写盘不删影子、探测为 null 时降级复制、全部新文案） |
+| 主界面 96 DPI（v1.1.11） | 外框 **918x727**；7 按钮仍在同一行（x 55…**739**）；数据位置仍 4 行，备份目录行标题为 `备份目录 · 尚无备份`，第 5 行没有新增（`.test-temp/v1111-main-96.png`） |
+| 主界面 144 DPI（v1.1.11） | 外框 **1277x998**；7 按钮 x 65…**971**，四行路径 + 页脚对齐无裁剪（`.test-temp/v1111-main-144.png`） |
+| 影子体检异常态（v1.1.11） | 外框 918x727：索引记 2 张、磁盘上 2 张里 1 张少文件 → 「已保护壁纸」卡片第二行红字 **影子 2 张，2 张对不上索引**，说明文字仍在（`.test-temp/v1111-health-96.png`） |
+| 发布（v1.1.11） | **已完成**（2026-12-03 20:43）：`dist\WallpaperGuard.exe` FileVersion **1.1.11.0**、533,504 B、`ExtractAssociatedIcon` 32x32、dll `2322003689A076E2` / Core `FE8A1CAE6D553A7E` |
+| 部署（v1.1.11） | **未做**：覆盖 `D:\WallpaperGuard\app` 需要聊天里的「部署」授权 |
 | 构建（App + SelfTest） | 0 警告 0 错误 |
 | 构建（App + SelfTest，v1.1.10） | 0 警告 0 错误（2026-12-03 实测） |
 | 自检 `--phase all`（v1.1.10） | **280 项 / 失败 0 / 退出码 0**（v1.1.9 为 264 项：`RunP0` +4 项 `AppConfig.Clone` 深拷贝、`RunP11` +12 项路径设置文案） |
@@ -66,6 +75,8 @@
 | 改界面缩放取数（检测 DPI、覆盖值） | `src/WallpaperGuard.App/UiControls.cs`（`UiScale` 13、`Initialize` 27、`DetectSystemDpi` 37） |
 | 改影子建立 / 备份 | `src/WallpaperGuard.Core/ShadowStore.cs`（`Build` 79、`Backup` 177、`IsDestinationComplete` 248） |
 | 改对账 / 事件处理 | `src/WallpaperGuard.Core/GuardEngine.cs`（`BackupDetail` 16、`ReconcileCore` 487、`BackupShadowLocked` 639、`HandleUnsubscribedRemoval` 738、`HandleUnknownRemoval` 759、`UpdateStatus` 991） |
+| 改磁盘余量预警 | `src/WallpaperGuard.Core/DiskSpace.cs`（`DiskSpaceLevel` 6、`record DiskSpace` 13、`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`Level` 29、`HasRoom` 39、`RootOf` 54、`Check` 76）；预检落点 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入，便于自检）；`BackupOutcome.NotEnoughSpace`；下发 `GuardEngine`（`RefreshEnvironment` 1016、`GuardStatus.Disk` 15）；界面 `DashboardForm.UpdateStatus` 的备份目录行标题 + 琥珀告警条 `ApplyBannerPalette` 678，托盘 `TrayContext.RefreshDiskItem` 143；文案 `DashboardText.DiskSummary/DiskDetail/DiskWarning` 244 起 |
+| 改影子健康检查 | `src/WallpaperGuard.Core/ShadowStore.cs` 的 `record ShadowHealth` 31 与 `InspectHealth` 304（先按索引查 missing/mismatched，再按磁盘查 untracked，只读不修）；刷新点 `GuardEngine.RefreshEnvironment` 1016（对账时含体检，每次备份只刷容量+磁盘）；展示在「已保护壁纸」卡片详情行（`DashboardForm` 字段 32-34、写入 629-640）；文案 `DashboardText.ShadowHealthSummary/ShadowHealthDetail` 282 起 |
 | 改备份容量统计 | `src/WallpaperGuard.Core/BackupInventory.cs`（`record BackupInventory` 7、`Empty` 14、`Scan` 21；只认作品 id 子目录、跳过 `.copying-*`）；扫描触发点 `GuardEngine.cs`（`_backupUsage` 131、对账尾部 584、备份成功后 682、`GuardStatus.BackupUsage` 14 与下发 1024）；目录计量 `ShadowStore.MeasureTree` 269（`MeasureDirectory` 266 委托给它）；文案 `DashboardText.BackupUsage` 115 / `BackupUsageDetail` 126 |
 | 改暂停监控状态机 | `src/WallpaperGuard.Core/GuardEngine.cs`（`IsPaused` 167、`PauseUntilUtc` 177、`Pause` 187、`Resume` 206、`RemainingPause` 223、`EndPauseAsync` 241、`PollOnceAsync` 369、`ProcessPendingUpdatesAsync` 455）；文案 `DashboardText.cs`（`RemainingText` 78、`PauseStatus` 95、`PauseMenuText` 106） |
 | 改备份详情文案（触发/成功失败） | `src/WallpaperGuard.Core/DashboardText.cs`（`BackupTrigger` 45、`BackupStatusWord` 70、`BackupDetailText` 74） |
@@ -83,7 +94,7 @@
 | 改“打开目录/文件”行为 | `src/WallpaperGuard.App/ShellLauncher.cs` |
 | 改通知气泡 | `src/WallpaperGuard.App/WinNotifier.cs`（`UiText.Truncate` 也在里面，46 行起） |
 | 换图标 | `assets/icon-src.png`、`assets/tray-src.png` → 跑 `tools/IconPack` → 构建 → 发布 |
-| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 153（含 `Clone` 深拷贝 4 项）/ `RunP1` 208 / `RunP2` 256 / `RunP3` 372 / `RunP4` 435（含备份容量 7 项）/ `RunP4Events` 556 / `RunP5` 633 / `RunP10` 680（暂停监控）/ `RunP8` 771（含容量文案 5 项）/ `RunP9` 858 / `RunP11` 917（首次运行引导 + 路径设置文案）） |
+| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 153（含 `Clone` 深拷贝 4 项）/ `RunP1` 208 / `RunP2` 256 / `RunP3` 372 / `RunP4` 435（含备份容量 7 项）/ `RunP4Events` 556 / `RunP5` 633 / `RunP10` 680（暂停监控）/ `RunP8` 771（含容量文案 5 项）/ `RunP9` 858 / `RunP11` 917（首次运行引导 + 路径设置文案）/ `RunP12` 1051（磁盘余量与影子体检）） |
 
 ## 5. 已完成（能力清单）
 
@@ -99,6 +110,8 @@
 - **备份容量统计**（v1.1.8）：`BackupInventory.Scan` 扫备份根，只统计以作品 id 命名的子目录（跳过 `.copying-*` 临时目录），得出张数 / 文件数 / 总字节 / 最大一张；每次对账结束与每次备份成功后各刷新一次，随 `GuardStatus.BackupUsage` 下发。主界面「备份目录」行的标题显示 `备份目录 · 备份 3 张 · 1.5 KB`（悬停给完整明细），托盘菜单加只读项 `备份：…`，点「打开备份目录」即可进目录清理。
 - **首次运行引导**（v1.1.9）：缺 `config.json` 时先弹「WallpaperGuard 首次运行设置」，用注册表（HKCU `Software\Valve\Steam` → HKLM `WOW6432Node`）探测 Steam 根目录并预填影子 / 备份推荐路径；三项分别校验（空 / 目录不存在 / 缺 steamapps / 影子跨卷 / 放进工坊内容目录 / 备份与影子相同），全通过才亮起「保存并启动」，保存后直接进入保护；「稍后再说」按检测结果写一份初始配置，之后可用 `--setup` 再打开。`--no-wizard` 或任何带 `--config`/`--dpi-override`/`--smoke-ms` 的自动化调用都不会弹窗。
 - **路径设置入口**（v1.1.10）：向导改成双模式，主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能在**运行中**重新打开它；改动落在 `AppConfig.Clone()` 副本（`IgnoreItemIds` 独立，不污染正在跑的 `GuardEngine`），保存只写 `config.json`，界面与日志都提示「重启 WallpaperGuard 后生效」，**故意不做进程内热重载**——影子/备份必须按新路径重新对账，热切会把旧影子的 `index.json` 与新根目录混在一起。
+- **磁盘空间预警**（v1.1.11）：`DiskSpaceProbe` 读目标卷剩余空间（读不到就返回 null，不阻断）；`ShadowStore.Backup` 在**跨卷复制前**按实测字节数预检，复制后必须仍留 2 GB，否则返回 `NotEnoughSpace` 并**原样保留影子**；同卷 `Directory.Move` 不预检（本就不额外占空间）。主界面备份目录行在空间不足时标题追加「· 空间不足」，悬停给 `D:\ 剩余 / 共 / 已用%`；告警条有错误时红、否则琥珀（「只剩 8 GB…」/「新的备份会被拦下」）；托盘菜单多一行 `备份盘：` 只读项，空间不足直接写在文本里。
+- **影子健康检查**（v1.1.11）：`ShadowStore.InspectHealth` 先按 `index.json` 逐条实测（目录没了→缺失，文件数/字节数不等→与索引不符），再按磁盘反查索引外的目录（→索引无记录）；只读，不修不删。对账结束时跑一次并写 WARN 日志，结果显示在「已保护壁纸」卡片详情行（正常时收起不占行，异常时红字），ToolTip 给四类计数。
 - 图标：用户原图直出（蓝色光泽盾牌 = 应用/标题栏/exe；黑色线稿盾牌剪影 = 托盘，按状态绿/灰/黑）。
 
 ## 6. 已知边界（是设计，不是 bug，别误修）
@@ -113,6 +126,8 @@
 - **首次运行引导只覆盖三项**（v1.1.9）：Steam 根目录 / 影子目录 / 备份目录。`AppId`、`PollSeconds`、`AutoStart`、`Notify`、`DryRun`、`IgnoreItemIds` 等仍只走 `config.json`；刻意不做通用配置编辑器（见 `PRD.md` 第 3 节）。
 - **引导只在缺配置时自动出现**：配置已存在就不弹（改路径可在主界面点「路径设置」、托盘「路径设置…」或命令行 `--setup`）。这是为了避免老用户升级后被拦一次；代价是“装完先手建 config”的老流程仍不弹。
 - **路径设置改完要重启才生效**（v1.1.10）：不热重载正在运行的 `GuardEngine`，因为影子根/备份根一换，旧 `index.json` 与新目录就是两套状态；程序只写配置并提示重启。
+- **磁盘余量只看备份卷、且只挡复制**（v1.1.11）：同卷 `Directory.Move` 不消耗空间，所以不做预检；真正会写满盘的是跨卷复制与用户自己往里丢文件。阈值固定 10 GB（偏低）/ 2 GB（危险）写在 `DiskSpaceProbe`，不做配置项。读不到磁盘（网络盘断开/盘符消失）时按“未知”处理，**不阻断备份**——宁可备份可能失败，也不因为探测失败而拒绝保护。
+- **影子体检只在启动对账与手动对账时跑**（v1.1.11）：它要逐目录实测文件数，1,085 张影子时开销不小；每次备份成功后只刷容量与磁盘余量。体检结果只用于展示与 WARN 日志，**程序不会自动修复或删除对不上的影子**（那是唯一的副本线索，交给用户判断）。
 - **深色主题 / 高对比度未适配**，界面固定浅色。
 - **无代码签名**，SmartScreen 可能提示未知发布者。
 - **git 已启用**（2026-12-02）：仓库根即项目根、分支 `master`；`git log` 记改了什么，`CHANGELOG.md` 仍负责解释“为什么这么改”。`.gitignore` 已排除 `bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/`（16 MB 索引缓存）`.vs/`。
@@ -126,6 +141,7 @@
 3. ~~备份容量统计 / 清理入口~~（v1.1.8 已完成：统计 + 打开目录；程序内删除旧备份仍未做）。
 4. ~~首次运行引导~~（v1.1.9 已完成：Steam 根目录 / 影子目录 / 备份目录三项向导 + 注册表探测 + 逐项校验；其余配置仍编辑 `config.json`）。
 4.1 ~~路径设置入口~~（v1.1.10 已完成：主界面第 7 个按钮 + 托盘菜单「路径设置…」，复用同一向导，传配置副本、保存后提示重启）。
+4.2 ~~磁盘空间预警 + 影子健康检查~~（v1.1.11 已完成：跨卷复制前预检 + 琥珀告警条 + 托盘备份盘项；`InspectHealth` 三态体检挂在已保护卡片上。程序内清理旧备份仍未做）。
 5. 144 DPI 那 1px 蓝线（2026-12-03 排查一轮，未定位，已记录在第 17 节）：下一步只剩「给 `RoundedButton.WndProc` 记消息序列 + 在 `OnPaint` 返回后立即局部 `CopyFromScreen`」，判断叠加发生在 `base.OnPaint` 之后还是 DWM 合成阶段。继续挖的成本已高，优先级最低。
 
 ## 8. 交接时的自检清单

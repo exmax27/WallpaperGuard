@@ -11,7 +11,9 @@ public sealed record GuardStatus(
     DateTime UpdatedUtc,
     BackupDetail? LastBackupDetail = null,
     DateTime? PauseUntilUtc = null,
-    BackupInventory? BackupUsage = null);
+    BackupInventory? BackupUsage = null,
+    DiskSpace? Disk = null,
+    ShadowHealth? Health = null);
 
 /// <summary>最近一次备份的触发详情：谁触发的、触发的是哪条工坊日志、备份成功还是失败。</summary>
 public sealed record BackupDetail(
@@ -129,6 +131,8 @@ public sealed class GuardEngine
     private DateTime? _pauseUntilUtc;
     private volatile bool _resumeReconcilePending;
     private BackupInventory? _backupUsage;
+    private DiskSpace? _diskSpace;
+    private ShadowHealth? _shadowHealth;
 
     public GuardEngine(
         AppConfig config,
@@ -580,8 +584,8 @@ public sealed class GuardEngine
             }
         }
 
-        // 对账结束顺手重算一次备份容量，保证主界面数字与磁盘一致。
-        _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+        // 对账结束顺手重算一次备份容量、磁盘余量与影子体检，保证主界面数字与磁盘一致。
+        RefreshEnvironment();
         UpdateStatus("监控中", clearError: summary.Failed == 0, error: summary.Failed > 0 ? _lastError : null);
         var result = new ReconcileSummary(
             summary.Built,
@@ -679,7 +683,7 @@ public sealed class GuardEngine
                     trigger,
                     DateTime.UtcNow,
                     _logPath);
-                _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+                RefreshEnvironment(includeHealth: false);
                 UpdateStatus("监控中", backup: actualDest, detail: success);
                 _log.Info($"备份成功：{id} -> {actualDest}（{reason}；{DashboardText.BackupTrigger(success)}）。");
                 Notify(NotificationLevel.Info, "壁纸已备份",
@@ -714,6 +718,23 @@ public sealed class GuardEngine
                     _logPath);
                 UpdateStatus("监控中", error: $"影子缺失：{id}", detail: missing);
                 _log.Warn($"备份失败：{id} 的影子不存在，无法备份（{DashboardText.BackupTrigger(missing)}）。");
+                break;
+
+            case BackupOutcome.NotEnoughSpace:
+                summary.Failed++;
+                var noSpace = new BackupDetail(
+                    id,
+                    actualDest,
+                    false,
+                    reason,
+                    error,
+                    trigger,
+                    DateTime.UtcNow,
+                    _logPath);
+                UpdateStatus("监控中", error: error ?? "备份目录空间不足", detail: noSpace);
+                _log.Warn($"备份空间不足：{id} 的影子已保留（{DashboardText.BackupTrigger(noSpace)}）。");
+                Notify(NotificationLevel.Error, "备份空间不足",
+                    $"{id}：{error}。影子已保留，请清理磁盘后重试。");
                 break;
 
             case BackupOutcome.Failed:
@@ -988,6 +1009,32 @@ public sealed class GuardEngine
 
     private object GetItemLock(uint id) => _itemLocks.GetOrAdd(id, _ => new object());
 
+    /// <summary>
+    /// 重算备份容量与备份盘余量（都是轻量扫描），并可选地做一次影子体检
+    /// （逐目录实测文件数，影子多时开销明显，所以只在启动对账与手动对账时跑）。
+    /// </summary>
+    private void RefreshEnvironment(bool includeHealth = true)
+    {
+        _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+        _diskSpace = DiskSpaceProbe.Check(_config.BackupRoot);
+        if (!includeHealth)
+            return;
+
+        try
+        {
+            _shadowHealth = _shadows.InspectHealth();
+            if (_shadowHealth is { Clean: false })
+            {
+                _log.Warn(
+                    $"影子体检发现异常：索引 {_shadowHealth.Indexed} 张，不符 {_shadowHealth.Mismatched}，缺失 {_shadowHealth.Missing}，无记录 {_shadowHealth.Untracked}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"影子体检失败：{ex.Message}");
+        }
+    }
+
     private void UpdateStatus(
         string phase,
         string? error = null,
@@ -1021,7 +1068,9 @@ public sealed class GuardEngine
                 DateTime.UtcNow,
                 _lastBackupDetail,
                 _paused ? _pauseUntilUtc : null,
-                _backupUsage);
+                _backupUsage,
+                _diskSpace,
+                _shadowHealth);
             _status = status;
         }
 

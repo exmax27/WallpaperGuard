@@ -237,4 +237,75 @@ public static class DashboardText
     public const string SettingsSavedHint = "路径已保存，重启 WallpaperGuard 后生效。";
 
     public const string SettingsCancelledHint = "已取消路径设置，配置未改动。";
+
+    // ===== 磁盘余量与影子体检（v1.1.11） =====
+
+    /// <summary>备份盘余量的一句话摘要；主界面“磁盘”行标题与悬停提示共用。</summary>
+    public static string DiskSummary(DiskSpace? disk)
+    {
+        if (disk is null || disk.Level == DiskSpaceLevel.Unknown)
+            return "未知";
+
+        return "剩余 " + ShadowStore.FormatBytes(disk.FreeBytes);
+    }
+
+    /// <summary>备份盘明细：盘符、剩余、总量、已用百分比。</summary>
+    public static string DiskDetail(DiskSpace? disk)
+    {
+        if (disk is null || disk.Level == DiskSpaceLevel.Unknown)
+            return "读不到备份目录所在磁盘的剩余空间";
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{disk.Root.TrimEnd('\\')} 剩余 {ShadowStore.FormatBytes(disk.FreeBytes)} / 共 {ShadowStore.FormatBytes(disk.TotalBytes)}（已用 {disk.UsedPercent:0.#}%）");
+    }
+
+    /// <summary>空间告警条文案；正常或读不到时返回空串（不占地方）。</summary>
+    public static string DiskWarning(DiskSpace? disk)
+    {
+        if (disk is null)
+            return string.Empty;
+
+        return disk.Level switch
+        {
+            DiskSpaceLevel.Critical => string.Create(
+                CultureInfo.InvariantCulture,
+                $"备份盘 {disk.Root.TrimEnd('\\')} 只剩 {ShadowStore.FormatBytes(disk.FreeBytes)}：新的备份会被拦下，请先清理空间"),
+            DiskSpaceLevel.Low => string.Create(
+                CultureInfo.InvariantCulture,
+                $"备份盘 {disk.Root.TrimEnd('\\')} 只剩 {ShadowStore.FormatBytes(disk.FreeBytes)}，下架备份可能失败"),
+            _ => string.Empty
+        };
+    }
+
+    /// <summary>影子体检摘要（卡片详情行）：正常时说校验通过，异常时报张数。</summary>
+    public static string ShadowHealthSummary(ShadowHealth? health)
+    {
+        if (health is null || health.Indexed == 0)
+            return string.Empty;
+
+        if (health.Clean)
+            return string.Create(CultureInfo.InvariantCulture, $"影子 {health.Indexed} 张与索引一致");
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"影子 {health.Indexed} 张，{health.Problems} 张对不上索引");
+    }
+
+    /// <summary>影子体检明细：四类计数，用于 ToolTip 与气泡。</summary>
+    public static string ShadowHealthDetail(ShadowHealth? health)
+    {
+        if (health is null)
+            return "影子体检尚未运行";
+
+        if (health.Indexed == 0)
+            return "还没有影子";
+
+        if (health.Clean)
+            return string.Create(CultureInfo.InvariantCulture, $"影子 {health.Indexed} 张，文件数与索引完全一致。");
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"影子 {health.Indexed} 张：校验通过 {health.Healthy}，与索引不符 {health.Mismatched}，目录缺失 {health.Missing}，索引无记录 {health.Untracked}。");
+    }
 }

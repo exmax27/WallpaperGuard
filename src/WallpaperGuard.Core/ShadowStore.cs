@@ -22,7 +22,22 @@ public enum BackupOutcome
     Copied,
     DestinationExists,
     ShadowMissing,
-    Failed
+    Failed,
+    /// <summary>备份目录所在卷剩余空间不够复制这张壁纸；影子原样保留，什么都没写。</summary>
+    NotEnoughSpace
+}
+
+/// <summary>影子目录的体检结果：索引里记的与实际文件对不对得上。</summary>
+public sealed record ShadowHealth(
+    int Indexed,
+    int Healthy,
+    int Mismatched,
+    int Missing,
+    int Untracked)
+{
+    public bool Clean => Mismatched == 0 && Missing == 0 && Untracked == 0;
+
+    public int Problems => Mismatched + Missing + Untracked;
 }
 
 public sealed class ShadowStore
@@ -174,7 +189,13 @@ public sealed class ShadowStore
         }
     }
 
-    public BackupOutcome Backup(uint id, string destRoot, out string destPath, out string? error, bool forceCopy = false)
+    public BackupOutcome Backup(
+        uint id,
+        string destRoot,
+        out string destPath,
+        out string? error,
+        bool forceCopy = false,
+        Func<string, DiskSpace?>? probe = null)
     {
         error = null;
         destPath = Path.Combine(destRoot, id.ToString());
@@ -212,6 +233,19 @@ public sealed class ShadowStore
 
                 _log.Warn($"直接移动备份失败，改为复制：{id}：{ex.Message}");
             }
+        }
+
+        // 跨卷复制会真实占用目标卷空间：先量一下这张壁纸，再挡一次空间不足。
+        // 同卷 Move 在上面已经返回了，所以这里只可能是复制（或 Move 失败回退到复制）。
+        Func<string, DiskSpace?> probeFn = probe ?? (path => DiskSpaceProbe.Check(path));
+        var needed = MeasureDirectory(shadow).Bytes;
+        if (probeFn(destRoot) is { } disk && !DiskSpaceProbe.HasRoom(disk.FreeBytes, needed))
+        {
+            error = string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"备份目录所在磁盘剩余空间不足：需要 {FormatBytes(needed)}，只剩 {FormatBytes(disk.FreeBytes)}");
+            _log.Warn($"备份空间不足，已保留影子：{id}：{error}");
+            return BackupOutcome.NotEnoughSpace;
         }
 
         var temp = Path.Combine(destRoot, $".{id}.copying-{Guid.NewGuid():N}");
@@ -261,6 +295,55 @@ public sealed class ShadowStore
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 影子体检：把 index.json 里记的文件数/字节数与目录实测值对一遍。
+    /// 只读，不修不删——真出问题由用户在备份目录里自行确认，避免误删唯一的副本。
+    /// </summary>
+    public ShadowHealth InspectHealth(CancellationToken ct = default)
+    {
+        var healthy = 0;
+        var mismatched = 0;
+        var missing = 0;
+        var untracked = 0;
+
+        List<ShadowEntry> entries;
+        lock (_indexLock)
+            entries = _index.Values.ToList();
+
+        var indexed = entries.Count;
+
+        // 先按索引查：目录没了算 missing，文件数/字节数对不上算 mismatched。
+        var tracked = new HashSet<uint>();
+        foreach (var entry in entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            tracked.Add(entry.Id);
+
+            var dir = ShadowItemPath(entry.Id);
+            if (!Directory.Exists(dir))
+            {
+                missing++;
+                continue;
+            }
+
+            var (files, bytes) = MeasureTree(dir, ct);
+            if (files == entry.FileCount && bytes == entry.TotalBytes)
+                healthy++;
+            else
+                mismatched++;
+        }
+
+        // 再按磁盘查：目录在、索引里没有，说明 index.json 被删过或上次写入中断。
+        foreach (var id in ShadowIds())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!tracked.Contains(id))
+                untracked++;
+        }
+
+        return new ShadowHealth(indexed, healthy, mismatched, missing, untracked);
     }
 
     public (int Files, long Bytes) MeasureDirectory(string path) => MeasureTree(path);

@@ -49,6 +49,8 @@ internal static class Program
             RunP10();
         if (phase is "all" or "p11")
             RunP11();
+        if (phase is "all" or "p12")
+            RunP12();
 
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
@@ -1041,6 +1043,122 @@ private static void RunP9()
                 !string.Equals(DashboardText.SettingsSkipped, DashboardText.SetupSkipped, StringComparison.Ordinal),
                 "路径设置取消文案与首次运行不同");
             Equal(DashboardText.SettingsHeaderSubtitle, DashboardText.SetupHeaderSubtitle, "两种模式共用副标题");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void RunP12()
+    {
+        Section("P12 磁盘余量与影子体检");
+
+        const long gb = 1024L * 1024 * 1024;
+        Equal(DiskSpaceLevel.Unknown, DiskSpaceProbe.Level(-1), "负剩余视为未知");
+        Equal(DiskSpaceLevel.Critical, DiskSpaceProbe.Level(0), "0 字节是危险");
+        Equal(DiskSpaceLevel.Critical, DiskSpaceProbe.Level(DiskSpaceProbe.CriticalThresholdBytes - 1), "不足 2 GB 是危险");
+        Equal(DiskSpaceLevel.Low, DiskSpaceProbe.Level(DiskSpaceProbe.CriticalThresholdBytes), "刚好 2 GB 是偏低");
+        Equal(DiskSpaceLevel.Low, DiskSpaceProbe.Level(DiskSpaceProbe.LowThresholdBytes - 1), "不足 10 GB 是偏低");
+        Equal(DiskSpaceLevel.Normal, DiskSpaceProbe.Level(DiskSpaceProbe.LowThresholdBytes), "刚好 10 GB 算正常");
+
+        Check(DiskSpaceProbe.HasRoom(100 * gb, 10 * gb), "空间充裕时放行");
+        Check(!DiskSpaceProbe.HasRoom(10 * gb, 10 * gb), "复制后零余量不放行");
+        Check(!DiskSpaceProbe.HasRoom(5 * gb, 10 * gb), "空间不够不放行");
+        Check(!DiskSpaceProbe.HasRoom(-1, 0), "未知剩余不放行");
+        Check(DiskSpaceProbe.HasRoom(12 * gb + DiskSpaceProbe.CriticalThresholdBytes, 12 * gb), "刚好留 2 GB 余量放行");
+
+        Equal(string.Empty, DiskSpaceProbe.RootOf(null), "空路径没有盘根");
+        Equal(string.Empty, DiskSpaceProbe.RootOf("  "), "空白路径没有盘根");
+        Check(DiskSpaceProbe.Check(null) == null, "空路径探测返回 null");
+        Check(DiskSpaceProbe.Check("") == null, "空白路径探测返回 null");
+
+        var root = NewTemp();
+        try
+        {
+            var driveRoot = DiskSpaceProbe.RootOf(root);
+            Check(driveRoot.Length > 0, "临时目录能解析出盘根");
+            var disk = DiskSpaceProbe.Check(Path.Combine(root, "不存在的子目录"));
+            Check(disk != null, "未创建的目录也能探测所在卷");
+            Check(disk!.TotalBytes > 0, "探测到卷总容量");
+            Check(disk.FreeBytes >= 0, "探测到卷剩余容量");
+            Equal(driveRoot, DiskSpaceProbe.RootOf(Path.Combine(root, "不存在的子目录")), "探测结果带盘根");
+
+            var steam = Path.Combine(root, "steam");
+            var shadow = Path.Combine(root, "shadow");
+            var backup = Path.Combine(root, "backup");
+            Directory.CreateDirectory(Path.Combine(steam, "steamapps", "workshop"));
+            var config = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = shadow,
+                BackupRoot = backup,
+                UpdateRefreshDelaySeconds = 1
+            };
+            config.Normalize();
+            var log = new Logger(Path.Combine(root, "logs"));
+            var store = new ShadowStore(config, log);
+
+            var contentA = CreateContent(steam, 701);
+            var contentB = CreateContent(steam, 702);
+            Check(store.Build(701, contentA, "1", CancellationToken.None).Success, "影子 A 建立");
+            Check(store.Build(702, contentB, "2", CancellationToken.None).Success, "影子 B 建立");
+
+            var health = store.InspectHealth();
+            Equal(2, health.Indexed, "体检覆盖两张影子");
+            Equal(2, health.Healthy, "两张都与索引一致");
+            Equal(0, health.Problems, "没有问题影子");
+            Check(health.Clean, "体检通过");
+
+            // 索引说两个文件，磁盘上少一个：算“与索引不符”，不能算通过。
+            File.Delete(Path.Combine(store.ShadowItemPath(701), "wallpaper.png"));
+            var mismatched = store.InspectHealth();
+            Equal(1, mismatched.Mismatched, "少文件的影子被标为不符");
+            Equal(1, mismatched.Healthy, "另一张仍然通过");
+            Check(!mismatched.Clean, "有不符时体检不通过");
+
+            // 目录在、索引里没有：上次 index.json 写入中断的样子。
+            Directory.CreateDirectory(Path.Combine(shadow, "999"));
+            var untracked = store.InspectHealth();
+            Equal(1, untracked.Untracked, "索引外的目录被标为无记录");
+            Equal(2, untracked.Indexed, "无记录目录不计入索引张数");
+
+            // 索引有、目录没了：不能静默丢掉。
+            Directory.Delete(store.ShadowItemPath(702), true);
+            var missing = store.InspectHealth();
+            Equal(1, missing.Missing, "索引里的目录缺失被标出");
+
+            // 空间不足时绝不复制，也绝不删影子。
+            var noSpaceProbe = new Func<string, DiskSpace?>(_ => new DiskSpace(driveRoot, 1, 1000, DiskSpaceLevel.Critical));
+            var outcome = store.Backup(701, Path.Combine(root, "backup2"), out var destPath, out var error, forceCopy: true, probe: noSpaceProbe);
+            Equal(BackupOutcome.NotEnoughSpace, outcome, "空间不足返回 NotEnoughSpace");
+            Check(error != null && error.Contains("剩余空间不足", StringComparison.Ordinal), "空间不足错误说明原因");
+            Check(Directory.Exists(store.ShadowItemPath(701)), "空间不足时影子保留");
+            Check(!Directory.Exists(destPath), "空间不足时没有产生备份目录");
+
+            // 读不到磁盘（网络盘/未就绪）时不能阻断备份：退回原流程。
+            var unknownProbe = new Func<string, DiskSpace?>(_ => null);
+            var copied = store.Backup(701, Path.Combine(root, "backup3"), out var copiedPath, out _, forceCopy: true, probe: unknownProbe);
+            Equal(BackupOutcome.Copied, copied, "读不到磁盘时仍可复制备份");
+            Check(Directory.Exists(copiedPath), "复制备份落到目标目录");
+
+            // 文案（P8 约定：所有面向用户的字符串都在 DashboardText）。
+            Equal("未知", DashboardText.DiskSummary(null), "没有磁盘信息时摘要为未知");
+            Equal("未知", DashboardText.DiskSummary(new DiskSpace(driveRoot, 0, 0, DiskSpaceLevel.Unknown)), "未知级别摘要为未知");
+            Equal("剩余 60 GB", DashboardText.DiskSummary(new DiskSpace(@"D:\", 60 * gb, 931 * gb, DiskSpaceLevel.Normal)), "磁盘摘要显示剩余");
+            Check(DashboardText.DiskDetail(new DiskSpace(@"D:\", 60 * gb, 120 * gb, DiskSpaceLevel.Normal)).Contains("已用 50%", StringComparison.Ordinal), "磁盘明细带已用百分比");
+            Equal(string.Empty, DashboardText.DiskWarning(new DiskSpace(@"D:\", 100 * gb, 200 * gb, DiskSpaceLevel.Normal)), "空间正常不告警");
+            Equal(string.Empty, DashboardText.DiskWarning(null), "读不到磁盘不告警");
+            Check(DashboardText.DiskWarning(new DiskSpace(@"D:\", 5 * gb, 200 * gb, DiskSpaceLevel.Low)).Contains("可能失败", StringComparison.Ordinal), "偏低时提示可能失败");
+            Check(DashboardText.DiskWarning(new DiskSpace(@"D:\", 1 * gb, 200 * gb, DiskSpaceLevel.Critical)).Contains("拦下", StringComparison.Ordinal), "危险时说明会拦下备份");
+
+            Equal(string.Empty, DashboardText.ShadowHealthSummary(null), "没有体检结果不占行");
+            Equal(string.Empty, DashboardText.ShadowHealthSummary(new ShadowHealth(0, 0, 0, 0, 0)), "没有影子不占行");
+            Equal("影子 3 张与索引一致", DashboardText.ShadowHealthSummary(new ShadowHealth(3, 3, 0, 0, 0)), "健康摘要");
+            Equal("影子 3 张，2 张对不上索引", DashboardText.ShadowHealthSummary(new ShadowHealth(3, 1, 1, 0, 1)), "异常摘要统计问题张数");
+            Check(DashboardText.ShadowHealthDetail(new ShadowHealth(3, 1, 1, 1, 0)).Contains("目录缺失 1", StringComparison.Ordinal), "明细列出缺失张数");
+            Equal("还没有影子", DashboardText.ShadowHealthDetail(new ShadowHealth(0, 0, 0, 0, 0)), "空索引明细");
+            Equal("影子体检尚未运行", DashboardText.ShadowHealthDetail(null), "未体检明细");
         }
         finally
         {

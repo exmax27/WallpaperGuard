@@ -14,6 +14,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _usageItem;
+    private readonly ToolStripMenuItem _diskItem;
     private readonly ToolStripMenuItem _reconcileItem;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly ToolStripMenuItem _resumeItem;
@@ -38,6 +39,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _statusItem = new ToolStripMenuItem("状态：初始化") { Enabled = false };
         _usageItem = new ToolStripMenuItem("备份：尚无备份") { Enabled = false };
+        _diskItem = new ToolStripMenuItem("备份盘：未知") { Enabled = false };
         _reconcileItem = new ToolStripMenuItem("立即对账", null, ReconcileNow);
 
         _pauseItem = new ToolStripMenuItem("暂停监控");
@@ -53,6 +55,7 @@ internal sealed class TrayContext : ApplicationContext
         _menu.Items.Add(new ToolStripMenuItem("打开主界面", null, (_, _) => DashboardRequested?.Invoke()));
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(_usageItem);
+        _menu.Items.Add(_diskItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("打开备份目录", null, (_, _) => OpenDirectory(_config.BackupRoot)));
         _menu.Items.Add(new ToolStripMenuItem("打开影子目录", null, (_, _) => OpenDirectory(_config.ShadowRoot)));
@@ -72,6 +75,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             RefreshPauseItems(_engine.Status);
             RefreshUsageItem(_engine.Status);
+            RefreshDiskItem(_engine.Status);
         };
         _engine.StatusChanged += OnStatusChanged;
         UpdateStatus(_engine.Status);
@@ -100,10 +104,13 @@ internal sealed class TrayContext : ApplicationContext
             : $"WallpaperGuard - {pauseText}";
         if (!string.IsNullOrEmpty(status.LastError))
             tip += "，有错误";
+        else if (status.Disk is { NeedsAttention: true })
+            tip += "，磁盘空间不足";
         _icon.Text = UiText.Truncate(tip, 63);
 
         RefreshPauseItems(status);
         RefreshUsageItem(status);
+        RefreshDiskItem(status);
 
         if (_trayPhase != status.Phase)
         {
@@ -130,6 +137,16 @@ internal sealed class TrayContext : ApplicationContext
     {
         _usageItem.Text = "备份：" + DashboardText.BackupUsage(status.BackupUsage);
         _usageItem.ToolTipText = DashboardText.BackupUsageDetail(status.BackupUsage, _config.BackupRoot);
+    }
+
+    /// <summary>菜单里的磁盘一行：空间不足时直接在主文本里报警，明细走悬停。</summary>
+    private void RefreshDiskItem(GuardStatus status)
+    {
+        var summary = DashboardText.DiskSummary(status.Disk);
+        _diskItem.Text = status.Disk is { NeedsAttention: true }
+            ? "备份盘：" + summary + "（空间不足）"
+            : "备份盘：" + summary;
+        _diskItem.ToolTipText = DashboardText.DiskDetail(status.Disk);
     }
 
     private void Pause(TimeSpan duration)

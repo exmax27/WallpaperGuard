@@ -29,6 +29,9 @@ internal sealed class DashboardForm : Form
     private Label _backupDetail = null!;
     private RowStyle? _backupDetailRow;
     private float _backupDetailHeight;
+    private Label _protectedDetail = null!;
+    private RowStyle? _protectedDetailRow;
+    private float _protectedDetailHeight;
     private Label _updatedValue = null!;
     private Label _errorLabel = null!;
     private Label _resultLabel = null!;
@@ -232,7 +235,13 @@ internal sealed class DashboardForm : Form
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3f));
         table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        _protectedValue = BuildCard(table, 0, "已保护壁纸", "—", Glyph.Shield, Color.FromArgb(37, 99, 235), true, out _);
+        _protectedValue = BuildCard(table, 0, "已保护壁纸", "—", Glyph.Shield, Color.FromArgb(37, 99, 235), true, out var protectedDetail);
+        _protectedDetail = protectedDetail;
+        if (_protectedDetail.Parent is TableLayoutPanel protectedHost)
+        {
+            _protectedDetailRow = protectedHost.RowStyles[1];
+            _protectedDetailHeight = _protectedDetailRow.Height;
+        }
         _backupValue = BuildCard(table, 1, "最近备份", "—", Glyph.Folder, Color.FromArgb(16, 185, 129), false, out var backupDetail);
         _backupDetail = backupDetail!;
         if (_backupDetail.Parent is TableLayoutPanel detailHost)
@@ -605,8 +614,31 @@ internal sealed class DashboardForm : Form
 
         // 备份目录行顺带显示容量：张数 + 总占用，完整明细走悬停提示。
         var usage = DashboardText.BackupUsage(status.BackupUsage);
-        _backupPathRow.Caption = "备份目录 · " + usage;
-        _backupPathRow.SetHint(DashboardText.BackupUsageDetail(status.BackupUsage, _config.BackupRoot));
+        // 备份目录行顺带显示容量与磁盘余量：可用行数不变（AGENTS：别为 PathRow 加行），
+        // 只剩空间不足这种要人立刻处理的情况才写进标题，其余明细走悬停。
+        var disk = status.Disk;
+        _backupPathRow.Caption = disk is { NeedsAttention: true }
+            ? "备份目录 · " + usage + " · 空间不足"
+            : "备份目录 · " + usage;
+        var hint = DashboardText.BackupUsageDetail(status.BackupUsage, _config.BackupRoot);
+        if (disk != null)
+            hint += "；备份盘 " + DashboardText.DiskDetail(disk);
+        _backupPathRow.SetHint(hint);
+
+        // 影子体检挂在“已保护壁纸”卡片上：正常时不占行（收起），有问题才展开一行。
+        var health = status.Health;
+        var healthText = DashboardText.ShadowHealthSummary(health);
+        var hasHealth = healthText.Length > 0;
+        _protectedDetail.Text = healthText;
+        _protectedDetail.Visible = hasHealth;
+        if (_protectedDetailRow != null)
+            _protectedDetailRow.Height = hasHealth ? _protectedDetailHeight : 0;
+        _protectedDetail.ForeColor = health is { Clean: false }
+            ? Color.FromArgb(185, 28, 28)
+            : Color.FromArgb(107, 114, 128);
+        var healthDetail = DashboardText.ShadowHealthDetail(health);
+        _tip.SetToolTip(_protectedValue, healthDetail);
+        _tip.SetToolTip(_protectedDetail, healthDetail);
 
         // 暂停状态在按钮与页脚提示里同步，避免用户以为还在监控。
         var pauseText = DashboardText.PauseStatus(status);
@@ -616,13 +648,36 @@ internal sealed class DashboardForm : Form
             ? pauseText + "；点击立即恢复并补一次对账"
             : "暂停 30 分钟：暂停期间不读工坊日志，恢复后自动补一次对账");
 
+        // 告警条一格两用：有错误优先显示错误（红），否则显示磁盘空间告警（琥珀）。
         var error = DashboardText.LastError(status);
         var hasError = error.Length > 0;
-        _errorLabel.Text = hasError ? "最近错误：" + error : string.Empty;
-        _errorLabel.Visible = hasError;
-        _tip.SetToolTip(_errorLabel, error);
-        _errorPanel.Visible = hasError;
-        _root.RowStyles[2].Height = hasError ? UiScale.Px(52) + UiScale.Px(12) : 0;
+        var warning = hasError ? string.Empty : DashboardText.DiskWarning(status.Disk);
+        var hasWarning = warning.Length > 0;
+        var banner = hasError ? "最近错误：" + error : warning;
+        var showBanner = hasError || hasWarning;
+        _errorLabel.Text = banner;
+        _errorLabel.Visible = showBanner;
+        _tip.SetToolTip(_errorLabel, hasError ? error : warning);
+        ApplyBannerPalette(hasError);
+        _errorPanel.Visible = showBanner;
+        _root.RowStyles[2].Height = showBanner ? UiScale.Px(52) + UiScale.Px(12) : 0;
+    }
+
+    /// <summary>告警条配色：错误红、磁盘告警琥珀；面板是自绘的，改完要 Invalidate。</summary>
+    private void ApplyBannerPalette(bool hasError)
+    {
+        var fill = hasError ? Color.FromArgb(254, 242, 242) : Color.FromArgb(255, 251, 235);
+        var border = hasError ? Color.FromArgb(254, 202, 202) : Color.FromArgb(253, 230, 138);
+        var fore = hasError ? Color.FromArgb(153, 27, 27) : Color.FromArgb(146, 64, 14);
+        if (_errorPanel.FillColor == fill && _errorPanel.BorderColor == border && _errorLabel.ForeColor == fore)
+            return;
+
+        _errorPanel.FillColor = fill;
+        _errorPanel.BorderColor = border;
+        _errorPanel.BackColor = UiTheme.Canvas;
+        _errorLabel.BackColor = fill;
+        _errorLabel.ForeColor = fore;
+        _errorPanel.Invalidate();
     }
 
     private static (Color Dot, Color Fill, Color Text) PhasePalette(GuardStatus status)

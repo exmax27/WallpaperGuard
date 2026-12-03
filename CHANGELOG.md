@@ -3,6 +3,36 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.11] — 2026-12-03
+
+**磁盘空间预警 + 影子健康检查：写满盘之前先拦下，影子对不上索引能看见**
+
+### 新增
+- `src/WallpaperGuard.Core/DiskSpace.cs`（新文件，97 行）：`DiskSpaceLevel`（`Unknown`/`Normal`/`Low`/`Critical`）、`record DiskSpace(Root, FreeBytes, TotalBytes, Level)`（`UsedBytes`/`UsedPercent`/`NeedsAttention`）；`DiskSpaceProbe` 提供 `LowThresholdBytes`(24)=10 GB、`CriticalThresholdBytes`(27)=2 GB、`Level`(29)、`HasRoom`(39)（纯函数：复制后必须仍留 2 GB）、`RootOf`(54)、`Check`(76)（盘不在/未就绪/异常一律返回 null）。
+- `src/WallpaperGuard.Core/ShadowStore.cs`：`BackupOutcome` 追加 `NotEnoughSpace`(27)；`record ShadowHealth(Indexed, Healthy, Mismatched, Missing, Untracked)`(31，带 `Clean`/`Problems`)；`InspectHealth()`(304)；`Backup(...)` 新增可选参数 `probe`(198，默认真实探测，自检可注入假值)。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`GuardStatus` 末尾追加 `DiskSpace? Disk = null, ShadowHealth? Health = null`(15-16)；字段 `_diskSpace`/`_shadowHealth`(134-135)；`RefreshEnvironment(bool includeHealth = true)`(1016) 统一刷容量/磁盘/体检；`BackupShadowLocked` 新增 `case BackupOutcome.NotEnoughSpace`(723) —— `Failed++`、写 `BackupDetail(false, …)`、`UpdateStatus` 报错、气泡「备份空间不足」并说明影子已保留。
+- `src/WallpaperGuard.App/DashboardForm.cs`：「已保护壁纸」卡也拿回详情行（字段 32-34，写入 629-640），显示影子体检摘要，异常时红字；备份目录行标题在空间不足时追加「· 空间不足」，悬停追加 `备份盘 D: 剩余 … / 共 …（已用 x%）`；告警条一格两用，新增 `ApplyBannerPalette`(678) 在红色错误与琥珀色磁盘告警之间切换。
+- `src/WallpaperGuard.App/TrayContext.cs`：菜单新增只读项 `_diskItem`（字段 17、构造 41、加入菜单 56），`RefreshDiskItem`(143)；空间不足时文本直接写「（空间不足）」，托盘 tooltip 追加「磁盘空间不足」（有错误时仍只报错误）。
+- `DashboardText.cs` 241-311：`DiskSummary`(244)、`DiskDetail`(253)、`DiskWarning`(264)、`ShadowHealthSummary`(282)、`ShadowHealthDetail`(296)。
+- 自检 +53 项（**333 项**）：新增 `RunP12`(1051) —— 阈值边界、`HasRoom` 四种边界、`RootOf`/`Check` 空路径、体检三态（正常 / 少文件 / 索引外目录 / 索引内目录缺失）、空间不足时不写盘且不删影子、探测返回 null 时降级照常复制、全部新文案。
+
+### 为什么
+- **预检放在复制分支，不放 `Build`**：同卷硬链接建影子几乎不占空间，真正会把盘写满的是**跨卷复制备份**（以及用户自己往里丢东西）。放错地方会得到一个永远不触发的检查。同卷 `Directory.Move` 也显式跳过预检，理由同上。
+- **不足时保留影子、什么都不写**：影子是下架壁纸唯一的副本，宁可留着一个大目录等用户清理磁盘，也不能“复制到一半失败再删源”。返回 `NotEnoughSpace` 而不是 `Failed`，是为了在界面和日志里能说清是空间问题、不是权限或文件损坏问题。
+- **探测失败不阻断**：网络盘断开、盘符消失时 `Check` 返回 null，流程照旧往下走——探测只是加分项，不能因为读不到磁盘就拒绝保护壁纸。
+- **阈值固定 10 GB / 2 GB、不做配置项**：备份目录平时是静态的，这两个数只用来决定“要不要提前提醒人”，做成配置会增加一个第一次用就填错的字段。留 2 GB 余量是因为复制过程中系统还要写别的东西。
+- **体检只读、不自动修**：对不上的影子可能是索引写中断、也可能是用户手动删了文件。自动“修复”会把 `index.json` 改成与实际一致的假象，反而掩盖真正的问题；程序只报出来。
+- **体检只在启动/手动对账时跑**：它要逐目录实测文件数，1,085 张影子时开销明显；备份成功后只刷容量与磁盘余量，免得每次下架都全盘遍历。
+- **告警条复用错误条那一格**：多占一行会把 96 DPI 的布局挤坏；两者同类（都需要立刻看见），只是配色与优先级不同——有错误时不显示磁盘告警，避免两条互相盖住。
+
+### 门禁
+- 构建 App / SelfTest 均 0 警告 0 错误。
+- `--phase all` **333 项 / 0 失败 / 退出码 0**（日志 `.test-temp/p12-run.log`）。
+- 主界面 96 DPI 918x727（`.test-temp/v1111-main-96.png`）、144 DPI 1277x998（`.test-temp/v1111-main-144.png`）：7 按钮同排、数据位置仍 4 行、页脚对齐、无裁剪。
+- 影子体检异常态 96 DPI（`.test-temp/v1111-health-96.png`）：索引记 2 张、其中 1 张少文件 → 卡片第二行红字「影子 2 张，2 张对不上索引」，说明文字未被挤掉。
+- **已 publish**（2026-12-03 20:43）：`dist\WallpaperGuard.exe` = FileVersion **1.1.11.0**、533,504 B、`ExtractAssociatedIcon` 32x32；`WallpaperGuard.dll` SHA256 前 16 位 `2322003689A076E2`、`WallpaperGuard.Core.dll` `FE8A1CAE6D553A7E`。
+- **未部署**：覆盖 `D:\WallpaperGuard\app` 需要用户在聊天里明确授权「部署」。
+
 ## [1.1.10] — 2026-12-03
 
 **路径设置入口：运行中随时重开向导改 Steam / 影子 / 备份路径**
