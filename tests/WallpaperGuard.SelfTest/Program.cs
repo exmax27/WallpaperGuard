@@ -1176,6 +1176,7 @@ private static void RunP9()
         Check(DashboardText.CleanupWindowTitle.Length > 0, "清理窗口有标题");
         Check(DashboardText.CleanupIntro.Contains("回收站", StringComparison.Ordinal), "说明里强调回收站");
         Check(DashboardText.CleanupIntro.Contains("影子", StringComparison.Ordinal), "说明里说清不动影子");
+        Check(DashboardText.CleanupIntro.Contains("实测", StringComparison.Ordinal), "说明里讲清删除前后都会实测回收站");
         Check(
             !string.Equals(DashboardText.SettingsWindowTitle, DashboardText.CleanupWindowTitle, StringComparison.Ordinal),
             "清理窗口标题与路径设置不同");
@@ -1229,6 +1230,25 @@ private static void RunP9()
             Equal(2, items[1].Files, "101 的文件数");
             Check(items[1].Bytes > 0, "测到字节数");
             Equal(0, BackupCleaner.List(Path.Combine(root, "missing")).Count, "目录不存在返回空列表");
+
+            // 回收站读不到（被组策略关掉等）：一张都不许删，这是 v1.1.13 的数据安全保险。
+            var blind = new ShellRecycler(_ => null);
+            var blindResult = blind.Recycle(new[] { b101, b102 });
+            Check(!blindResult.Ok, "读不到回收站时不算成功");
+            Check(Directory.Exists(b101) && Directory.Exists(b102), "读不到回收站时一张都不删");
+            Check(blindResult.Error.Contains("回收站", StringComparison.Ordinal), "读不到回收站时说明原因");
+
+            // 删除后的实测判定（纯函数，不会真的删任何东西）：
+            // 条目数必须严格变多才算真的进了回收站。
+            var binBefore = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase) { [@"C:\"] = 10, [@"D:\"] = 20 };
+            Check(
+                ShellRecycler.VolumesWithoutGrowth(binBefore, volume => volume == @"C:\" ? 11 : 21).Count == 0,
+                "条目增加时通过实测");
+            Check(
+                ShellRecycler.VolumesWithoutGrowth(binBefore, volume => volume == @"C:\" ? 10 : 21).Single() == @"C:\",
+                "只有没增加的那个卷被点名");
+            Check(ShellRecycler.VolumesWithoutGrowth(binBefore, _ => 9).Count == 2, "条目变少也算没进回收站");
+            Check(ShellRecycler.VolumesWithoutGrowth(binBefore, _ => null).Count == 2, "读不到同样算没进回收站");
 
             // 演练：列出但绝不删。
             var dryRun = BackupCleaner.Recycle(backup, new uint[] { 101, 102 }, new FakeRecycler(), dryRun: true);

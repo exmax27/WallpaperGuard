@@ -20,6 +20,38 @@ internal static class NativeMethods
     [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode, SetLastError = false)]
     internal static extern int SHFileOperation(ref SHFileOpStruct fileOp);
 
+    /// <summary>
+    /// 查询某个卷回收站里的条目数与占用。返回非 0 表示读不到（例如回收站被组策略关掉）。
+    /// **只读**，用来实测"送进回收站"这一步到底有没有发生，不信 SHFileOperation 的返回值。
+    /// </summary>
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQueryRecycleBinInfo info);
+
+    /// <summary>回收站条目数；读不到返回 null（调用方须当作"不可验证"处理，不能当成可用）。</summary>
+    internal static long? QueryRecycleBinItems(string volumeRoot)
+    {
+        try
+        {
+            var info = new SHQueryRecycleBinInfo
+            {
+                cbSize = (uint)Marshal.SizeOf<SHQueryRecycleBinInfo>()
+            };
+            return SHQueryRecycleBin(volumeRoot, ref info) == 0 ? info.i64NumItems : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SHQueryRecycleBinInfo
+    {
+        public uint cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
     internal const uint FoDelete = 0x0003;
 
     internal const ushort FofSilent = 0x0004;

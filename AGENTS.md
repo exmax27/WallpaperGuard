@@ -22,7 +22,7 @@
 ```bash
 cd "D:\Work place\DSH\wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release   # 期望 0 警告 0 错误
-dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 378 项 / 0 失败 / 退出码 0
+dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 386 项 / 0 失败 / 退出码 0
 ```
 
 ## 1. 项目是什么
@@ -44,7 +44,7 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 |---|---|
 | `src/WallpaperGuard.Core/` | 17 个文件（16 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / BackupCleaner / DiskSpace / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout / SetupProbe |
 | `src/WallpaperGuard.App/` | 14 个文件（12 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / WinNotifier |
-| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，378 项断言 |
+| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，386 项断言 |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
@@ -103,7 +103,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 
 **磁盘余量 + 影子体检（v1.1.11）**：`src/WallpaperGuard.Core/DiskSpace.cs` 的 `DiskSpaceProbe`（`LowThresholdBytes` 26 = 10 GB、`CriticalThresholdBytes` 29 = 2 GB、`HasRoom` 46、`RootOf` 57、`Check` 76；读不到返回 null 且**不阻断**备份）。预检点在 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入假值方便自检），同卷 `Move` 不预检。`ShadowStore.InspectHealth`(304) 只读体检：先按 `index.json` 逐条实测（目录没了→Missing，文件数/字节数不等→Mismatched），再按磁盘反查索引外目录（→Untracked）。刷新点统一在 `GuardEngine.RefreshEnvironment(includeHealth)`(1016)——对账时含体检，每次备份只刷容量+磁盘。展示：主界面备份目录行标题在空间不足时追加「· 空间不足」（**不为它加行**），告警条一格两用（`DashboardForm.ApplyBannerPalette` 667：有错误红、否则琥珀）；「已保护壁纸」卡片详情行显示体检摘要（正常收起）；托盘 `_diskItem`（`RefreshDiskItem` 143）。文案 `DashboardText` 241-311。
 
-**清理旧备份（v1.1.12）**：`src/WallpaperGuard.Core/BackupCleaner.cs` 的 `BackupCleaner.List(backupRoot)`(98) 按修改时间倒序列出备份根下能 `uint.TryParse` 的直接子目录；`BackupCleaner.Recycle(backupRoot, ids, recycler, log, dryRun)`(152) 逐个做**三重校验**（`Directory.Exists` + 目录名 == id + 父目录 == 归一化后的备份根，重解析点跳过）后才交给 `IRecycler`(37)。真实实现 `ShellRecycler`(43) 走 `NativeMethods.SHFileOperationW` + `FOF_ALLOWUNDO`，**只进回收站、绝不降级为永久删除**（`SHFileOperation` 不认 `\\?\` 长路径前缀，必须传普通绝对路径）；回收站返回后再逐目录 `Directory.Exists` 实测，仍在盘上的算失败。`BackupCleaner.List/Recycle` 都是纯静态、回收站可注入（`FakeRecycler`(SelfTest Program.cs:1299)），`config.DryRun` 打开时只演练。引擎侧 `GuardEngine.ListBackups`(377) / `CleanupBackupsAsync`(384) 抢同一个 `_reconcileGate`，完成后 `RefreshEnvironment(includeHealth:false)` 刷容量。入口：主界面「备份目录」行的次级按钮「清理」（`DashboardForm.BuildPaths` 474-475 + `OpenCleanup`(784)）与托盘「清理旧备份…」（`TrayContext.CleanupRequested`(32)、菜单项 64），共用 `src/WallpaperGuard.App/CleanupForm.cs`。文案 `DashboardText.cs` 295-400。
+**清理旧备份（v1.1.12）**：`src/WallpaperGuard.Core/BackupCleaner.cs` 的 `BackupCleaner.List(backupRoot)`(98) 按修改时间倒序列出备份根下能 `uint.TryParse` 的直接子目录；`BackupCleaner.Recycle(backupRoot, ids, recycler, log, dryRun)`(152) 逐个做**三重校验**（`Directory.Exists` + 目录名 == id + 父目录 == 归一化后的备份根，重解析点跳过）后才交给 `IRecycler`(37)。真实实现 `ShellRecycler`(50) 走 `NativeMethods.SHFileOperationW` + `FOF_ALLOWUNDO`，**只进回收站、绝不降级为永久删除**（`SHFileOperation` 不认 `\\?\` 长路径前缀，必须传普通绝对路径）；回收站返回后再逐目录 `Directory.Exists` 实测，仍在盘上的算失败。**v1.1.13 起还多两道实测闸**（`_binProbe`(54) 可注入，默认 `NativeMethods.QueryRecycleBinItems`）：删除前任一卷 `SHQueryRecycleBin` 读不到就**一张都不删**（前置校验 72-93），删除后条目数没严格增加就判失败并提示"可能已被永久删除"（后置实测 129-140，判定逻辑是纯函数 `VolumesWithoutGrowth`(151)）。理由：实测到过 `SHFileOperation` 返回 0、目录消失、回收站却没多条目——**返回值不能当"可还原"的证据**。`BackupCleaner.List/Recycle` 都是纯静态、回收站可注入（`FakeRecycler`(SelfTest Program.cs:1299)），`config.DryRun` 打开时只演练。引擎侧 `GuardEngine.ListBackups`(377) / `CleanupBackupsAsync`(384) 抢同一个 `_reconcileGate`，完成后 `RefreshEnvironment(includeHealth:false)` 刷容量。入口：主界面「备份目录」行的次级按钮「清理」（`DashboardForm.BuildPaths` 474-475 + `OpenCleanup`(784)）与托盘「清理旧备份…」（`TrayContext.CleanupRequested`(32)、菜单项 64），共用 `src/WallpaperGuard.App/CleanupForm.cs`。文案 `DashboardText.cs` 295-400。
 
 **备份容量（v1.1.8）**：`src/WallpaperGuard.Core/BackupInventory.cs` 的 `BackupInventory.Scan(backupRoot)`(21) 遍历备份根，只把能 `uint.TryParse` 的子目录算作一张（`.copying-*` 自动跳过），用 `ShadowStore.MeasureTree`(269) 累加文件数/字节数并记最大一张；两处刷新在 `GuardEngine`：对账尾部（`ReconcileCore` 588）与备份成功后（`BackupShadowLocked` 686），随 `GuardStatus.BackupUsage` 下发。展示：主界面「备份目录」行标题 `备份目录 · 备份 3 张 · 1.5 KB`（`DashboardForm.UpdateStatus` 589）+ 悬停明细（`PathRow.SetHint` 554），托盘只读项 `_usageItem`（`TrayContext.RefreshUsageItem` 136）。文案纯函数 `DashboardText.BackupUsage`(115) / `BackupUsageDetail`(126)。
 
@@ -155,12 +155,12 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **托盘的 Win11 折叠面板**是 XAML 岛（`TopLevelWindowForOverflowXamlIsland`），`GetWindowRect` 返回 0x0 截不到；托盘验收靠“读嵌入资源主色 + 日志里的状态切换”。
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.12.0**（2026-12-03 21:48 部署，运行中 PID 36132），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.12.0**（2026-12-03 21:48 部署，运行中 PID 37836；v1.1.13 已 publish 到 `dist` 但**未部署**），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 378 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(155，含 `Clone` 深拷贝 4 项) / `RunP1`(210) / `RunP2`(258) / `RunP3`(374) / `RunP4`(437，含备份容量 7 项) / `RunP4Events`(558) / `RunP5`(635) / `RunP10`(682，暂停监控) / `RunP8`(773，含容量文案) / `RunP9`(860) / `RunP11`(919，首次运行引导探测 + 路径设置文案) / `RunP12`(1053，磁盘余量 + 影子体检) / `RunP13`(1171，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端，夹具 `FakeRecycler`(1299))）；
+2. `SelfTest --phase all` → 386 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(155，含 `Clone` 深拷贝 4 项) / `RunP1`(210) / `RunP2`(258) / `RunP3`(374) / `RunP4`(437，含备份容量 7 项) / `RunP4Events`(558) / `RunP5`(635) / `RunP10`(682，暂停监控) / `RunP8`(773，含容量文案) / `RunP9`(860) / `RunP11`(919，首次运行引导探测 + 路径设置文案) / `RunP12`(1053，磁盘余量 + 影子体检) / `RunP13`(1171，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1299))）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。

@@ -3,6 +3,28 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.13] — 2026-12-03
+
+**清理旧备份加双层实测保险：不确定能进回收站，就一张都不删**
+
+### 新增
+- `src/WallpaperGuard.Core/NativeMethods.cs`：新增 `SHQueryRecycleBin` P/Invoke（`SHQueryRecycleBinInfo { uint cbSize; long i64Size; long i64NumItems; }`）与 `internal static long? QueryRecycleBinItems(string volumeRoot)`——返回该卷回收站当前条目数，读不到返回 `null`。
+- `src/WallpaperGuard.Core/BackupCleaner.cs` 的 `ShellRecycler`：新增 `Func<string,long?> _binProbe` 注入点（默认 `NativeMethods.QueryRecycleBinItems`，自检可传假读数），`Recycle` 前后各加一道实测——**删除前**逐卷查回收站，任一卷读不到就返回失败、一个字节都不删；**删除后**再查一次，条目数没严格增加就判失败并如实告知"可能已被永久删除"。判定逻辑抽成 `public static IReadOnlyList<string> VolumesWithoutGrowth(IReadOnlyDictionary<string,long> before, Func<string,long?> binProbe)`，纯函数、可单测。
+- `DashboardText.CleanupIntro` 改写，把这条承诺摆到用户面前："删除前后都会实测回收站，不确定能还原就一张也不删。"
+- 自检 +8 项（**386 项**）：`RunP13` 内新增"回收站读不到时一张不删且报错含'回收站'"（用 `new ShellRecycler(_ => null)` 对两个真实临时目录调用）与 `VolumesWithoutGrowth` 的四条纯函数断言（增加→通过 / 只有没增加的卷被点名 / 变少算失败 / 读不到算失败），`RunP8` 加一条说明文案含"实测"。
+
+### 为什么
+- **实测到过"返回 0 却可能没进回收站"的组合**：在沙箱内用 `ShellRecycler` 删自建目录，`SHFileOperation` 返回 0、目录确实消失，但把 C 卷 87 个 `$I` 与 D 卷 62 个 `$I` 逐一解析，没有一条含测试载荷——也就是说**"返回 0 + 文件消失"不等于"进了回收站"**。单靠返回值对用户说"可还原"是不可靠的承诺。
+- **删除不可逆，所以宁可清不掉**：清理删的是下架壁纸唯一的副本。前一道闸用 `SHQueryRecycleBin` 确认回收站可查（被组策略关掉、卷不支持时它会失败），后一道闸确认条目真变多；任何一道不过都只报错收手，绝不退回 `Directory.Delete`。这与第 3 条不变量"完整性靠实测，不信 bool 返回值"是同一条原则。
+- **判定逻辑必须是纯函数才好验**：改用注入探针 + `VolumesWithoutGrowth` 后，自检能断言全部四种结局而不必在测试机上真删任何东西（第一版写过会真删临时目录的用例，已废弃）。
+- **文案要说出来**：用户看不到代码里的两道闸，说明行必须写清"不确定能还原就一张也不删"，否则"失败"会被误读成"功能坏了"。
+
+### 门禁
+- 构建 Core / App / SelfTest：**0 警告 0 错误**。
+- `SelfTest --phase all`：**386 项 / 失败 0 / 退出码 0**（v1.1.12 为 378 项）。
+- 96 / 144 DPI 截图：清理窗口说明行仍是两行、不裁剪（96 档 x=55 w=710；144 档 x=66 w=992），按钮排布未变。
+- `dist` 已 publish 为 **1.1.13.0**（533,504 B，图标 32x32，dll `B4F3D4A4A4241E7B` / Core `A53FA7403EAB3169`）；**未部署**，等用户授权。
+
 ## [1.1.12] — 2026-12-03
 
 **程序内清理旧备份：勾选后送进回收站，随时能还原，绝不永久删除**

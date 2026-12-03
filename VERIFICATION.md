@@ -732,3 +732,51 @@ v1.1.8 起程序只显示备份占用并「打开备份目录」，删除要用�
 - 本轮**没有真的删除任何真实备份**：SelfTest 用 `FakeRecycler` + `.test-temp` 隔离目录；界面回归只做到「打开清理窗口、看列表与按钮状态」，没点「移入回收站」（避免弹真实回收站确认）。
 - 长路径：`SHFileOperation` 不认 `\\?\` 前缀，所以清理只支持常规绝对路径；备份根若超过 `MAX_PATH` 会由回收站调用返回错误码，程序报错收手，不会改用永久删除。
 
+## 20. v1.1.13 —— 回收站实测保险（2026-12-03）
+
+### 20.1 为什么做这一版
+
+v1.1.12 的清理功能只有一道保底：`SHFileOperation` 返回 0 + 目录消失就当成功。本轮试图做**真实回收站实例验证**（用户要求），过程中实测到一条足以推翻这个假设的证据链。
+
+### 20.2 实测记录（全部只读或沙箱内自建目录）
+
+| 观测 | 结果 |
+|---|---|
+| 真实备份是否受损 | **没有**：`D:\steam\steamapps\common\wallpaper_engine\projects\myprojects\2503271373` 仍是 4 文件 / 11,841 B；41 张备份全在；`git status` 干净 |
+| 用生产 `BackupCleaner.Recycle` 删真实备份 | 返回 `Windows 回收站操作失败（代码 120）`，`AFTER_EXISTS=True`——沙箱拦写 `D:\steam`，不代表真实运行 |
+| 沙箱内删自建目录（D 卷、仓库内） | `ok=True gone=True`，**但回收站里查不到**：D 卷 62 个 `$I`、C 卷 87 个逐一解析，无一条含测试载荷（`IMPORTANT PAYLOAD 12345` / `WG-PAYLOAD-` / `keep-me.txt`），`$R` 实体也没有 |
+| 排除回收站本身故障 | D 卷回收站正常（77 条目，11:34 仍有新增）；5 个卷 `NukeOnDelete=0`、`MaxCapacity` 25894/25164/49741/12047/26466；中英文名、空格、批量删除结果一致 |
+| 排除逻辑 bug | `SelfTest --phase all` 378 项全过 |
+
+**结论**：`SHFileOperation` 返回 0 + 文件消失 **≠** 进了回收站；在无法确认回收站可写时，说"可还原"是不可靠的承诺。主因怀疑是沙箱拦 `$Recycle.Bin` 写入（直接往两卷的回收站目录写文件都是 `EPERM`），但**未证实**——因此不把结论建立在"沙箱特有"这个前提上，而是让程序自己实测。
+
+### 20.3 两处代码改动
+
+| 文件 | 改动 |
+|---|---|
+| `src/WallpaperGuard.Core/NativeMethods.cs:27` | 新增 `SHQueryRecycleBin` P/Invoke 与 `SHQueryRecycleBinInfo { uint cbSize; long i64Size; long i64NumItems; }`；`QueryRecycleBinItems(string volumeRoot)`(31) 返回该卷条目数，失败/异常一律 `null` |
+| `src/WallpaperGuard.Core/BackupCleaner.cs` | `ShellRecycler` 新增 `Func<string,long?> _binProbe`(54) 注入点；`Recycle` 前置校验(72-93) 逐卷查、读不到就一张不删；后置实测(129-140) 条目数未严格增加即判失败；判定抽成纯函数 `VolumesWithoutGrowth`(151) |
+| `src/WallpaperGuard.Core/DashboardText.cs` | `CleanupIntro` 补一句"删除前后都会实测回收站，不确定能还原就一张也不删" |
+
+错误文案（逐字，自检与用户都看这两条）：
+- 前置：`读不到磁盘 {volume} 的回收站，为安全起见没有删除任何备份（如果这张盘关闭了回收站，请在系统设置里打开后重试）。`
+- 后置：`Windows 报告删除成功，但实测磁盘 {…} 的回收站条目没有增加，这些备份可能已被永久删除、无法还原。请立刻检查回收站。`
+
+### 20.4 门禁（2026-12-03 22:20 实测）
+
+| 项 | 值 |
+|---|---|
+| 构建 Core / App / SelfTest | 0 警告 0 错误 |
+| `SelfTest --phase all` | **386 项 / 失败 0 / 退出码 0**（`RunP13` +7：`new ShellRecycler(_ => null)` 时 `!Ok` 且两个临时目录都还在、错误含"回收站"；`VolumesWithoutGrowth` 四条纯函数断言。`RunP8` +1：说明含"实测"） |
+| 清理窗口 96 DPI | 778x587；说明两行 x=55 w=710 未溢出；按钮 `372/466/567/661`；「移入回收站」未勾选时禁用（`.test-temp/v1113-clean-96.png`） |
+| 清理窗口 144 DPI | 1081x802（1.399）；说明两行 x=66 w=992；按钮 `525/656/790/921`（`.test-temp/v1113-clean-144.png`） |
+| 主界面 96/144 | 918x727 / 1277x998，7 按钮同行，「清理」仍在备份目录行（96 档 x=707、144 档 x=979），无布局回归 |
+| 发布 | `dist\WallpaperGuard.exe` **1.1.13.0**、533,504 B、图标 32x32、dll `B4F3D4A4A4241E7B` / Core `A53FA7403EAB3169` |
+| 部署 | **未部署**（等用户授权），安装位仍是 1.1.12.0 |
+
+### 20.5 未做 / 边界
+
+- **仍然没有真实回收站的端到端证据**：本轮改的是"程序自己会实测"，不等于"在用户机器上已验证成功移入回收站"。首次真实清理时若回收站不可用，程序会拒绝删除并给出可读原因——这是安全侧的改进，不是验证结果的替代。
+- 自检里那条"读不到回收站"用例用的是 `new ShellRecycler(_ => null)` + 两个真实临时目录，验证的是**不删**；判定逻辑的其余三种结局走纯函数 `VolumesWithoutGrowth`，不依赖真删。
+- 提交前先跑过一遍被废弃的写法（会真删临时目录的断言），已替换。
+

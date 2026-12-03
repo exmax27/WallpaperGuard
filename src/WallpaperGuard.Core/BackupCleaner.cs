@@ -39,15 +39,58 @@ public interface IRecycler
     RecycleResult Recycle(IReadOnlyList<string> paths);
 }
 
-/// <summary>走 Windows shell 的回收站（SHFileOperationW + FOF_ALLOWUNDO）。</summary>
+/// <summary>
+/// 走 Windows shell 的回收站（SHFileOperationW + FOF_ALLOWUNDO）。
+/// <para>
+/// v1.1.13 起不只是"调用并相信返回值"：删除前先确认目标卷的回收站**可查询**，查不到就一张都不动
+/// （宁可清不掉，也不能在回收站不可用时把文件永久删掉）；删除后再实测回收站条目数有没有真的增加，
+/// 没增加就如实报错，而不是报告成功。这条与"完整性靠实测，不信 bool 返回值"是同一条不变量。
+/// </para>
+/// </summary>
 public sealed class ShellRecycler : IRecycler
 {
     public static ShellRecycler Instance { get; } = new();
+
+    private readonly Func<string, long?> _binProbe;
+
+    public ShellRecycler()
+        : this(NativeMethods.QueryRecycleBinItems)
+    {
+    }
+
+    /// <summary>自检用的测试缝：可以注入假的回收站条目读数（null 表示读不到）。</summary>
+    public ShellRecycler(Func<string, long?> binProbe)
+    {
+        _binProbe = binProbe ?? throw new ArgumentNullException(nameof(binProbe));
+    }
 
     public RecycleResult Recycle(IReadOnlyList<string> paths)
     {
         if (paths.Count == 0)
             return new RecycleResult(true, false, string.Empty);
+
+        // 第一步：动任何文件之前，先确认每个目标卷的回收站读得到。
+        // 读不到（被组策略关掉、卷不支持回收站）时**一个字节都不删**——删除不可逆，不能在
+        // "可能会变成永久删除"的前提下继续。
+        var volumes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            var volume = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(volume))
+                return new RecycleResult(false, false, "无法确定备份所在的磁盘，没有删除任何备份：" + path);
+
+            if (volumes.ContainsKey(volume))
+                continue;
+
+            var items = _binProbe(volume);
+            if (items == null)
+                return new RecycleResult(
+                    false,
+                    false,
+                    $"读不到磁盘 {volume} 的回收站，为安全起见没有删除任何备份（如果这张盘关闭了回收站，请在系统设置里打开后重试）。");
+
+            volumes[volume] = items.Value;
+        }
 
         // SHFileOperation 不认 \\?\ 前缀，也不接受超过 MAX_PATH 的路径；
         // 调用方必须传普通绝对路径，失败也只报错，绝不改成永久删除。
@@ -83,7 +126,41 @@ public sealed class ShellRecycler : IRecycler
         if (code != 0)
             return new RecycleResult(false, false, $"Windows 回收站操作失败（代码 {code}）");
 
+        // 第二步：shell 说成功不算数，实测回收站条目有没有真的变多。
+        // 这一步是 v1.1.13 的保险：实测到过"返回 0、文件消失、回收站却没多条目"的组合，
+        // 那等于永久删除——绝不能在那种情况下对用户说"已移入回收站，可还原"。
+        var notRecycled = VolumesWithoutGrowth(volumes, _binProbe);
+        if (notRecycled.Count > 0)
+        {
+            return new RecycleResult(
+                false,
+                false,
+                $"Windows 报告删除成功，但实测磁盘 {string.Join("、", notRecycled)} 的回收站条目没有增加，" +
+                "这些备份可能已被永久删除、无法还原。请立刻检查回收站。");
+        }
+
         return new RecycleResult(true, false, string.Empty);
+    }
+
+    /// <summary>
+    /// 删除后实测：返回"回收站条目没有真的变多"的卷。
+    /// 抽成纯函数是为了能在自检里验判定逻辑本身，而不必在测试机上真的删东西。
+    /// </summary>
+    /// <param name="before">删除前的每卷条目数。</param>
+    /// <param name="binProbe">读当前条目数；返回 null 表示读不到。</param>
+    public static IReadOnlyList<string> VolumesWithoutGrowth(
+        IReadOnlyDictionary<string, long> before,
+        Func<string, long?> binProbe)
+    {
+        var bad = new List<string>();
+        foreach (var (volume, count) in before)
+        {
+            var after = binProbe(volume);
+            if (after == null || after.Value <= count)
+                bad.Add(volume);
+        }
+
+        return bad;
     }
 }
 

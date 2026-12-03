@@ -305,7 +305,7 @@ public static class DashboardText
 
     /// <summary>清理窗口说明：强调只动备份、只进回收站。</summary>
     public const string CleanupIntro =
-        "这里只处理备份目录里的副本，影子目录与 Steam 创意工坊里的文件都不受影响。删除一律送进 Windows 回收站，随时可以还原。";
+        "这里只处理备份目录里的副本，影子目录与 Steam 创意工坊里的文件都不受影响。删除一律送进 Windows 回收站，可随时还原；删除前后都会实测回收站，不确定能还原就一张也不删。";
 
     /// <summary>列表为空时的提示。</summary>
     public const string CleanupEmpty = "备份目录里还没有可清理的备份";

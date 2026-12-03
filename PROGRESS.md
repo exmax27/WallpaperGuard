@@ -1,11 +1,13 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-03 21:50（v1.1.12 已部署到 `D:\WallpaperGuard\app`，PID 36132，日志 WARN/ERROR 0；旧版备份 `app.bak-v1111`）
+> 最后更新：2026-12-03 22:20（v1.1.13 已 publish 到 `dist`，**未部署**；安装位仍是 v1.1.12.0 / PID 37836）
 
 ## 1. 一句话状态
 
-**v1.1.12 已完成并 publish（2026-12-03 21:38）**：新增**程序内清理旧备份**——主界面「备份目录」行多一个「清理」按钮、托盘菜单多一项「清理旧备份…」，打开同一个清理窗口：按修改时间倒序列出备份根下每个以作品 id 命名的目录（文件数 / 占用 / 最后修改），勾选后「移入回收站」（二次确认，默认按钮是「否」）。删除**只走 `SHFileOperationW` + `FOF_ALLOWUNDO`**，一律进 Windows 回收站、随时可还原；**绝不降级为永久删除**——无论回收站调用失败还是路径校验不过，都只报错、一个字节不删。路径三重校验（`Directory.Exists` + 目录名 == id + 父目录 == 备份根）挡住误删。构建 0 警告 0 错误，**378 项自检全通过**（v1.1.11 为 333 项，新增 `RunP13` 45 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.12.0**（533,504 B，图标 32x32）；**已提交 `f5158af`**（16 文件 / +1272 −38）；**21:48 已部署到安装位**（用户 m00687「部署」授权，旧版 1.1.11.0 整份备份为 `app.bak-v1111`，重启 PID 36132，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**）。
+**v1.1.13 已 publish、未部署（2026-12-03 22:20）**：给清理旧备份加了**双层实测保险**——删除前先用 `SHQueryRecycleBin` 确认目标卷的回收站可查，读不到就**一张都不删**；删除后再查一次，条目数没严格增加就判失败并如实告知"可能已被永久删除、请立刻检查回收站"。起因是沙箱内实测到"`SHFileOperation` 返回 0、目录消失，但回收站里查不到痕迹"的组合，证明只信返回值不能对用户承诺"可还原"。构建 0 警告 0 错误，**386 项自检全通过**（v1.1.12 为 378 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.13.0**（533,504 B，dll `B4F3D4A4A4241E7B` / Core `A53FA7403EAB3169`）。**尚未部署**（等用户授权），安装位仍是 v1.1.12.0 / PID 37836。
+
+**上一版（v1.1.12）已完成并部署（2026-12-03 21:48）**：新增**程序内清理旧备份**——主界面「备份目录」行多一个「清理」按钮、托盘菜单多一项「清理旧备份…」，打开同一个清理窗口：按修改时间倒序列出备份根下每个以作品 id 命名的目录（文件数 / 占用 / 最后修改），勾选后「移入回收站」（二次确认，默认按钮是「否」）。删除**只走 `SHFileOperationW` + `FOF_ALLOWUNDO`**，一律进 Windows 回收站、随时可还原；**绝不降级为永久删除**——无论回收站调用失败还是路径校验不过，都只报错、一个字节不删。路径三重校验（`Directory.Exists` + 目录名 == id + 父目录 == 备份根）挡住误删。构建 0 警告 0 错误，**378 项自检全通过**（v1.1.11 为 333 项，新增 `RunP13` 45 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.12.0**（533,504 B，图标 32x32）；**已提交 `f5158af`**（16 文件 / +1272 −38）；**21:48 已部署到安装位**（用户 m00687「部署」授权，旧版 1.1.11.0 整份备份为 `app.bak-v1111`，重启 PID 36132，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**）。
 
 **上一版（v1.1.11）回顾**：备份**跨卷复制前**按实测字节数预检目标卷剩余空间（复制后必须仍留 2 GB），不足就返回 `BackupOutcome.NotEnoughSpace`、**影子原样保留、一个字节都不写**，界面/托盘/气泡同时报出来；新增**影子体检**——把 `index.json` 记的文件数与字节数跟目录实测值对一遍，得出「与索引不符 / 目录缺失 / 索引无记录」，挂在「已保护壁纸」卡片的详情行上（正常时不占行）。主界面为空间不足提供**琥珀色告警条**（与红色错误条共用同一格）。构建 0 警告 0 错误，**333 项自检全通过**（v1.1.10 为 280 项，新增 `RunP12` 53 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.11.0**（533,504 B，图标 32x32）；**20:52 已部署到安装位**（旧版 1.1.10.0 整份备份为 `app.bak-v1110`，重启 PID 18012，日志 `20:51:59` 走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色（运行中）」，WARN/ERROR **0**）。
 
@@ -17,10 +19,10 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.12**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.12.0**（533,504 B，2026-12-03 21:38 publish；ProductVersion `1.1.12+815a4755…`） |
-| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`7FC9F88FE4E7EDF2`**、`WallpaperGuard.Core.dll` **`62CE11C16C9C6A7B`**（v1.1.12 产物）；v1.1.11 为 `2322003689A076E2` / `FE8A1CAE6D553A7E` |
-| 提交 | **HEAD `f5158af`**（2026-12-03 21:43 `feat(v1.1.12): 程序内清理旧备份（只进回收站）`，16 文件 / +1272 −38；上一版 `815a475`） |
+| 版本 | **v1.1.13**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish，**未部署**） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.13.0**（533,504 B，2026-12-03 22:20 publish；ProductVersion `1.1.13+124618b9…`） |
+| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`B4F3D4A4A4241E7B`**、`WallpaperGuard.Core.dll` **`A53FA7403EAB3169`**（v1.1.13 产物）；v1.1.12 为 `7FC9F88FE4E7EDF2` / `62CE11C16C9C6A7B` |
+| 提交 | **HEAD `124618b`**（`docs: 同步 PRD 与 HANDOFF 中的清理入口描述`）；v1.1.13 的改动**尚未提交** |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
 | **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.12.0**，2026-12-03 21:48 部署、运行中 PID 36132；旧版 `app.bak-v1111` 保留 1.1.11.0） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
@@ -28,10 +30,17 @@
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
 | 日志 | `%APPDATA%\WallpaperGuard\logs\guard-yyyyMMdd.log` |
 
-## 3. 门禁现状（最近一次实测，2026-12-03 v1.1.12 发布轮）
+## 3. 门禁现状（最近一次实测，2026-12-03 v1.1.13 发布轮）
 
 | 门禁 | 结果 |
 |---|---|
+| 构建（Core + App + SelfTest，v1.1.13） | 0 警告 0 错误（2026-12-03 22:20 实测） |
+| 自检 `--phase all`（v1.1.13） | **386 项 / 失败 0 / 退出码 0**（v1.1.12 为 378 项：`RunP13` 加 7 项——回收站读不到时一张不删且报错含「回收站」，`VolumesWithoutGrowth` 四条纯函数断言（增加→通过 / 只点名没增加的卷 / 变少算失败 / 读不到算失败）；`RunP8` 加 1 项——清理说明含「实测」） |
+| 清理窗口 96 DPI（v1.1.13） | 外框 **778x587**；说明行两行完整（x=55 w=710，新增"删除前后都会实测回收站"未溢出），按钮 `全选 372 / 刷新列表 466 / 取消 567 / 移入回收站 661`，未勾选时「移入回收站」禁用（`.test-temp/v1113-clean-96.png`） |
+| 清理窗口 144 DPI（v1.1.13） | 外框 **1081x802**（系数 1.399）；说明行两行（x=66 w=992），按钮 `525 / 656 / 790 / 921`，同步放大无裁剪（`.test-temp/v1113-clean-144.png`） |
+| 主界面 96/144 DPI（v1.1.13） | 外框 918x727 / 1277x998；7 按钮同行未变，「清理」仍在备份目录行 x=707（144 档 x=979），布局无回归 |
+| 发布（v1.1.13） | **已完成**（2026-12-03 22:20）：`dist\WallpaperGuard.exe` FileVersion **1.1.13.0**、533,504 B、`ExtractAssociatedIcon` 32x32；dll `B4F3D4A4A4241E7B` / Core `A53FA7403EAB3169` |
+| 部署（v1.1.13） | **未做**（等用户授权）；安装位仍是 1.1.12.0，PID 37836 |
 | 构建（Core + App + SelfTest，v1.1.12） | 0 警告 0 错误（2026-12-03 实测） |
 | 自检 `--phase all`（v1.1.12） | **378 项 / 失败 0 / 退出码 0**（v1.1.11 为 333 项：新增 `RunP13` 45 项——清理窗口 9 条文案、`CleanupResultText` 四种结局（成功 / 部分失败 / 取消 / 演练）、`BackupCleaner.List` 只认数字目录并按修改时间倒序、`Recycle` 的 dryRun / Skipped / 回收站失败原样保留、`GuardEngine.ListBackups` 与 `CleanupBackupsAsync` 端到端、清理后 `BackupUsage.Items` 归零） |
 | 主界面 96 DPI（v1.1.12） | 外框 **918x727**；操作栏仍是 7 个按钮同一行（x 55…**739**，未加第 8 个）；「备份目录」行新增次级按钮「清理」x=707 w=84，与「打开」x=799 同行不换行，路径文本仍单行省略（`.test-temp/v1112-main-96.png`） |
@@ -76,7 +85,7 @@
 | 托盘三态 | 绿 `(94,231,137)→(9,194,97)`、灰 `(148,155,165)`、黑 `(0,0,0)`（本轮未改） |
 | 部署 | **已覆盖安装位**（用户 m01300「部署」授权，脚本 `.test-temp/deploy-v118.ps1`）：安装位现为 **1.1.8.0**（exe `88EECF8E8EDF74FC` / dll `0AA485C93AAE28D4`），部署时 PID **25208**，启动日志 155 行、WARN/ERROR **0**；旧版备份 `app.bak-v117` |
 | 12-03 蓝线排查回滚后复测 | 构建 0 警告 0 错误；`--phase all` **229 项 / 0 失败 / 退出码 0**；`grep -rn "WG_DEBUG" src/` 无命中、`git diff` 为空（记录于 `CHANGELOG.md` 的 `## [未发布] — 2026-12-03`；本轮只做文档同步，未重跑） |
-| 安装位进程 | **正在运行 v1.1.12.0**（PID 36132，2026-12-03 21:48 部署后以 `--minimized` 启动，托盘常驻） |
+| 安装位进程 | **正在运行 v1.1.12.0**（PID 37836，2026-12-03 22:20 截图脚本跑完后以 `--minimized` 重启；v1.1.13 尚未部署） |
 
 ## 4. 快速定位表（想改 X → 去哪）
 
@@ -89,7 +98,7 @@
 | 改磁盘余量预警 | `src/WallpaperGuard.Core/DiskSpace.cs`（`DiskSpaceLevel` 6、`record DiskSpace` 13、`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`Level` 29、`HasRoom` 39、`RootOf` 54、`Check` 76）；预检落点 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入，便于自检）；`BackupOutcome.NotEnoughSpace`；下发 `GuardEngine`（`RefreshEnvironment` 1016、`GuardStatus.Disk` 15）；界面 `DashboardForm.UpdateStatus` 的备份目录行标题 + 琥珀告警条 `ApplyBannerPalette` 678，托盘 `TrayContext.RefreshDiskItem` 143；文案 `DashboardText.DiskSummary/DiskDetail/DiskWarning` 244 起 |
 | 改影子健康检查 | `src/WallpaperGuard.Core/ShadowStore.cs` 的 `record ShadowHealth` 31 与 `InspectHealth` 304（先按索引查 missing/mismatched，再按磁盘查 untracked，只读不修）；刷新点 `GuardEngine.RefreshEnvironment` 1016（对账时含体检，每次备份只刷容量+磁盘）；展示在「已保护壁纸」卡片详情行（`DashboardForm` 字段 32-34、写入 629-640）；文案 `DashboardText.ShadowHealthSummary/ShadowHealthDetail` 282 起 |
 | 改备份容量统计 | `src/WallpaperGuard.Core/BackupInventory.cs`（`record BackupInventory` 7、`Empty` 14、`Scan` 21；只认作品 id 子目录、跳过 `.copying-*`）；扫描触发点 `GuardEngine.cs`（`_backupUsage` 131、对账尾部 584、备份成功后 682、`GuardStatus.BackupUsage` 14 与下发 1024）；目录计量 `ShadowStore.MeasureTree` 269（`MeasureDirectory` 266 委托给它）；文案 `DashboardText.BackupUsage` 115 / `BackupUsageDetail` 126 |
-| 改清理旧备份（回收站） | `src/WallpaperGuard.Core/BackupCleaner.cs`（`BackupItem` 7、`CleanupResult` 13、`RecycleResult` 31、`IRecycler` 37、`ShellRecycler` 43（`SHFileOperationW` + `FOF_ALLOWUNDO`，绝不永久删）、`BackupCleaner.List` 98（只认作品 id 子目录、按修改时间倒序）、`BackupCleaner.Recycle` 152（三重路径校验 + dryRun + 回收站后逐目录实测））；壳层 `GuardEngine.ListBackups` 377 / `CleanupBackupsAsync` 384（抢 `_reconcileGate`，未完不删）；`NativeMethods.SHFileOperation`；窗口 `src/WallpaperGuard.App/CleanupForm.cs`（`BuildLayout` 46、`LoadItems` 230、`UpdateSummary` 276、`Changed` 41、`Result` 44）；入口 `DashboardForm.OpenCleanup` 784 与「备份目录」行的「清理」按钮（474-475），`TrayContext.CleanupRequested` 32 / 菜单 64，接线 `Program.cs:61`；文案 `DashboardText` 295-400（`CleanupSummary` 347、`CleanupSelection` 356、`CleanupConfirm` 365、`CleanupResultText` 377） |
+| 改清理旧备份（回收站） | `src/WallpaperGuard.Core/BackupCleaner.cs`（`BackupItem` 7、`CleanupResult` 13、`RecycleResult` 31、`IRecycler` 37、`ShellRecycler` 50（`_binProbe` 54、前置校验 72-93、`SHFileOperationW` + `FOF_ALLOWUNDO`、后置实测 129-140、`VolumesWithoutGrowth` 151，绝不永久删）、`NativeMethods.QueryRecycleBinItems`、`BackupCleaner.List` 98（只认作品 id 子目录、按修改时间倒序）、`BackupCleaner.Recycle` 152（三重路径校验 + dryRun + 回收站后逐目录实测））；壳层 `GuardEngine.ListBackups` 377 / `CleanupBackupsAsync` 384（抢 `_reconcileGate`，未完不删）；`NativeMethods.SHFileOperation`；窗口 `src/WallpaperGuard.App/CleanupForm.cs`（`BuildLayout` 46、`LoadItems` 230、`UpdateSummary` 276、`Changed` 41、`Result` 44）；入口 `DashboardForm.OpenCleanup` 784 与「备份目录」行的「清理」按钮（474-475），`TrayContext.CleanupRequested` 32 / 菜单 64，接线 `Program.cs:61`；文案 `DashboardText` 295-400（`CleanupSummary` 347、`CleanupSelection` 356、`CleanupConfirm` 365、`CleanupResultText` 377） |
 | 改暂停监控状态机 | `src/WallpaperGuard.Core/GuardEngine.cs`（`IsPaused` 167、`PauseUntilUtc` 177、`Pause` 187、`Resume` 206、`RemainingPause` 223、`EndPauseAsync` 241、`PollOnceAsync` 369、`ProcessPendingUpdatesAsync` 455）；文案 `DashboardText.cs`（`RemainingText` 78、`PauseStatus` 95、`PauseMenuText` 106） |
 | 改备份详情文案（触发/成功失败） | `src/WallpaperGuard.Core/DashboardText.cs`（`BackupTrigger` 45、`BackupStatusWord` 70、`BackupDetailText` 74） |
 | 改日志解析 | `src/WallpaperGuard.Core/WorkshopLog.cs`（5 类事件；`LastRemovalEvent` 72 记录每张壁纸最近一条删除事件与行号） |
@@ -106,6 +115,7 @@
 | 改“打开目录/文件”行为 | `src/WallpaperGuard.App/ShellLauncher.cs` |
 | 改通知气泡 | `src/WallpaperGuard.App/WinNotifier.cs`（`UiText.Truncate` 也在里面，46 行起） |
 | 换图标 | `assets/icon-src.png`、`assets/tray-src.png` → 跑 `tools/IconPack` → 构建 → 发布 |
+| 改清理的回收站实测保险 | `src/WallpaperGuard.Core/NativeMethods.cs`（`SHQueryRecycleBin` 27、`QueryRecycleBinItems` 31、`SHQueryRecycleBinInfo` 结构）+ `src/WallpaperGuard.Core/BackupCleaner.cs` 的 `ShellRecycler`（`_binProbe` 54 可注入 / 前置校验 72 / 后置实测 129 / `VolumesWithoutGrowth` 151）；文案 `DashboardText.CleanupIntro`；自检 `RunP13` 的 `new ShellRecycler(_ => null)` 与四条纯函数断言 |
 | 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 153（含 `Clone` 深拷贝 4 项）/ `RunP1` 208 / `RunP2` 256 / `RunP3` 372 / `RunP4` 435（含备份容量 7 项）/ `RunP4Events` 556 / `RunP5` 633 / `RunP10` 680（暂停监控）/ `RunP8` 771（含容量文案 5 项）/ `RunP9` 858 / `RunP11` 917（首次运行引导 + 路径设置文案）/ `RunP12` 1051（磁盘余量与影子体检）/ `RunP13` 1171（清理旧备份：文案、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端），夹具 `FakeRecycler` 1299） |
 
 ## 5. 已完成（能力清单）
@@ -124,7 +134,7 @@
 - **路径设置入口**（v1.1.10）：向导改成双模式，主界面操作栏第 7 个按钮「路径设置」与托盘菜单「路径设置…」都能在**运行中**重新打开它；改动落在 `AppConfig.Clone()` 副本（`IgnoreItemIds` 独立，不污染正在跑的 `GuardEngine`），保存只写 `config.json`，界面与日志都提示「重启 WallpaperGuard 后生效」，**故意不做进程内热重载**——影子/备份必须按新路径重新对账，热切会把旧影子的 `index.json` 与新根目录混在一起。
 - **磁盘空间预警**（v1.1.11）：`DiskSpaceProbe` 读目标卷剩余空间（读不到就返回 null，不阻断）；`ShadowStore.Backup` 在**跨卷复制前**按实测字节数预检，复制后必须仍留 2 GB，否则返回 `NotEnoughSpace` 并**原样保留影子**；同卷 `Directory.Move` 不预检（本就不额外占空间）。主界面备份目录行在空间不足时标题追加「· 空间不足」，悬停给 `D:\ 剩余 / 共 / 已用%`；告警条有错误时红、否则琥珀（「只剩 8 GB…」/「新的备份会被拦下」）；托盘菜单多一行 `备份盘：` 只读项，空间不足直接写在文本里。
 - **影子健康检查**（v1.1.11）：`ShadowStore.InspectHealth` 先按 `index.json` 逐条实测（目录没了→缺失，文件数/字节数不等→与索引不符），再按磁盘反查索引外的目录（→索引无记录）；只读，不修不删。对账结束时跑一次并写 WARN 日志，结果显示在「已保护壁纸」卡片详情行（正常时收起不占行，异常时红字），ToolTip 给四类计数。
-- **程序内清理旧备份**（v1.1.12）：`BackupCleaner.List` 按修改时间倒序列出备份根下每个以作品 id 命名的目录（文件数 / 占用 / 最后修改），`BackupCleaner.Recycle` 把它们**移入 Windows 回收站**（`SHFileOperationW` + `FOF_ALLOWUNDO`，带 `FOF_NOCONFIRMATION`/`FOF_NOERRORUI`/`FOF_SILENT`），随时可从回收站还原；**任何情况下不降级为永久删除**。删除前逐个做三重校验（目录存在 + 目录名就是 id + 父目录就是备份根）+ 拒绝重解析点，不通过只记 `Skipped`；回收站返回后仍逐目录 `Directory.Exists` 实测，还在盘上的算失败。入口：主界面「备份目录」行的次级按钮「清理」与托盘菜单「清理旧备份…」，共用 `CleanupForm`（多选列表 + 二次确认，默认按钮「否」），清理与对账抢同一个 `_reconcileGate`，做完立刻刷新备份容量。`config.json` 的 `DryRun` 打开时只演练不删。
+- **程序内清理旧备份**（v1.1.12）：`BackupCleaner.List` 按修改时间倒序列出备份根下每个以作品 id 命名的目录（文件数 / 占用 / 最后修改），`BackupCleaner.Recycle` 把它们**移入 Windows 回收站**（`SHFileOperationW` + `FOF_ALLOWUNDO`，带 `FOF_NOCONFIRMATION`/`FOF_NOERRORUI`/`FOF_SILENT`），随时可从回收站还原；**任何情况下不降级为永久删除**。删除前逐个做三重校验（目录存在 + 目录名就是 id + 父目录就是备份根）+ 拒绝重解析点，不通过只记 `Skipped`；回收站返回后仍逐目录 `Directory.Exists` 实测，还在盘上的算失败。**v1.1.13 又加了两道实测闸**：删除前逐卷 `SHQueryRecycleBin`，读不到就一张都不删；删除后条目数没严格增加就判失败并提示"可能已被永久删除"。入口：主界面「备份目录」行的次级按钮「清理」与托盘菜单「清理旧备份…」，共用 `CleanupForm`（多选列表 + 二次确认，默认按钮「否」），清理与对账抢同一个 `_reconcileGate`，做完立刻刷新备份容量。`config.json` 的 `DryRun` 打开时只演练不删。
 - 图标：用户原图直出（蓝色光泽盾牌 = 应用/标题栏/exe；黑色线稿盾牌剪影 = 托盘，按状态绿/灰/黑）。
 
 ## 6. 已知边界（是设计，不是 bug，别误修）
@@ -135,7 +145,7 @@
 - **暂停不落盘**（v1.1.7）：暂停状态只在内存里，退出程序即恢复监控（刻意设计，避免“以为在监控其实没监控”）；系统休眠期间到点也会在下次轮询时判定为到点并恢复。
 - **备份详情只占一行**（v1.1.6）：卡片内是单行 + `AutoEllipsis`，路径很长时界面会省略中段，完整文案在 ToolTip 与气泡里；改成两行会挤掉说明文字，未做。
 - **备份容量是按需全量扫描**（v1.1.8）：`BackupInventory.Scan` 每次都对备份根做一次目录遍历（复用 `ShadowStore.MeasureTree`，跳过重解析点），备份目录很大时对账会多花一点时间；不做缓存与增量，因为备份目录平时是静态的、扫描次数很低。
-- **清理只进回收站、且只认备份根下的作品 id 目录**（v1.1.12）：`BackupCleaner.Recycle` 只接受备份根的直接子目录、目录名必须能被 `uint.TryParse` 且与传入 id 完全一致，重解析点一律跳过；真正删除交给 `SHFileOperationW` + `FOF_ALLOWUNDO`，**回收站调用失败就报错收手，绝不退回 `Directory.Delete`**（数据安全 > 整洁）。程序也不碰影子目录与工坊内容——那是唯一的原件线索。
+- **清理只进回收站、且只认备份根下的作品 id 目录**（v1.1.12）：`BackupCleaner.Recycle` 只接受备份根的直接子目录、目录名必须能被 `uint.TryParse` 且与传入 id 完全一致，重解析点一律跳过；真正删除交给 `SHFileOperationW` + `FOF_ALLOWUNDO`，**回收站调用失败就报错收手，绝不退回 `Directory.Delete`**（数据安全 > 整洁）。程序也不碰影子目录与工坊内容——那是唯一的原件线索。**v1.1.13 补**：`SHFileOperation` 返回 0 + 文件消失**不等于**进了回收站（沙箱内实测过），所以删除前后都查 `SHQueryRecycleBin` 的条目数，任何一端不确定就不删或如实报失败。
 - **首次运行引导只覆盖三项**（v1.1.9）：Steam 根目录 / 影子目录 / 备份目录。`AppId`、`PollSeconds`、`AutoStart`、`Notify`、`DryRun`、`IgnoreItemIds` 等仍只走 `config.json`；刻意不做通用配置编辑器（见 `PRD.md` 第 3 节）。
 - **引导只在缺配置时自动出现**：配置已存在就不弹（改路径可在主界面点「路径设置」、托盘「路径设置…」或命令行 `--setup`）。这是为了避免老用户升级后被拦一次；代价是“装完先手建 config”的老流程仍不弹。
 - **路径设置改完要重启才生效**（v1.1.10）：不热重载正在运行的 `GuardEngine`，因为影子根/备份根一换，旧 `index.json` 与新目录就是两套状态；程序只写配置并提示重启。
