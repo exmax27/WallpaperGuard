@@ -559,6 +559,39 @@ internal static class Program
             {
                 Cleanup(dryRoot);
             }
+
+            // 影子缺失（TOCTOU 兜底）：影子在 Backup 之前消失。用零填充目录名确定性触发——
+            // 目录 "000999" 能过 uint.TryParse 被当成 999，但 ShadowItemPath(999) 是 "999"，于是 Backup 返回 ShadowMissing。
+            var missRoot = NewTemp();
+            try
+            {
+                var missSteam = Path.Combine(missRoot, "steam");
+                Directory.CreateDirectory(missSteam);
+                WriteAcf(missSteam, new uint[] { 111 });
+                CreateContent(missSteam, 111);
+                var missConfig = new AppConfig
+                {
+                    SteamPath = missSteam,
+                    ShadowRoot = Path.Combine(missRoot, "shadow"),
+                    BackupRoot = Path.Combine(missRoot, "backup")
+                };
+                Directory.CreateDirectory(Path.Combine(missConfig.ShadowRoot, "000999"));
+
+                var missNotifier = new TestNotifier();
+                var missEngine = new GuardEngine(missConfig, new Logger(Path.Combine(missRoot, "logs")), missNotifier, Path.Combine(missRoot, "state.json"));
+                var missSummary = missEngine.ReconcileAsync().GetAwaiter().GetResult();
+
+                Equal(1, missSummary.Failed, "影子缺失计入失败");
+                Equal(0, missSummary.Backups, "影子缺失不产生备份");
+                Check(!Directory.Exists(Path.Combine(missConfig.BackupRoot, "999")), "影子缺失不写备份目录");
+                Check(missNotifier.Messages.Any(m => m.StartsWith("Warning: 影子缺失，无法备份") && m.Contains("999")), "影子缺失有气泡提醒 999");
+                Check(missEngine.Status.LastBackupDetail is { Success: false, ItemId: 999 }, "状态记录影子缺失详情");
+                Check((missEngine.Status.LastError ?? "").Contains("影子缺失：999"), "状态错误行指向 999");
+            }
+            finally
+            {
+                Cleanup(missRoot);
+            }
         }
         finally
         {

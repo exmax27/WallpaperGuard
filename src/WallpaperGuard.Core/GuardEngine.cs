@@ -778,6 +778,8 @@ public sealed class GuardEngine
                     _logPath);
                 UpdateStatus("监控中", error: $"影子缺失：{id}", detail: missing);
                 _log.Warn($"备份失败：{id} 的影子不存在，无法备份（{DashboardText.BackupTrigger(missing)}）。");
+                Notify(NotificationLevel.Warning, "影子缺失，无法备份",
+                    $"{id} 的影子已丢失，无法备份（{DashboardText.BackupTrigger(missing)}）。请检查影子目录。");
                 break;
 
             case BackupOutcome.NotEnoughSpace:

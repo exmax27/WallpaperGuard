@@ -3,6 +3,27 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.16] — 2026-12-04
+
+**补上唯一一处「备份失败却不吭声」的分支：影子缺失现在也弹气泡**
+
+### 修改
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`BackupShadowLocked` 的 `BackupOutcome.ShadowMissing` 分支（原 768-783 行）在 `UpdateStatus(`"监控中", error: $"...", detail: missing)`(779) 与 `_log.Warn`(780) 之后补一条通知——`Notify(NotificationLevel.Warning, "影子缺失，无法备份", $"`{`id` 的影子已丢失，无法备份（`{DashboardText.BackupTrigger(missing)}`）。请检查影子目录。")`(781-782)。
+- `tests/WallpaperGuard.SelfTest/Program.cs`：`RunP4` 尾部（`RunP4Events()` 之前）新增子场景「影子缺失（TOCTOU 兜底）」，6 项断言。**基线 415 → 421**。
+
+### 为什么
+- **五条备份结局里只漏了这一条**：成功 / 目标已存在（完整或不完整）/ 空间不足 / 备份失败都会弹气泡，唯独 `ShadowMissing` 只把错误写进状态行和日志。用户不看主界面时，这张壁纸的最后一个副本已经没了却毫无提示——而这恰恰最需要提醒：影子是唯一原件线索，`Backup` 返回 `ShadowMissing` 意味着连它也丢了。
+- **用 `Warning` 而不是 `Error`**：该分支是 TOCTOU 兜底（调用前已 `HasShadow` 判定、且在作品级锁内），命中说明有人在程序之外动了影子目录，不等于程序故障；配色与「目标已存在，未覆盖」一致，不抢错误条语义。
+- **文案带触发事件**：沿用 `DashboardText.BackupTrigger(missing)`，气泡里直接能看到「触发：下架/未知删除 21:10:01 · workshop_log.txt:3」，与「壁纸已备份」同一口径，事后可对着工坊日志核对。
+
+### 门禁
+- 构建 `src/WallpaperGuard.App/WallpaperGuard.App.csproj` 与 `tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj`：**0 警告 0 错误**。
+- `SelfTest --phase all`：**421 项 / 失败 0 / 退出码 0**（v1.1.15 为 415 项）。
+- `dist` 已 publish 为 **1.1.16.0**（533,504 B，`ExtractAssociatedIcon` 32x32，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`）。**未部署**——本轮用户只授权改代码与跑自检。
+- **测试怎么确定性触发**：正常流程里这条分支几乎不可达（前置 `HasShadow` + 作品级锁），所以让它「可达」而不是加钩子——在影子根下建一个名为 `000999` 的目录：`ShadowIds()` 用 `uint.TryParse(目录名)` 解析出 999，而 `ShadowItemPath(999)` 指向 `999` 目录（不存在），于是 `_shadows.Backup(999, …)` 稳定返回 `ShadowMissing`。没有引入 `InternalsVisibleTo`、反射或 Core 侧可测性钩子。
+- 断言覆盖：`Failed == 1`、`Backups == 0`、备份目录不出现 999、通知以 `Warning: 影子缺失，无法备份` 开头且含 999、`LastBackupDetail` 是 999 的失败详情、`LastError` 含「影子缺失：999」。
+- 只改通知调用与断言，**未动 UI**，因此不跑 96/144 截图。
+
 ## [1.1.15] — 2026-12-04
 
 **换台电脑也能直接跑：路径失效时自动弹修复向导、配置/状态/日志可随 exe 走（便携）、向导列出所有 Steam 库**

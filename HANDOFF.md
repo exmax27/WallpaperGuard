@@ -1,8 +1,8 @@
-# WallpaperGuard 交接说明（v1.1.15）
+# WallpaperGuard 交接说明（v1.1.16）
 
-日期：2026-12-04 20:43（**v1.1.15 已构建、自检 415 项 / 0 失败、96/144 两档向导截图、publish、已部署到安装位并完成部署后界面复核**；v1.1.14 的黑底修复、托盘放大与清理窗口 GUI 端到端验证见第 1 节与 `VERIFICATION.md` 第 21/22 节）
+日期：2026-12-04 21:22（**v1.1.16 已构建、自检 421 项 / 0 失败、publish 为 1.1.16.0，未部署**；v1.1.15 的自愈/便携/多库、96/144 两档向导截图与部署后界面复核见第 1 节与 `VERIFICATION.md` 第 23 节，v1.1.14 的黑底修复与清理窗口 GUI 端到端见第 21/22 节）
 工作区：`D:\Work place\DSH\wallpaper`（分支 `master`，工作区干净）
-状态：**`dist` 与安装位 `D:\WallpaperGuard\app` 都是 v1.1.15.0**（dist 20:27 publish，533,504 B，dll `B512C0C66D123052` / Core `4A3DDA769E83E92C`，图标 32x32；安装位 20:36 覆盖，旧版 1.1.14.0 已整份备份为 `D:\WallpaperGuard\app.bak-v1114`）。安装位**当前正在运行**（托盘常驻，日志 WARN/ERROR 0；PID 每次重启都变，以进程 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准——部署后为 **33356**）。
+状态：**`dist` 已是 v1.1.16.0，安装位 `D:\WallpaperGuard\app` 仍是 v1.1.15.0（v1.1.16 未部署）**（dist 21:15 publish，533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32；安装位 20:36 覆盖为 1.1.15.0，旧版 1.1.14.0 已整份备份为 `D:\WallpaperGuard\app.bak-v1114`）。安装位**当前正在运行 v1.1.15.0**（托盘常驻，日志 WARN/ERROR 0；PID 每次重启都变，以进程 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准——部署后为 **33356**）。**覆盖安装位需要用户在聊天里说「部署」**（选项卡片不算授权）。
 
 > 本文件是**当前状态快照 + 历史部署记录**。接手规矩以 `AGENTS.md` 为准、实时进度以 `PROGRESS.md` 为准；本文件回答"这东西现在是什么样、以前怎么演进、下次升级怎么走"。
 
@@ -22,6 +22,7 @@
 - **回收站双层实测保险（v1.1.13）**：删除**前**逐卷 `SHQueryRecycleBin`，读不到回收站就一张都不删；删除**后**再查条目数，没严格增加就判失败并提示"可能已被永久删除"。理由见 `VERIFICATION.md` 第 20 节——实测到过 `SHFileOperation` 返回 0、目录消失、回收站却没多条目。
 - **按钮黑底修复 + 托盘图标放大（v1.1.14）**：圆角控件（`RoundedPanel`/`RoundedButton`/`StatusPill`/`GlyphBadge`/`PathRow`）原来只填圆角路径**内部**，外侧那圈靠系统擦除，首次显示或从托盘重新 `Show` 时未绘制即纯黑——已改为 `UiTheme.FillBackdrop`（父色 `A != 255` 时退回实色 fallback）在 `OnPaintBackground` 与 `OnPaint` 开头整块铺底，并在 `DashboardForm.RepaintAll()` 整窗 `Invalidate(true)`。托盘图标改为墨迹紧裁 `Crop(tray, 0)` + `fill=1.0` + 小尺寸补 alpha，20px 帧墨迹 15x20（旧 15x19）、meanAlpha 161→185，真实托盘实测 16x20 与邻居一致。
 - **换机自愈 + 便携数据目录 + 多库展示（v1.1.15）**：①`Program.RunRepairIfNeeded`(170) 在 `LoadOrCreateAt` 之后、`Validate` 之前用 `SetupProbe.Inspect` 体检三条路径，不成立就 `logger.Warn("配置路径不可用：…")`、用 `DetectSteamPath` + `Suggest*` 覆盖 `config.Clone()` 副本、弹 `SetupWizardForm` 的 `WizardMode.Repair`（标题「WallpaperGuard 路径修复」、说明行 `DashboardText.RepairReason` 逐条点名），保存后重读配置再启动保护；`--no-wizard`/`--smoke-ms` 跳过，`--dpi-override` 不跳。②`--data-dir <path>` / `--portable` 把配置、状态、日志一起搬走（`AppConfig.UseDataDir`(40)，`DataDir`(29)/`ConfigPath`(34) 随之变化），`StartupManager.BuildCommand`(42/48) 把 `--data-dir` 写进 HKCU Run。③向导多一行「检测到的 Steam 库：…（N 张壁纸 · 可建影子 / 不在影子目录所在卷，建不了影子）」，由 `SetupProbe.ListLibraries`(68) 提供，多库且建不了影子时整行标红。**只展示、不改「影子必须同卷」这条不变量**。
+- **「影子缺失」也会弹气泡（v1.1.16）**：`GuardEngine.BackupShadowLocked` 的 `BackupOutcome.ShadowMissing` 分支（原 768-783 行）此前只 `UpdateStatus("监控中", error: $"影子缺失：{id}", …)` + `_log.Warn`，是五条备份结局里唯一不弹气泡的一条。现在补 `Notify(NotificationLevel.Warning, "影子缺失，无法备份", $"{id} 的影子已丢失，无法备份（{DashboardText.BackupTrigger(missing)}）。请检查影子目录。")`(781-782)。用 Warning 而不是 Error：该分支是 TOCTOU 兜底（调用前 `HasShadow` 判过、且在作品级锁内），命中说明有人在程序外动了影子目录，不等于程序故障。Core 的通知只有一个出口 `GuardEngine.Notify`(1149)，先判 `_config.Notify`(1151)，气泡标题/正文再被 `UiText.Truncate` 截到 63/255 字符。
 - **清理成功路径的 GUI 端到端验证（2026-12-04 19:30 补完，代码零改动）**：真实库的清理功能此前只在底层 Win32 与自检注入路径上验过；本轮用隔离数据（3 个假备份，1.51 KB）在 `%TEMP%\wg-gui115` 与 `D:\WallpaperGuard\probe`（**与真实备份同卷 D:**）两轮跑通完整流程——点「清理」→ 968x722、ROWS=3 → 「全选」后状态行「共 3 张 · 1.51 KB｜已选 3 张 · 1.51 KB」→ 确认框 568x222（默认「否」）→ 点「是」→ **回收站 15 → 18 条、备份目录清空、结果行「已把 3 张备份（1.51 KB）移入回收站。」**；随后用 `Shell.Application` 的 `Verbs()` 含「还原」项 `DoIt()` 全部还原，文件数/字节与删除前逐项相同。真实安装位只做「打开清理窗口 → 取消」（968x722、ROWS=41、状态行「共 41 张 · 3.31 GB｜未选择任何备份」），真实备份库全程 **42 目录 / 359 文件 / 3,567,262,318 B 未变**。过程中定位到一条环境陷阱：**工作区内自编译的 exe 调 `SHQueryRecycleBin` 返回 `0x80070005`**，换个目录就正常——是 DSH 沙箱限制，不是 bug（见 `VERIFICATION.md` 第 22 节、`AGENTS.md` 第 8 节）。
 - **图标（v1.1.4 起）**：全部来自用户原图（`assets/icon-src.png` 蓝盾 / `assets/tray-src.png` 线稿盾），`tools/IconPack` 只裁水印、缩放、按状态换 RGB；禁止自绘。
 - 发布产物在 `dist\`：7 个文件（exe / dll ×2 / pdb ×2 / deps.json / runtimeconfig.json）。
@@ -47,6 +48,7 @@
 | 1.1.13 | 回收站双层实测保险（`SHQueryRecycleBin` + 前置校验 + 后置 `VolumesWithoutGrowth`），378 → 386 项；已部署（22:28） |
 | 1.1.14 | 按钮黑底修复（`UiTheme.BackdropOf`/`FillBackdrop` + `RepaintAll`）+ 托盘图标放大（`Crop(tray,0)`、`fill=1.0`、小尺寸补 alpha），仍 386 项；已部署（12-04 18:30） |
 | 1.1.15 | 换机自愈（`Program.RunRepairIfNeeded` + `WizardMode.Repair` + `SetupProbe.NeedsRepair`）+ 便携数据目录（`AppConfig.UseDataDir` + `--data-dir`/`--portable` + `StartupManager.BuildCommand(string?)`）+ 向导多库展示（`SteamLibrary`/`ListLibraries`/`LibrarySummary`），386 → **415 项**；已部署（12-04 20:36） |
+| 1.1.16 | 补「影子缺失」气泡（`GuardEngine.BackupShadowLocked` 的 `BackupOutcome.ShadowMissing` 分支 + `Notify(Warning, "影子缺失，无法备份", …)` 781-782），415 → **421 项**（`RunP4` +6）；**已 publish、未部署**（12-04 21:15） |
 
 ## 3. 运行方式
 
@@ -61,7 +63,7 @@
 
 **Core（`src/WallpaperGuard.Core/`，17 个文件 = 16 个 .cs + csproj）**
 
-- `GuardEngine.cs`：`GuardStatus`(6，**10 个参数，末尾两个是 `Disk` / `Health`**)、`BackupDetail`(19)、`ReconcileSummary`(29)、`IsPaused`(171)、`PauseUntilUtc`(181)、`Pause`(191)、`Resume`(210)、`RemainingPause`(227)、`EndPauseAsync`(245)、`PollOnceAsync`(373)、**`ListBackups`(377)**、**`CleanupBackupsAsync`(384，抢同一个 `_reconcileGate`，403 调 `RefreshEnvironment(includeHealth:false)`)**、`ReconcileCore`(491，尾部 648 调 `RefreshEnvironment()`)、`BackupShadowLocked`(643，成功分支 746 调 `RefreshEnvironment(includeHealth: false)`)、`HandleUnsubscribedRemoval`(759)、`HandleUnknownRemoval`(780)、**`RefreshEnvironment`(1076，容量 + 磁盘 + 体检)**、`UpdateStatus`(1098，下发 `_diskSpace` / `_shadowHealth`)。
+- `GuardEngine.cs`：`GuardStatus`(6，**10 个参数，末尾两个是 `Disk` / `Health`**)、`BackupDetail`(19)、`ReconcileSummary`(29)、`IsPaused`(174)、`PauseUntilUtc`(184)、`Pause`(194)、`Resume`(213)、`RemainingPause`(230)、`EndPauseAsync`(248)、`PollOnceAsync`(433)、**`ListBackups`(377)**、**`CleanupBackupsAsync`(384，抢同一个 `_reconcileGate`，403 调 `RefreshEnvironment(includeHealth:false)`)**、`ReconcileCore`(551，尾部 648 调 `RefreshEnvironment()`)、`ProcessOrphanShadowLocked`(679)、`BackupShadowLocked`(703，成功分支 746 调 `RefreshEnvironment(includeHealth: false)`，**`ShadowMissing` 分支 768-783**)、`HandleUnsubscribedRemoval`(821)、`HandleUnknownRemoval`(842)、**`RefreshEnvironment`(1078，容量 + 磁盘 + 体检)**、`UpdateStatus`(1100，下发 `_diskSpace` / `_shadowHealth`)、**`Notify`(1149，全库唯一通知出口，先判 `_config.Notify` 1151)**。
 - `BackupCleaner.cs`（v1.1.12 新增，v1.1.13 加保险）：`BackupItem`(7)、`CleanupResult`(13，`Empty` 23、`Ok` 27)、`RecycleResult`(31)、`IRecycler`(37)、**`ShellRecycler`(50)**（`_binProbe` 54 / `ctor(binProbe)` 62 / `Recycle` 67——**前置校验 72-93**、`SHFileOperationW` 97-127、**后置实测 129-140**）、**`VolumesWithoutGrowth`(151，纯函数可单测)**、`BackupCleaner`(172) 的 `List`(175) 与 `Recycle`(229，三重校验 + dryRun + 删后逐目录 `Directory.Exists`)。
 - `NativeMethods.cs`：`CreateHardLink`(8)、`SHFileOperation`(20)、**`SHQueryRecycleBin`(27) + `QueryRecycleBinItems`(31)**（返回 `long?`，读不到是 null）；常量 `FoDelete`/`FofSilent`/`FofNoConfirmation`/`FofAllowUndo`/`FofNoConfirmMkDir`/`FofNoErrorUi`。
 - `ShadowStore.cs`：`BackupOutcome`(19，含 `NotEnoughSpace`)、`ShadowHealth`(31)、`Build`(94，临时目录 → 原子 Move)、`Backup`(192，跨卷复制前预检 + 复制后实测)、`IsDestinationComplete`(282)、`InspectHealth`(304)、`MeasureDirectory`(349) → `MeasureTree`(352)、`FormatBytes`。
@@ -82,20 +84,24 @@
 - `UiControls.cs`：`UiTheme`(68)、`Font`(85)、`RoundedRect`(88)、**`BackdropOf`(111) / `FillBackdrop`(121，v1.1.14 黑底修复)**、`RoundedPanel`(147)、`RoundedButton`(195)、`StatusPill`(326)、`Glyph`/`GlyphBadge`(412)、**`PathRow`(524)**——`ctor(caption,value,last,actionText=null)`(534)、`Caption`(580)、`ActionRequested`(599)、`SetHint`(602)、**`TrailingWidth`(607，文本宽度与分隔线终点都按它算)**。**任何新圆角控件都必须在这两处调 `FillBackdrop`，否则会重现 v1.1.14 的黑角。**
 - 其余：`AppIcon.cs`、`ShellLauncher.cs`、**`StartupManager.cs`（`BuildCommand()`(42) → `BuildCommand(string? dataDir)`(48)，第 64 行追加 `--data-dir`）**、**`CommandLineOptions.cs`（record 末位 `DataDir`(19)、`PortableDataFolderName`(22)、`ShouldRunSetup`、`--portable`(49)/`--data-dir`(52)、收尾 `AppConfig.UseDataDir`(90)）**、`ShowDashboardSignal.cs`、`WinNotifier.cs`。
 
-**自检（`tests/WallpaperGuard.SelfTest/Program.cs`，单文件 415 项）**
+**自检（`tests/WallpaperGuard.SelfTest/Program.cs`，单文件 421 项）**
 
-`RunP0`(155，含 `Clone` 深拷贝 4 项 + v1.1.15 数据目录切换/复位 5 项) / `RunP1`(210) / `RunP2`(258) / `RunP3`(374) / `RunP4`(437，含备份容量 7 项) / `RunP4Events`(558) / `RunP5`(635) / `RunP10`(682，暂停监控 21 项) / `RunP8`(775，纯文案，含 v1.1.13 的"说明里讲清删除前后都会实测回收站") / `RunP9`(862) / `RunP11`(917，引导探测 + 路径设置文案 + v1.1.15 的 `NeedsRepair`/`RepairReason`/三种窗口标题互不相同/`ListLibraries` 双库与 `CanHostShadow`/`LibrarySummary` 三说法/`DataDirSummary` 共 24 项) / `RunP12`(1055，磁盘余量 + 影子体检 53 项) / **`RunP13`(1171，清理旧备份 52 项：文案 9、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端、v1.1.13 的"读不到回收站一张不删" + `VolumesWithoutGrowth` 四条纯函数断言)**；夹具 `FakeRecycler`(1319)。
+`RunP0`(157，含 `Clone` 深拷贝 4 项 + v1.1.15 数据目录切换/复位 5 项) / `RunP1`(223) / `RunP2`(271) / `RunP3`(387) / `RunP4`(450，含备份容量 7 项 + **v1.1.16 的「影子缺失（TOCTOU 兜底）」子场景 6 项**) / `RunP4Events`(604) / `RunP5`(681) / `RunP10`(728，暂停监控 21 项) / `RunP8`(819，纯文案，含 v1.1.13 的"说明里讲清删除前后都会实测回收站") / `RunP9`(906) / `RunP11`(965，引导探测 + 路径设置文案 + v1.1.15 的 `NeedsRepair`/`RepairReason`/三种窗口标题互不相同/`ListLibraries` 双库与 `CanHostShadow`/`LibrarySummary` 三说法/`DataDirSummary` 共 24 项) / `RunP12`(1154，磁盘余量 + 影子体检 53 项) / **`RunP13`(1270，清理旧备份 52 项：文案 9、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端、v1.1.13 的"读不到回收站一张不删" + `VolumesWithoutGrowth` 四条纯函数断言)**；夹具 `FakeRecycler`(1418)。
 
-## 5. 验证命令与结果（2026-12-04 v1.1.15 实测）
+**影子缺失子场景怎么确定性触发（v1.1.16）**：正常流程里 `BackupOutcome.ShadowMissing` 几乎不可达（前置 `HasShadow` + 作品级锁），所以不加钩子而是让它"可达"——在影子根下建一个名为 `000999` 的目录：`ShadowIds()` 用 `uint.TryParse(目录名)` 解析出 999，而 `ShadowItemPath(999)` 指向 `999` 目录（不存在），于是 `_shadows.Backup(999, …)` 稳定返回 `ShadowMissing`。没有引入 `InternalsVisibleTo`、反射或 Core 侧可测性钩子。断言 6 项：`summary.Failed == 1`、`summary.Backups == 0`、备份目录不出现 999、通知以 `Warning: 影子缺失，无法备份` 开头且含 999、`LastBackupDetail` 是 999 的失败详情、`LastError` 含「影子缺失：999」。
+
+## 5. 验证命令与结果（2026-12-04 v1.1.16 实测；v1.1.15 数据见下方并列行）
 
     dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
     dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
     dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
     dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
 
-- Core / App / SelfTest 三份构建：**0 警告、0 错误**。
-- 自检 `--phase all`：**415 项、失败 0 项、退出码 0**（v1.1.14 基线 386，v1.1.13 基线 386，v1.1.12 基线 378）。
-- publish 退出码 0（2026-12-04 20:27）：`dist\WallpaperGuard.exe` 533,504 B / FileVersion **1.1.15.0** / ProductVersion `1.1.15+76b81340…` / `ExtractAssociatedIcon` **32x32**；`WallpaperGuard.dll` SHA256 前 16 位 **`B512C0C66D123052`**；`WallpaperGuard.Core.dll` **`4A3DDA769E83E92C`**。
+- Core / App / SelfTest 三份构建：**0 警告、0 错误**（v1.1.16：App 与 SelfTest 两个 csproj 各一行「0 个警告 / 0 个错误」，日志 `.test-temp/build-116-app.log` / `.test-temp/build-116-test.log`）。
+- 自检 `--phase all`：**421 项、失败 0 项、退出码 0**（v1.1.16 实测，日志 `.test-temp/selftest-116.log`，grep '  OK' 计数 421、末行「检查 421 项，失败 0 项。」；基线：v1.1.15 415、v1.1.14 386、v1.1.13 386、v1.1.12 378）。
+- publish 退出码 0（2026-12-04 21:15，v1.1.16）：`dist\WallpaperGuard.exe` 533,504 B / FileVersion **1.1.16.0** / ProductVersion `1.1.16+547447fde8d59c9e…` / `ExtractAssociatedIcon` **32x32**；`WallpaperGuard.dll` SHA256 前 16 位 **`EBFAFE337EC7A92C`**；`WallpaperGuard.Core.dll` **`5AD509415220924E`**（校验脚本 `.test-temp/verify-116.ps1` → `.test-temp/verify-116.log`）。
+- **v1.1.16 未跑 UI 截图**：只改了一条 `Notify` 调用与自检断言，没有动任何布局或文案函数，96/144 两档不需要重截。**未部署**：安装位仍是 1.1.15.0。
+- publish 记录（v1.1.15，2026-12-04 20:27）：`dist\WallpaperGuard.exe` 533,504 B / FileVersion **1.1.15.0** / ProductVersion `1.1.15+76b81340…`；`WallpaperGuard.dll` **`B512C0C66D123052`**；`WallpaperGuard.Core.dll` **`4A3DDA769E83E92C`**。
 - **v1.1.15 新增验证**：向导/自愈 96 与 144 两档外框 **798x627 / 1109x858**（说明行改 `AutoSize` 后连 3 行也不裁，`.test-temp/cleanup-gui/wiz-repair-96.png` / `-144.png` / `wiz-firstrun-96.png` / `-144.png`）；便携冒烟 `--data-dir .test-temp/portable-smoke-… --smoke-ms 4000 --skip-startup --minimized` 退出码 0 且该目录同时出现 `config.json` + `state.json` + `logs/`；自愈端到端（`.test-temp/repair-115.ps1`，隔离配置 `SteamPath=Q:\no-such-steam`）点「保存并继续」后配置被写回 `d:\steam` / `d:\WallpaperGuard\shadow` / `d:\steam\…\myprojects`，日志记「配置路径不可用：…」→「路径已修复：…」→ 进入「监控中」；**部署后界面复核**（`.test-temp/v115-main-print.png`，1143x897）四角干净、7 按钮同行、「清理」仍在备份目录行、页脚对齐。
 - **黑底量化（v1.1.14）**：Node 自解 PNG 逐像素统计，纯黑 = RGB 全 ≤8。96 档按钮带 x50..870 y292..350 **0 个**、144 档 x70..1210 y400..470 **0 个**、**已部署实例** `v114-main.png`（1143x897，125%）按钮带 y355..405 与整个客户区、页脚带 **全 0**。
 - **真实托盘（v1.1.14，2026-12-04 18:36）**：点托盘 `^` 打开 Win11 溢出面板后整屏截图，连通域实测**我方 P 盾 16x20**（绿色像素 120 个 → 用的是 `tray-running.ico`），邻居 8 个 18x20 / 20x20 / 16x20 / 20x20 / 20x20 / 15x20 / 19x20 / 20x20——高度全部 20px（125% 托盘格子高度），**已顶满**。对比图 `.test-temp/v114-tray-compare.png`。
@@ -149,6 +155,7 @@
 
 ## 8. 后续建议
 
+0. **待办：把 v1.1.16 部署到安装位**（需用户在聊天里说「部署」）——`dist` 已是 1.1.16.0，脚本照 `.test-temp/deploy-v1115.ps1` 改 `$bak`（下一份应为 `app.bak-v1115`）与日志名；预期只有备份通知的一处行为差异，界面无变化，部署后核对 `FileVersion=1.1.16.0`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`、日志 WARN/ERROR 0。
 1. ~~部署 1.1.15 + 部署后验证~~（2026-12-04 20:36 / 20:39 均已完成）：备份 `app.bak-v1114`（7 文件）→ 覆盖 → 重启 PID **33356**，`FileVersion 1.1.15.0`、dll `B512C0C66D123052`、Core `4A3DDA769E83E92C`、图标 32x32，日志 WARN/ERROR 0，`%APPDATA%` 配置哈希前后同为 `22B4BDD7D5E0996B`；部署实例主界面 1143x897 四角干净、7 按钮同行、页脚对齐（`.test-temp/v115-main-print.png`）。**下一步只剩「换机真实场景」**（第 7 节末条、`VERIFICATION.md` 第 23 节）；若要对真实备份真正执行一次删除，仍需用户在聊天里单独授权并指定作品 id。
 2. 下一批候选（见 `PROGRESS.md` 第 7 节）：**深色模式**（工作量不小、用户价值明显，至今未做）；其余均为已划掉的历史项。144 DPI 蓝线优先级最低。
 3. 升级流程固定为：退出程序（`Stop-Process` 后要循环 `Kill()` + `WaitForExit` + `Start-Sleep`）→ 先整份备份旧目录为 `app.bak-vXXX` → 用新 `dist\` **整目录**覆盖 `D:\WallpaperGuard\app`（不要只换 exe）→ 以 `--minimized` 重启 → 核对 `FileVersion` 与日志 WARN/ERROR 计数。现成脚本：`.test-temp/deploy-v1115.ps1`（改 `$bak` 与日志名即可复用；它比早期版本多了 dist 版本/哈希预检与配置哈希前后比对）。

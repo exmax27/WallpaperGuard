@@ -1042,6 +1042,51 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **多库只展示、不改机制**：跨卷的库依然建不了影子，「影子必须同卷」的不变量没动；向导把这条约束说出来，但不替你搬影子目录。
 - **自愈只在启动时判定一次**：运行中改路径仍走「路径设置」并提示重启（不做热重载，见 `PROGRESS.md` 第 6 节）；`--no-wizard` 与 `--smoke-ms` 会跳过自愈，`--dpi-override` 不跳过。
 
+## 24. v1.1.16 补「影子缺失」气泡提醒（2026-12-04）
 
+起因（用户 m00005「读取交接文件，看看触发备份时会不会提醒」）：逐条核对 `GuardEngine.BackupShadowLocked` 的六种结局后发现，五处都弹了气泡，唯独 `BackupOutcome.ShadowMissing` 只 `UpdateStatus("监控中", error: $"影子缺失：{id}", …)`(779) + `_log.Warn`(780)——**用户不看主界面就完全不知道这张壁纸连最后的影子也没了**。用户 m00029「需要」授权补上。
 
+### 24.1 改了什么
+
+```csharp
+// src/WallpaperGuard.Core/GuardEngine.cs:781-782（case BackupOutcome.ShadowMissing 内）
+Notify(NotificationLevel.Warning, "影子缺失，无法备份",
+    $"{id} 的影子已丢失，无法备份（{DashboardText.BackupTrigger(missing)}）。请检查影子目录。");
+```
+
+选 `Warning` 而不是 `Error`：该分支是 TOCTOU 兜底（进入 `BackupShadowLocked` 前已 `HasShadow` 判过，且在作品级锁内），命中说明有人在程序之外动了影子目录，意味着一次外部干预而不是程序故障；配色与「目标已存在，未覆盖」一致，不抢红色错误条的语义。文案带 `DashboardText.BackupTrigger(missing)`，气泡里直接能看到「触发：下架/未知删除 21:10:01 · workshop_log.txt:3」，与「壁纸已备份」同口径。
+
+### 24.2 测试怎么确定性触发这条分支
+
+正常流程里 `ShadowMissing` 几乎不可达（前置 `HasShadow` + 作品级锁），所以**不加可测性钩子**，而是让这条分支「可达」：在影子根下建一个名为 `000999` 的目录。`ShadowStore.ShadowIds()`(78) 用 `uint.TryParse(目录名)` 解析出 999，而 `ShadowItemPath(999)` 指向 `999` 目录（不存在），于是 `_shadows.Backup(999, …)`(192) 开头的 `if (!Directory.Exists(shadow)) return BackupOutcome.ShadowMissing;` 稳定命中，且对账把它当孤儿影子处理（不在 content、不在 ignore）。没有引入 `InternalsVisibleTo`、反射或 Core 侧开关。
+
+断言 6 项（`RunP4`，`tests/WallpaperGuard.SelfTest/Program.cs`，在 `RunP4Events()` 之前）：`summary.Failed == 1`、`summary.Backups == 0`、备份目录下不出现 `999`、通知以 `Warning: 影子缺失，无法备份` 开头且含 999、`LastBackupDetail.ItemId == 999 && !Success`、`LastError` 含「影子缺失：999」。
+
+### 24.3 构建与自检
+
+```
+dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release              # 0 警告 0 错误
+dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release  # 0 警告 0 错误
+WallpaperGuard.SelfTest.dll --phase all                                              # 检查 421 项，失败 0 项，退出码 0
+```
+
+基线 415 → **421**。日志 `.test-temp/build-116-app.log` / `.test-temp/build-116-test.log` / `.test-temp/selftest-116.log`（grep '  OK' 计数 421，末行「检查 421 项，失败 0 项。」）。
+
+### 24.4 发布
+
+| 项 | 值 |
+|---|---|
+| FileVersion | **1.1.16.0**（ProductVersion `1.1.16+547447fde8d59c9e…`） |
+| exe | 533,504 B，`ExtractAssociatedIcon` 32x32 |
+| `WallpaperGuard.dll` | SHA256 前 16 位 **`EBFAFE337EC7A92C`** |
+| `WallpaperGuard.Core.dll` | SHA256 前 16 位 **`5AD509415220924E`** |
+
+校验脚本 `.test-temp/verify-116.ps1` → `.test-temp/verify-116.log`。
+
+### 24.5 没做的部分（明确的边界）
+
+- **未部署**：`dist` 是 1.1.16.0，安装位 `D:\WallpaperGuard\app` 仍是 1.1.15.0；覆盖安装位需要用户在聊天里说「部署」。
+- **未跑 96/144 截图**：只加了一条 `Notify` 调用与自检断言，没动任何布局、字号、行高或 `DashboardText` 函数，因此不需要重裁两档。
+- **气泡是否真被用户看见不由程序保证**：`WinNotifier` 只把标题/正文截到 63/255 字符后 `ShowBalloonTip(5000)`，最终显不显示还取决于系统通知设置与专注助手。所以这条失败同时留在状态行（`LastError`）与日志（WARN）里，气泡只是加速发现。
+- **没有做「影子目录整体消失」的额外探测**：`InspectHealth`(304) 只按 `index.json` 逐条实测已登记的 id，若磁盘上 `000999` 这类零填充目录存在，会归到「索引无记录」；本轮不改体检语义。
 
