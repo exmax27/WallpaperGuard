@@ -1,11 +1,11 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-03 22:28（v1.1.13 已 publish 并**部署**到 `D:\WallpaperGuard\app`，PID 38660，日志 WARN/ERROR 0；旧版备份 `app.bak-v1112`）
+> 最后更新：2026-12-04 18:20（v1.1.14 已 publish、**未部署**：修按钮黑底 + 放大托盘图标；安装位仍是 1.1.13.0，运行 PID 31192）
 
 ## 1. 一句话状态
 
-**v1.1.13 已 publish、未部署（2026-12-03 22:20）**：给清理旧备份加了**双层实测保险**——删除前先用 `SHQueryRecycleBin` 确认目标卷的回收站可查，读不到就**一张都不删**；删除后再查一次，条目数没严格增加就判失败并如实告知"可能已被永久删除、请立刻检查回收站"。起因是沙箱内实测到"`SHFileOperation` 返回 0、目录消失，但回收站里查不到痕迹"的组合，证明只信返回值不能对用户承诺"可还原"。构建 0 警告 0 错误，**386 项自检全通过**（v1.1.12 为 378 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.13.0**（533,504 B，dll `B4F3D4A4A4241E7B` / Core `A53FA7403EAB3169`），已提交 `78460f9`。**22:28 已部署到安装位**（用户 m01125「部署」授权，旧版 1.1.12.0 整份备份为 `app.bak-v1112`，重启 **PID 38660**，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**）。另：**真实回收站端到端已由用户在自机会话验证通过**（`.test-temp\verify-recycle.cmd` 把 `2503271373` 移入回收站、确认可见后还原，备份根仍是 42 目录 / 41 张 / 350 文件 / 3,554,770,888 B，与基线逐项相同），证实先前沙箱内"返回 0 却没进回收站"是沙箱拦 `$Recycle.Bin` 所致，见 `VERIFICATION.md` 20.5。
+**v1.1.14 已 publish、未部署（2026-12-04 18:12）**：两处外观修复。①**按钮“黑底”**——主界面每颗圆角按钮的左下/右下角曾出现纯黑楔形，根因是自绘控件只把圆角**内部**填成父容器色，圆角外侧那圈像素指望系统擦除，首次显示或局部无效区偏短时会残留未初始化内存（反锯齿再把它混成灰黑渐变，与用户截图实测的 (0,0,0) 吻合）。改法：新增 `UiTheme.BackdropOf`(UiControls.cs:111) / `UiTheme.FillBackdrop`(:121)，把 `RoundedPanel`(:147) / `RoundedButton`(:195) / `StatusPill`(:326) / `GlyphBadge`(:412) / `PathRow`(:524) 的 `OnPaintBackground` 与 `OnPaint` 开头都改成**整块矩形铺父容器实色**（父级半透明色也退回 fallback），并在 `DashboardForm` 新增 `RepaintAll()`（`Invalidate(true); Update();`）于再次显示与 `OnShown` 各调一次。②**托盘图标放大**——`tools/IconPack/Program.cs` 的托盘素材由 `Crop(tray, 8)` 改为 `Crop(tray, 0)`（墨迹紧裁，去掉 8px 透明边）、托盘帧改 `fill=1.0` 撑满高度（源图墨迹 908x1172 的细高盾牌，正方形画布等比缩放后横向必然剩 25% 空白），并新增 `BoostAlpha` 对小尺寸补 alpha（≤24px ×1.35、≤48px ×1.15）。实测 20px 帧 meanAlpha 由 161 → **185**、fillH 0.75 → **1.0**。构建 0 警告 0 错误，**386 项自检全通过**，96/144 两档截图复核（918x727 / 1277x998）按钮区**纯黑像素 0**，`dist` 已 publish 为 **1.1.14.0**（533,504 B，dll `A13E7380EBDDEA07` / Core `A0A5907DA11918AA`）。**尚未提交 git、尚未部署**；托盘图标的真实托盘目视证据也还没拿到（用户当时全屏游戏，任务栏截不到）。**上一版（v1.1.13）已发布并部署**（2026-12-03 22:28，安装位 1.1.13.0，旧版备份 `app.bak-v1112`）：给清理旧备份加了**双层实测保险**——删除前先用 `SHQueryRecycleBin` 确认目标卷的回收站可查，读不到就**一张都不删**；删除后再查一次，条目数没严格增加就判失败并如实告知"可能已被永久删除、请立刻检查回收站"。起因是沙箱内实测到"`SHFileOperation` 返回 0、目录消失，但回收站里查不到痕迹"的组合，证明只信返回值不能对用户承诺"可还原"。构建 0 警告 0 错误，**386 项自检全通过**（v1.1.12 为 378 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.13.0**（533,504 B，dll `B4F3D4A4A4241E7B` / Core `A53FA7403EAB3169`），已提交 `78460f9`。**22:28 已部署到安装位**（用户 m01125「部署」授权，旧版 1.1.12.0 整份备份为 `app.bak-v1112`，重启 **PID 38660**，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**）。另：**真实回收站端到端已由用户在自机会话验证通过**（`.test-temp\verify-recycle.cmd` 把 `2503271373` 移入回收站、确认可见后还原，备份根仍是 42 目录 / 41 张 / 350 文件 / 3,554,770,888 B，与基线逐项相同），证实先前沙箱内"返回 0 却没进回收站"是沙箱拦 `$Recycle.Bin` 所致，见 `VERIFICATION.md` 20.5。
 
 **上一版（v1.1.12）已完成并部署（2026-12-03 21:48）**：新增**程序内清理旧备份**——主界面「备份目录」行多一个「清理」按钮、托盘菜单多一项「清理旧备份…」，打开同一个清理窗口：按修改时间倒序列出备份根下每个以作品 id 命名的目录（文件数 / 占用 / 最后修改），勾选后「移入回收站」（二次确认，默认按钮是「否」）。删除**只走 `SHFileOperationW` + `FOF_ALLOWUNDO`**，一律进 Windows 回收站、随时可还原；**绝不降级为永久删除**——无论回收站调用失败还是路径校验不过，都只报错、一个字节不删。路径三重校验（`Directory.Exists` + 目录名 == id + 父目录 == 备份根）挡住误删。构建 0 警告 0 错误，**378 项自检全通过**（v1.1.11 为 333 项，新增 `RunP13` 45 项），96/144 两档截图复核无裁剪，`dist` 已 publish 为 **1.1.12.0**（533,504 B，图标 32x32）；**已提交 `f5158af`**（16 文件 / +1272 −38）；**21:48 已部署到安装位**（用户 m00687「部署」授权，旧版 1.1.11.0 整份备份为 `app.bak-v1111`，重启 PID 36132，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**）。
 
@@ -19,21 +19,29 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.13**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish，**未部署**） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.13.0**（533,504 B，2026-12-03 22:20 publish；ProductVersion `1.1.13+124618b9…`） |
-| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`B4F3D4A4A4241E7B`**、`WallpaperGuard.Core.dll` **`A53FA7403EAB3169`**（v1.1.13 产物）；v1.1.12 为 `7FC9F88FE4E7EDF2` / `62CE11C16C9C6A7B` |
-| 提交 | **HEAD `78460f9`**（2026-12-03 22:28 `feat(v1.1.13): 清理旧备份加回收站实测保险（前置可查 + 后置条目增加）`，9 文件 / +228 −19；上一版 `124618b`） |
+| 版本 | **v1.1.14**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升并已 publish，**未部署**） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.14.0**（533,504 B，2026-12-04 18:12 publish；ProductVersion `1.1.14+eed55290814f581a…`） |
+| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`A13E7380EBDDEA07`**、`WallpaperGuard.Core.dll` **`A0A5907DA11918AA`**（v1.1.14 产物）；v1.1.13 为 `B4F3D4A4A4241E7B` / `A53FA7403EAB3169` |
+| 提交 | **HEAD `eed5529`**（2026-12-04 `docs: 校正 AGENTS 中 v1.1.12/1.1.13 引入的行号漂移`）；v1.1.14 的改动**尚未提交**（11 个文件，见第 6 节待办） |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.13.0**，2026-12-03 22:28 部署、运行中 PID 38660；旧版 `app.bak-v1112` 保留 1.1.12.0） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.13.0**，2026-12-03 22:28 部署；2026-12-04 18:17 以 `--minimized` 重启为 PID 31192；旧版 `app.bak-v1112` 保留 1.1.12.0） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
 | 日志 | `%APPDATA%\WallpaperGuard\logs\guard-yyyyMMdd.log` |
 
-## 3. 门禁现状（最近一次实测，2026-12-03 v1.1.13 发布轮）
+## 3. 门禁现状（最近一次实测，2026-12-04 v1.1.14 发布轮）
 
 | 门禁 | 结果 |
 |---|---|
+| 构建（Core + App + SelfTest，v1.1.14） | 0 警告 0 错误（2026-12-04 18:10 实测） |
+| 自检 `--phase all`（v1.1.14） | **386 项 / 失败 0 / 退出码 0**（本次只改外观与图标，未动断言） |
+| 主界面 96/144 DPI（v1.1.14） | 外框 **918x727** / **1277x998**；目视四角干净、7 按钮同行、「清理」仍在备份目录行、页脚对齐无裁剪（`.test-temp/dpi-96.png` / `.test-temp/dpi-144.png`） |
+| 黑底量化验证（v1.1.14） | 用 Node 解码 PNG 逐像素统计：96 档按钮带 x50..870 y292..350 **纯黑(≤8,8,8) 0 个**；144 档 x70..1210 y400..470 **0 个**；96 档整个客户区 x45..875 y45..685 **0 个** |
+| 托盘图标帧（v1.1.14） | 重生成后 `assets/tray-running.ico` 8 帧：16px 12x16 fillH **1.0** meanAlpha **181**（旧 148 / 0.75）、20px 15x20 fillH 1.0 meanAlpha **185**（旧 161）、24px 19x24 198、32px 25x32 199（旧 186） |
+| 发布（v1.1.14） | **已完成**（2026-12-04 18:12）：FileVersion **1.1.14.0**、533,504 B、`ExtractAssociatedIcon` 32x32；dll `A13E7380EBDDEA07` / Core `A0A5907DA11918AA`；嵌入资源用 Node 直接在 dll 里搜到新 `tray-running.ico`(313,398 B) 等 4 个文件的完整字节 |
+| 部署（v1.1.14） | **未做**（等用户「部署」授权；安装位仍是 1.1.13.0） |
+| 托盘目视（v1.1.14） | **未拿到**：当时用户全屏游戏中任务栏自动隐藏，`CopyFromScreen` 只截到游戏画面，`PrintWindow(Shell_TrayWnd)` 的通知区是 XAML 岛画不出来（详见 AGENTS 第 8 节） |
 | 构建（Core + App + SelfTest，v1.1.13） | 0 警告 0 错误（2026-12-03 22:20 实测） |
 | 自检 `--phase all`（v1.1.13） | **386 项 / 失败 0 / 退出码 0**（v1.1.12 为 378 项：`RunP13` 加 7 项——回收站读不到时一张不删且报错含「回收站」，`VolumesWithoutGrowth` 四条纯函数断言（增加→通过 / 只点名没增加的卷 / 变少算失败 / 读不到算失败）；`RunP8` 加 1 项——清理说明含「实测」） |
 | 清理窗口 96 DPI（v1.1.13） | 外框 **778x587**；说明行两行完整（x=55 w=710，新增"删除前后都会实测回收站"未溢出），按钮 `全选 372 / 刷新列表 466 / 取消 567 / 移入回收站 661`，未勾选时「移入回收站」禁用（`.test-temp/v1113-clean-96.png`） |
@@ -106,8 +114,8 @@
 | 改 Steam 库 / ACF 读取 | `src/WallpaperGuard.Core/SteamWorkshop.cs` |
 | 改长路径 / 同卷判断 | `src/WallpaperGuard.Core/PathUtil.cs` |
 | 改日志格式 / 保留期 | `src/WallpaperGuard.Core/Logger.cs`（按日、30 天） |
-| 改主界面布局 | `src/WallpaperGuard.App/DashboardForm.cs`（`BuildLayout` 95、`BuildHeader` 144、`BuildCards` 210、`BuildCard` 237、`BuildError` 338、`BuildActions` 366、`BuildPaths` 406、`AddPathRow` 459、`BuildFooter` 478、`LayoutFooter` 531、`UpdateStatus` 565、容量写入 593、`PhasePalette` 613、`OnTogglePause` 627、`OnReconcile` 653；字段 `_backupPathRow` 37） |
-| 改主题色 / 控件样式 | `src/WallpaperGuard.App/UiControls.cs`（`UiTheme` / `RoundedPanel` / `RoundedButton` / `StatusPill` / `Glyph` / `PathRow` 494，标题可写 535、`SetHint` 554、自带 ToolTip） |
+| 改主界面布局 | `src/WallpaperGuard.App/DashboardForm.cs`（`RepaintAll` 101、`BuildLayout` 122、`BuildHeader` 171、`BuildCards` 237、`BuildCard` 270、`BuildError` 371、`BuildActions` 399、`BuildPaths` 444、`AddPathRow` 499、`BuildFooter` 525、`LayoutFooter` 563、`UpdateStatus` 614、`ApplyBannerPalette` 692、`PhasePalette` 708、`OnTogglePause` 722、`OnReconcile` 748、`OpenSetupWizard` 828；字段 `_backupPathRow` 40） |
+| 改主题色 / 控件样式 | `src/WallpaperGuard.App/UiControls.cs`（`UiTheme` 68，**自绘铺底 `BackdropOf` 111 / `FillBackdrop` 121——圆角控件必须整块铺父容器色，否则四角会黑**、`Button` 127、`RoundedPanel` 147、`RoundedButton` 195、`StatusPill` 326、`GlyphBadge` 412、`PathRow` 524（`Caption` 580、`ActionRequested` 599、`SetHint` 602、`TrailingWidth` 607），自带 ToolTip） |
 | 改界面文案 | `src/WallpaperGuard.Core/DashboardText.cs`（纯函数，P8 断言） |
 | 改首次运行引导 / 路径设置 | UI `src/WallpaperGuard.App/SetupWizardForm.cs`（`BuildFields`、`AutoFill`、`UpdateInspection`、`OnSave`；`_settingsMode` 决定标题/说明/按钮文案）；探测/推荐/校验 `src/WallpaperGuard.Core/SetupProbe.cs`（`DetectSteamPath` 58、`SuggestShadowRoot` 82、`SuggestBackupRoot` 95、`Inspect` 104、`SetupIssue` 6）；配置深拷贝 `AppConfig.cs` 的 `Clone()` 87；文案 `DashboardText.cs` 150-240（`SetupHeaderTitle` 154、`SettingsWindowTitle` 218）；触发条件 `CommandLineOptions.ShouldRunSetup` 24、接线 `Program.cs` 的 `RunSetupIfNeeded` 121；运行中入口 `DashboardForm.cs`（`OpenPathSettings` 69、`BuildActions` 376 的 `settings` 按钮、`OpenSetupWizard` 723）与 `TrayContext.cs`（`PathSettingsRequested` 28、菜单项 61） |
 | 改托盘菜单 / 图标切换 | `src/WallpaperGuard.App/TrayContext.cs`（`_usageItem` 16、菜单加入 52、`UpdateStatus` 81、`RefreshPauseItems` 112、`RefreshUsageItem` 125、`Pause` 131、`ResumeMonitor` 146、`TrayIconColor` 160、`IconForPhase` 169） |
@@ -158,6 +166,8 @@
 - 真实 Steam 库**只读**：从未执行真实取消订阅/下架；安全证据来自 P2/P4 沙箱等价测试。
 
 ## 7. 待办候选（均未开始，按价值排序）
+
+0. **v1.1.14 收尾**（改动已在工作区、dist 已 publish，但**未提交 git、未部署**）：①跑一次 `git add` + 提交（11 文件：`UiControls.cs` / `DashboardForm.cs` / `WallpaperGuard.App.csproj` / `tools/IconPack/Program.cs` / 8 个 `assets/tray*` + `AGENTS.md` / `PROGRESS.md` / `CHANGELOG.md`）；②拿到用户「部署」授权后按 `HANDOFF.md` 第 8 节流程部署到 `D:\WallpaperGuard\app`；③**托盘目视证据仍缺**——等用户退出全屏游戏后重跑 `.test-temp/tray-after.ps1` 截右下角，确认 20px 帧在真实托盘里与邻居图标大小相当。
 
 1. ~~版本控制~~（2026-12-02 已完成）：用户在 `D:\Work place\DSH\wallpaper` 执行 `git init`，首次提交 `3659d62`（53 文件 / 4.28 MB），`.gitignore` 排除构建、发布、临时产物与 `.dsh-super-code/`。之后每次改动过门禁再提交。
 2. 深色模式：`UiTheme` 改为按主题取值（牵动 `RoundedPanel` / `StatusPill` / `Glyph` 自绘）。

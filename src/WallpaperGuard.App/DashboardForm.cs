@@ -91,6 +91,20 @@ internal sealed class DashboardForm : Form
 
         Activate();
         BringToFront();
+        RepaintAll();
+    }
+
+    /// <summary>
+    /// 整窗强制重绘一次。从托盘再次显示时系统可能只补画部分无效区，
+    /// 自绘控件的圆角外侧就会留下未绘制的黑像素（用户报告的按钮“黑底”）。
+    /// </summary>
+    private void RepaintAll()
+    {
+        if (!IsHandleCreated || IsDisposed)
+            return;
+
+        Invalidate(true);
+        Update();
     }
 
     public void PostShowRequest()
@@ -571,6 +585,8 @@ internal sealed class DashboardForm : Form
         base.OnShown(e);
         // 首次显示后控件宽度才最终确定，此时再对齐页脚，避免文案挤在复选框旁边。
         _layoutFooter?.Invoke();
+        // OnShown 早于用户看见的那一帧：这里先整窗重绘，避免首次显示残留黑角。
+        RepaintAll();
     }
 
     private void OnStatusChanged(GuardStatus status)

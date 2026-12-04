@@ -104,6 +104,26 @@ internal static class UiTheme
         return path;
     }
 
+    /// <summary>
+    /// 自绘控件的铺底颜色：与父容器一致；父级未设或半透明时退回 fallback。
+    /// 半透明色交给双缓冲位图会被当成“没铺底色”，圆角外侧就可能留下黑边。
+    /// </summary>
+    public static Color BackdropOf(Control control, Color fallback)
+    {
+        var color = control.Parent?.BackColor ?? fallback;
+        return color.A == 255 ? color : fallback;
+    }
+
+    /// <summary>
+    /// 整块矩形铺成父容器的实色，再让调用方画圆角。只清圆角内部时，圆角外侧那一圈
+    /// 依赖系统的擦除路径；首次显示或局部无效区偏短时会残留旧像素（表现为按钮四角黑角）。
+    /// </summary>
+    public static void FillBackdrop(Graphics graphics, Control control, Color fallback)
+    {
+        using var brush = new SolidBrush(BackdropOf(control, fallback));
+        graphics.FillRectangle(brush, 0, 0, control.Width, control.Height);
+    }
+
     public static RoundedButton Button(string text, bool primary = false)
     {
         return new RoundedButton
@@ -144,12 +164,15 @@ internal class RoundedPanel : Panel
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? UiTheme.Canvas);
+        // 圆角外侧也铺成父容器实色；只依赖系统擦除会在首次显示时留下黑角。
+        UiTheme.FillBackdrop(e.Graphics, this, UiTheme.Canvas);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var graphics = e.Graphics;
+        // 不依赖 OnPaintBackground 一定被调用：整块先铺父容器实色，再画圆角。
+        UiTheme.FillBackdrop(graphics, this, UiTheme.Canvas);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
         using var path = UiTheme.RoundedRect(
@@ -206,12 +229,17 @@ internal sealed class RoundedButton : Button
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? UiTheme.Canvas);
+        // 四个圆角外侧的像素也必须由本控件写入：交给系统擦除时，
+        // 首次显示（或无效区偏短）会残留未初始化的黑色，看起来像按钮“黑底”。
+        UiTheme.FillBackdrop(e.Graphics, this, UiTheme.Canvas);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var graphics = e.Graphics;
+        // 圆角外那圈像素必须每个控件自己写成父容器实色：反锯齿会把边缘混到
+        // 缓冲区里已有的像素上，未初始化时就是纯黑（用户看到的“按钮黑底”）。
+        UiTheme.FillBackdrop(graphics, this, UiTheme.Canvas);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
         var fill = !Enabled
@@ -338,12 +366,13 @@ internal sealed class StatusPill : Control
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? UiTheme.Surface);
+        UiTheme.FillBackdrop(e.Graphics, this, UiTheme.Surface);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var graphics = e.Graphics;
+        UiTheme.FillBackdrop(graphics, this, UiTheme.Surface);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
         using var path = UiTheme.RoundedRect(
@@ -411,12 +440,13 @@ internal sealed class GlyphBadge : Control
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? UiTheme.Surface);
+        UiTheme.FillBackdrop(e.Graphics, this, UiTheme.Surface);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var graphics = e.Graphics;
+        UiTheme.FillBackdrop(graphics, this, UiTheme.Surface);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
         using (var path = UiTheme.RoundedRect(
@@ -593,12 +623,14 @@ internal sealed class PathRow : Control
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? UiTheme.Surface);
+        // 行底色用实色铺满：父卡片是白底，不能靠系统擦除（会残留黑边）。
+        UiTheme.FillBackdrop(e.Graphics, this, UiTheme.Surface);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var graphics = e.Graphics;
+        UiTheme.FillBackdrop(graphics, this, UiTheme.Surface);
         var gap = UiScale.Px(16);
         var trailing = TrailingWidth;
         var textWidth = Math.Max(UiScale.Px(20), ClientSize.Width - trailing - gap);

@@ -3,6 +3,30 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.14] — 2026-12-04
+
+**修掉主界面按钮四角的黑底；把托盘图标放大到与其他软件视觉相当**
+
+### 修改
+- `src/WallpaperGuard.App/UiControls.cs`：新增 `UiTheme.BackdropOf(Control, Color fallback)`(111) 与 `UiTheme.FillBackdrop(Graphics, Control, Color fallback)`(121)。`RoundedPanel`(147) / `RoundedButton`(195) / `StatusPill`(326) / `GlyphBadge`(412) / `PathRow`(524) 的 `OnPaintBackground` 与 `OnPaint` 开头都从“只 `Graphics.Clear(父容器色)` 清一遍”改为**整块矩形实色铺底**；父容器 `BackColor` 半透明（`A != 255`）时退回 fallback（`Canvas` / `Surface`）。
+- `src/WallpaperGuard.App/DashboardForm.cs`：新增 `RepaintAll()`(101)（`Invalidate(true); Update();`），从托盘再次显示窗口的路径与 `OnShown` 各调用一次。
+- `tools/IconPack/Program.cs`：托盘素材 `Crop(tray, 8)` → `Crop(tray, 0)`；新增 `BoostAlpha(Bitmap, double gain)`（LockBits 遍历 RGBA）；`Fit` 增加 `alphaGain` 参数；`WriteIco` 增加 `fill` 与 `Func<int,double>? gainForSize` 参数，`WriteTintedIco` 传 `fill=1.0f` 与 `size <= 24 ? 1.35 : size <= 48 ? 1.15 : 1.0`。应用图标仍走 `fill=0.96f`、`gain=1.0`。
+- `assets/tray*.ico` / `assets/tray*.png` 全部重新生成（4 份 ICO + 4 张 PNG）。
+
+### 为什么
+- **黑底的根因是“圆角外侧那圈像素没人画”**：自绘控件只把圆角路径**内部**填成父容器色，路径外侧的像素完全指望系统擦除。首次显示、从托盘重新 Show、或无效区只覆盖部分区域时，系统不会擦那一圈，双缓冲位图里就是未初始化的 0 → 纯黑；随后 `SmoothMode.AntiAlias` 把边缘和这块黑混出灰黑渐变——与用户截图里实测的 `(0,0,0)` 楔形 + 由灰到黑的过渡完全一致（截图 `y=399` 每个按钮左右下角各 2px 纯黑，`y=403` 扩到 6px 宽的扇形）。改法是把“谁负责这圈像素”从系统改为控件自己：整块矩形实色铺底，再画圆角，反锯齿只会混到自己刚铺的父容器色上。
+- **半透明父色必须退回实色**：`Clear(Color.Transparent)` 会写入 `ARGB(0,0,0,0)`，双缓冲 BitBlt 到窗口 DC 时忽略 alpha，结果同样是黑。所以 `BackdropOf` 显式判断 `A == 255`。
+- **托盘图标“偏小”不是留白，是画布与宽度**：源图墨迹是 908x1172 的细高盾牌，按 `fill=0.96` 塞进正方形画布后横向只能填到 0.75，纵向也留 8px 透明边；实测托盘实际取 20x20 帧（本机 125% 缩放），该帧墨迹 15x20 但 alpha 均值只有 161，视觉上又小又淡。改成墨迹紧裁 + `fill=1.0` 撑满高度后，20px 帧 fillH 从 0.75 到 **1.0**、alpha 均值从 161 到 **185**。
+- **小尺寸还要补 alpha**：双三次缩小会把 1px 描边摊到相邻像素上，alpha 均值被拉低，看起来发灰。≤24px 用 ×1.35、≤48px ×1.15，只在托盘 ICO 上生效（应用图标 48/256 帧用于资源管理器大图标，不能被提亮）。
+
+### 门禁
+- 构建 Core / App / SelfTest：**0 警告 0 错误**。
+- `SelfTest --phase all`：**386 项 / 失败 0 / 退出码 0**（只改外观，未动断言）。
+- 96 / 144 DPI 截图：外框 918x727 / 1277x998，按钮四角目视干净、7 按钮同行、「清理」仍在备份目录行、页脚对齐无裁剪。
+- **黑底量化验证**：Node 解码 PNG 逐像素统计，96 档按钮带 x50..870 y292..350 纯黑(≤8,8,8) **0 个**；144 档 x70..1210 y400..470 **0 个**；96 档整个客户区 x45..875 y45..685 **0 个**。
+- `dist` 已 publish 为 **1.1.14.0**（533,504 B，`ExtractAssociatedIcon` 32x32，dll `A13E7380EBDDEA07` / Core `A0A5907DA11918AA`）；嵌入资源用 Node 直接在 dll 里搜到 4 个新 ICO 的完整字节。
+- **未部署**（等用户授权）；托盘的**真实托盘目视证据尚未取得**——当时用户全屏游戏、任务栏自动隐藏，屏幕拷贝只拿到游戏画面，`PrintWindow(Shell_TrayWnd)` 的通知区是 XAML 岛画不出来。
+
 ## [1.1.13] — 2026-12-03
 
 **清理旧备份加双层实测保险：不确定能进回收站，就一张都不删**

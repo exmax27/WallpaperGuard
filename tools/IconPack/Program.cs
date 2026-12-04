@@ -37,13 +37,16 @@ internal static class Program
         }
 
         // 托盘图标：用户给的线性剪影，按状态着色
+        // 托盘按"墨迹包围盒"紧裁（不留透明边）：托盘栏里各软件图标都撑满自己的格子，
+        // 之前留 8px 透明边 + 正方形画布只能填到宽度的 0.75，所以视觉上偏小偏淡。
         using (var tray = Load(traySrc))
         {
-            using var art = Crop(tray, 8);
+            using var art = Crop(tray, 0);
             WriteTintedIco(Path.Combine(assets, "tray.ico"), art, TraySizes, null);
             WriteTintedIco(Path.Combine(assets, "tray-unknown.ico"), art, TraySizes, null);
             WriteTintedIco(Path.Combine(assets, "tray-running.ico"), art, TraySizes, Tint.Running);
             WriteTintedIco(Path.Combine(assets, "tray-stopped.ico"), art, TraySizes, Tint.Stopped);
+            // 托盘帧撑满高度（不留正方形画布的透明边），小尺寸再补一点 alpha，避免抗锯齿把线稿洗淡
             using (var big = ApplyTint(art, null)) big.Save(Path.Combine(assets, "tray.png"), ImageFormat.Png);
             using (var big = ApplyTint(art, Tint.Running)) big.Save(Path.Combine(assets, "tray-running.png"), ImageFormat.Png);
             using (var big = ApplyTint(art, Tint.Stopped)) big.Save(Path.Combine(assets, "tray-stopped.png"), ImageFormat.Png);
@@ -124,7 +127,8 @@ internal static class Program
     }
 
     /// <summary>等比缩放到隔离的正方形画布，四周留透明边，避免变形。</summary>
-    private static Bitmap Fit(Image art, int size, int box, float fill)
+    /// <param name="alphaGain">放大不透明度：小尺寸下双三次插值会把细描边混淡，补一点 alpha 让线稿保持清晰。</param>
+    private static Bitmap Fit(Image art, int size, int box, float fill, double alphaGain = 1.0)
     {
         var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
@@ -138,7 +142,27 @@ internal static class Program
         var h = (int)Math.Round(art.Height * scale);
         g.Clear(Color.Transparent);
         g.DrawImage(art, new Rectangle((size - w) / 2, (size - h) / 2, w, h));
+        if (alphaGain != 1.0) BoostAlpha(bmp, alphaGain);
         return bmp;
+    }
+
+    /// <summary>按比例抬升 alpha（保留 RGB），用于补偿缩小后描边被插值稀释。</summary>
+    private static void BoostAlpha(Bitmap bmp, double gain)
+    {
+        var full = new Rectangle(0, 0, bmp.Width, bmp.Height);
+        var data = bmp.LockBits(full, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            var buf = new byte[data.Stride * bmp.Height];
+            Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+            for (var i = 3; i < buf.Length; i += 4)
+            {
+                var a = (int)Math.Round(buf[i] * gain);
+                buf[i] = (byte)(a > 255 ? 255 : a);
+            }
+            Marshal.Copy(buf, 0, data.Scan0, buf.Length);
+        }
+        finally { bmp.UnlockBits(data); }
     }
 
     private readonly record struct Tint(Color Top, Color Bottom)
@@ -186,15 +210,17 @@ internal static class Program
     private static void WriteTintedIco(string path, Image art, int[] sizes, Tint? tint)
     {
         using var tinted = ApplyTint(art, tint);
-        WriteIco(path, tinted, sizes);
+        // 托盘帧整格撑满 + 小尺寸补 alpha：托盘栏里各软件图标都填满自己的格子，
+        // 线性剪影缩小后描边会被双三次插值稀释，16-24px 需要补一点不透明度才不发灰。
+        WriteIco(path, tinted, sizes, 1.0f, size => size <= 24 ? 1.35 : size <= 48 ? 1.15 : 1.0);
     }
 
-    private static void WriteIco(string path, Image art, int[] sizes)
+    private static void WriteIco(string path, Image art, int[] sizes, float fill = 0.96f, Func<int, double>? gainForSize = null)
     {
         var frames = new List<(int Size, byte[] Data)>();
         foreach (var size in sizes)
         {
-            using var frame = Fit(art, size, size, 0.96f);
+            using var frame = Fit(art, size, size, fill, gainForSize?.Invoke(size) ?? 1.0);
             frames.Add((size, BmpFrame(frame)));
         }
 
