@@ -31,6 +31,7 @@
 - **便携冒烟**：`WallpaperGuard.exe --data-dir .test-temp/portable-smoke-… --smoke-ms 4000 --skip-startup --minimized` → 退出码 0，该目录里同时出现 `config.json` + `state.json` + `logs/guard-yyyyMMdd.log`，日志走完「已创建默认配置 → 启动对账 → 对账中 → 监控中 → 退出」。
 - **自愈端到端**：拿 `SteamPath` 为 `Q:\no-such-steam` 的隔离配置启动 → 自动弹修复窗口（798x627）→ 点「保存并继续」→ 配置文件被写回 `d:\steam` / `d:\WallpaperGuard\shadow` / `…\myprojects`；日志依次记「配置路径不可用：…」「路径已修复：…」「路径修复结果：…工坊内 1085 个作品，清单 有」，随后进入「监控中」。
 - 说明行要能自适应高度：`BuildIntro` 原本 `Dock = Fill` 且 `BuildLayout` 把该行写死 `Absolute Px(46)`，自愈说明换到两行后 96 DPI 下整段第二行被裁；改成 `RowStyle(AutoSize)` + `AutoSize = true` + `MaximumSize = (Px(780 - 48), 0)` 后两档都完整显示、与卡片留白正常。
+- **2026-12-04 20:36 已部署到安装位** `D:\WallpaperGuard\app`（用户 m01920「部署」授权，脚本 `.test-temp/deploy-v1115.ps1`）：停旧实例（PID 22568）→ 1.1.14.0 整份备份为 `app.bak-v1114`（7 文件）→ 覆盖 7 文件 → `FileVersion 1.1.15.0` / ProductVersion `1.1.15+76b81340f0b13388…` / dll `B512C0C66D123052`、Core `4A3DDA769E83E92C`（与 dist 逐位相同）/ 图标 32x32 → `--minimized` 重启 **PID 33356**，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**；`%APPDATA%\WallpaperGuard\config.json` 的 SHA256 前后同为 `22B4BDD7D5E0996B`，真实配置未被改动。
 
 ## [1.1.14] — 2026-12-04
 

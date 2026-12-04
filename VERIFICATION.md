@@ -1037,7 +1037,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 
 ### 23.7 未做 / 边界
 
-- **未部署**：安装位仍是 1.1.14.0，覆盖需要用户在聊天里说「部署」，届时把 1.1.14.0 备份成 `app.bak-v1114`。
+- **已部署（2026-12-04 20:36）**：用户 m01920「部署」授权，脚本 `.test-temp/deploy-v1115.ps1` 把 1.1.14.0 整份备份成 `app.bak-v1114` 后覆盖安装位；`FileVersion 1.1.15.0`、dll `B512C0C66D123052` / Core `4A3DDA769E83E92C` 与 dist 逐位相同、图标 32x32，重启 **PID 33356**，日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」WARN/ERROR **0**；`config.json` 哈希前后同为 `22B4BDD7D5E0996B`。部署日志 `.test-temp/deploy-v1115.log`。
 - **未在“另一台机器”上验证**：自愈与便携都是本机用隔离配置模拟的（`Q:\no-such-steam`、`.test-temp/portable-smoke-*`）。真换机时建议按 23.4 / 23.5 复跑一遍。
 - **多库只展示、不改机制**：跨卷的库依然建不了影子，「影子必须同卷」的不变量没动；向导把这条约束说出来，但不替你搬影子目录。
 - **自愈只在启动时判定一次**：运行中改路径仍走「路径设置」并提示重启（不做热重载，见 `PROGRESS.md` 第 6 节）；`--no-wizard` 与 `--smoke-ms` 会跳过自愈，`--dpi-override` 不跳过。
