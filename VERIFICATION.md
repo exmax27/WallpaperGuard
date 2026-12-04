@@ -791,3 +791,86 @@ v1.1.12 的清理功能只有一道保底：`SHFileOperation` 返回 0 + 目录�
 - 自检里那条"读不到回收站"用例用的是 `new ShellRecycler(_ => null)` + 两个真实临时目录，验证的是**不删**；判定逻辑的其余三种结局走纯函数 `VolumesWithoutGrowth`，不依赖真删。
 - 提交前先跑过一遍被废弃的写法（会真删临时目录的断言），已替换。
 
+## 21. v1.1.14 —— 按钮黑底与托盘图标放大（2026-12-04）
+
+### 21.1 现象与根因
+
+用户截图（1123x889）里每颗**次按钮的左下与右下圆角外侧**各有一个纯黑楔形：`y=399` 每角 2px、`y=403` 扩到 6px 宽、RGB `(0,0,0)`，楔形右侧还有一条由灰到黑的竖向渐变。
+
+根因是**圆角外侧那圈像素没人画**：`RoundedButton`/`RoundedPanel`/`StatusPill`/`GlyphBadge`/`PathRow` 的 `OnPaintBackground` 只做 `e.Graphics.Clear(父容器色)`，`OnPaint` 只往圆角路径**内部**填色。路径外侧依赖系统擦除——首次显示、从托盘重新 `Show`、或无效区只覆盖一部分时不会擦那一圈，双缓冲位图里就是未初始化的 0（纯黑），`SmoothingMode.AntiAlias` 再把边缘和这块黑混成渐变。
+
+另一个坑：`Clear(Color.Transparent)` 写入的是 `ARGB(0,0,0,0)`，双缓冲 BitBlt 到窗口 DC 时忽略 alpha，同样变黑。所以父色必须**实色**才可用。
+
+### 21.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `src/WallpaperGuard.App/UiControls.cs:111` | 新增 `UiTheme.BackdropOf(Control, Color fallback)`：父容器色 `A != 255` 时退回 fallback |
+| `src/WallpaperGuard.App/UiControls.cs:121` | 新增 `UiTheme.FillBackdrop(Graphics, Control, Color fallback)`：`FillRectangle` 整块铺底 |
+| `src/WallpaperGuard.App/UiControls.cs` | `RoundedPanel`(:147) / `RoundedButton`(:195) / `StatusPill`(:326) / `GlyphBadge`(:412) / `PathRow`(:524) 的 `OnPaintBackground` **与** `OnPaint` 开头都改为 `FillBackdrop` |
+| `src/WallpaperGuard.App/DashboardForm.cs:101` | 新增 `RepaintAll()`（`Invalidate(true); Update();`），在 `ShowDashboard` 与 `OnShown` 各调一次 |
+| `tools/IconPack/Program.cs:44` | 托盘素材 `Crop(tray, 8)` → `Crop(tray, 0)`（墨迹紧裁） |
+| `tools/IconPack/Program.cs` | `Fit` 新增 `alphaGain`；新增 `BoostAlpha(Bitmap, double)`；`WriteIco` 新增 `fill` 与 `gainForSize`；`WriteTintedIco` 传 `fill=1.0f` + `≤24px→1.35 / ≤48px→1.15` |
+
+### 21.3 量化证据
+
+像素统计用 Node 内置 `zlib.inflateSync` 自己解 PNG（PowerShell `GetPixel` 全画面遍历会超时；提权跑 PowerShell 也被 auto-mode 拒绝，理由"读 PNG 只需只读权限"）。判定：纯黑 = R,G,B 全 ≤8。
+
+| 图 | 区域 | 纯黑像素 |
+|---|---|---|
+| `.test-temp/dpi-96.png`（918x727） | 按钮带 x50..870 y292..350 | **0** |
+| `.test-temp/dpi-144.png`（1277x998） | 按钮带 x70..1210 y400..470 | **0** |
+| `.test-temp/dpi-96.png` | 整个客户区 x45..875 y45..685 | **0** |
+| `.test-temp/v114-main.png`（**已部署实例**，1143x897，125%） | 按钮带 y355..405 | **0** |
+| `.test-temp/v114-main.png` | 客户区 / 页脚带 y815..870 | **0** / **0** |
+
+旧基线 `.test-temp/v1113-main-96.png` 同带也是 0——`PrintWindow` 截不到用户那次的现象（该现象只在特定重绘路径下出现），所以旧基线**不构成反例**；修复的价值由代码路径与"任何区域都为 0"共同支撑。
+
+### 21.4 托盘图标：从"偏小"到"撑满格子"
+
+源图 `assets/tray-src.png`（1314x1314）的墨迹包围盒是 **908x1172**（宽高比 0.775 的细高盾牌）。旧参数 `Crop(8)` + 画布 `fill=0.96` 等比缩：横向只能填到 **0.75**，纵向也留边，20px 帧实际墨迹 15x20、meanAlpha 161。
+
+新参数 `Crop(0)` + `fill=1.0` + 小尺寸补 alpha，8 帧实测：
+
+| 帧 | 墨迹 | fillW / fillH | meanAlpha（旧 → 新） |
+|---|---|---|---|
+| 16 | 12x16 | 0.75 / **1.0** | 148 → **181** |
+| 20 | 15x20 | 0.75 / **1.0** | 161 → **185** |
+| 24 | 19x24 | — | 175 → **198** |
+| 32 | 25x32 | — | 186 → **199** |
+| 256 | 198x256 | — | 242 → **243** |
+
+宽度 0.75 是盾牌本身比例，不再是留白。
+
+### 21.5 真实托盘目视证据（已取到）
+
+用户退出全屏后重跑 `.test-temp/verify-114b.ps1`：点托盘"`^`"箭头（1626,1050）打开 Win11 溢出面板 → 整屏 `CopyFromScreen` → `.test-temp/v114-overflow-full.png`。对该图做连通域分析（阈值 `lum<215 || sat>35`，最小 25px）：
+
+| 图标 | 墨迹尺寸 |
+|---|---|
+| 我们的 P 盾（运行中绿色） | **16x20**（x1618 y863，绿色像素 120 个 → 确认用的是 `tray-running.ico`） |
+| 邻居 1 / 2 / 3 / 4 | 18x20 / 20x20 / 16x20 / 20x20 |
+| 邻居 5 / 6 / 7 / 8 | 20x20 / 15x20 / 19x20 / 20x20 |
+
+**高度全部 20px（= 125% 缩放下的托盘格子高度），我们的盾牌已经顶满上下边**，与邻居视觉一致。对比图 `.test-temp/v114-tray-compare.png`（7 倍放大 + 20px 网格）。
+
+（此前两次尝试失败：用户全屏游戏时任务栏自动隐藏，`CopyFromScreen` 只拿到游戏画面；`PrintWindow(Shell_TrayWnd)` 的通知区是 XAML 岛，画出来是黑的。这次是用户退出全屏后才成。）
+
+### 21.6 门禁
+
+| 项 | 值 |
+|---|---|
+| 构建 Core / App / SelfTest | 0 警告 0 错误 |
+| `SelfTest --phase all` | **386 项 / 失败 0 / 退出码 0** |
+| 96 / 144 截图 | 918x727 / 1277x998，7 按钮同行、「清理」仍在备份目录行、页脚对齐、无裁剪 |
+| 发布 | `dist\WallpaperGuard.exe` **1.1.14.0**、533,504 B、图标 32x32、dll `A13E7380EBDDEA07` / Core `A0A5907DA11918AA` |
+| 嵌入资源 | Node 直接在 dll 里按字节搜到 4 份新 tray ICO（`tray.ico`/`tray-running.ico`/`tray-stopped.ico`/`tray-unknown.ico`） |
+| 部署 | **已完成**（2026-12-04 18:30，用户 m01217「部署」授权）：`app.bak-v1113` 备份 1.1.13.0 → 覆盖为 1.1.14.0 → `--minimized` 重启 **PID 31200**，日志 `18:30:33` 起走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0** |
+
+### 21.7 未做 / 边界
+
+- 没有在 **144 DPI** 的真实运行环境里看托盘（本机是 125%）；144 档会用 24px 帧，该帧墨迹 19x24 同样撑满，参数一致。
+- 托盘图标的目视证据来自 **Win11 溢出面板**（折叠区），不是任务栏可见区；任务栏可见区只有用户自己解开的图标才在，程序无法控制。
+- 黑底现象本身**没能在 `PrintWindow` 下复现**，修复依据是渲染路径推断 + "所有区域纯黑像素为 0"的实测；若用户再遇到，第一时间抓 `CopyFromScreen`（能截到系统层）而不是 `PrintWindow`。
+
+
