@@ -19,7 +19,7 @@
 ### 门禁
 - 构建 `src/WallpaperGuard.App/WallpaperGuard.App.csproj` 与 `tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj`：**0 警告 0 错误**。
 - `SelfTest --phase all`：**421 项 / 失败 0 / 退出码 0**（v1.1.15 为 415 项）。
-- `dist` 已 publish 为 **1.1.16.0**（533,504 B，`ExtractAssociatedIcon` 32x32，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`）。**未部署**——本轮用户只授权改代码与跑自检。
+- `dist` 已 publish 为 **1.1.16.0**（533,504 B，`ExtractAssociatedIcon` 32x32，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`）。**2026-12-04 21:22 已部署到安装位** `D:\WallpaperGuard\app`（用户 m00359「部署」授权，脚本 `.test-temp/deploy-v1116.ps1`）：停旧实例 PID 33356 → 把 1.1.15.0 整份备份为 `app.bak-v1115`（7 文件）→ 覆盖 7 文件 → `FileVersion 1.1.16.0` / ProductVersion `1.1.16+547447fde8d59c9e…` / dll、Core 哈希与 dist 逐位相同 / 图标 32x32 → 以 `--minimized` 重启 **PID 38288**，日志走完「启动 → 监控中」、WARN/ERROR **0**；`%APPDATA%\WallpaperGuard\config.json` 的 SHA256 前后同为 `22B4BDD7D5E0996B`，真实配置未被改动。部署日志 `.test-temp/deploy-v1116.log`。
 - **测试怎么确定性触发**：正常流程里这条分支几乎不可达（前置 `HasShadow` + 作品级锁），所以让它「可达」而不是加钩子——在影子根下建一个名为 `000999` 的目录：`ShadowIds()` 用 `uint.TryParse(目录名)` 解析出 999，而 `ShadowItemPath(999)` 指向 `999` 目录（不存在），于是 `_shadows.Backup(999, …)` 稳定返回 `ShadowMissing`。没有引入 `InternalsVisibleTo`、反射或 Core 侧可测性钩子。
 - 断言覆盖：`Failed == 1`、`Backups == 0`、备份目录不出现 999、通知以 `Warning: 影子缺失，无法备份` 开头且含 999、`LastBackupDetail` 是 999 的失败详情、`LastError` 含「影子缺失：999」。
 - 只改通知调用与断言，**未动 UI**，因此不跑 96/144 截图。

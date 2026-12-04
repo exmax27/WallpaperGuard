@@ -14,7 +14,7 @@
 | `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16、18-22 节按版本，17 节是 144 DPI 蓝线排查，21 节是 v1.1.14 黑底与托盘的像素证据，23 节是 v1.1.15 自愈/便携/多库，24 节是 v1.1.16 影子缺失气泡） |
 | `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
 | `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
-| `HANDOFF.md` | ≈5.4K tok | **默认不读**：v1.1.16 全量快照（421 项 / 安装位 1.1.15.0 / 结构行号 / 部署历史 / 回滚 / 坑清单），只在需要“整体导览或某版部署记录”时读；版本与门禁数字以 `PROGRESS.md` 为准 |
+| `HANDOFF.md` | ≈5.4K tok | **默认不读**：v1.1.16 全量快照（421 项 / 安装位 1.1.16.0 / 结构行号 / 部署历史 / 回滚 / 坑清单），只在需要“整体导览或某版部署记录”时读；版本与门禁数字以 `PROGRESS.md` 为准 |
 | `AUDIT.md` / `check.md` | — | 通用提示词模板，与本项目无关，**不要读** |
 
 接手时只需两条命令确认“环境是好的”，不要跑全量验证：
@@ -162,7 +162,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **像素分析走 Node，别提权跑 PowerShell**：`run_code` 里用 `zlib.inflateSync` 手写 PNG 解码逐像素统计（`GetPixel` 全画面遍历会超时，提权裁图会被 auto-mode 拒）；合成对比图自写 `crc32` + 最小 PNG 编码器即可。
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.15.0**（2026-12-04 20:36 部署，PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；部署后 PID 33356；旧版 1.1.14.0 整份备份为 `app.bak-v1114`），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.16.0**（2026-12-04 21:22 部署，PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；部署后 PID 38288；旧版 1.1.15.0 整份备份为 `app.bak-v1115`），旧版备份在 `D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 

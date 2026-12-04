@@ -1,11 +1,11 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-04 21:20（**v1.1.16 已 publish、未部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；`dist` 已是 1.1.16.0。安装位仍是 1.1.15.0，覆盖它需要用户在聊天里另行授权「部署」）
+> 最后更新：2026-12-04 21:26（**v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
 
-**v1.1.16 已 publish、未部署（2026-12-04 21:19）**：**补上唯一一处「备份失败却不吭声」的分支**。`GuardEngine.BackupShadowLocked` 里五条备份结局——成功、目标已存在（完整/不完整）、空间不足、备份失败——本来都会弹气泡，唯独 `BackupOutcome.ShadowMissing`（影子目录在两次检查之间消失，TOCTOU 兜底）只往状态行写「影子缺失：{id}」并 `_log.Warn`，用户不看主界面就完全不知道这张壁纸连最后的影子也没了。现在该分支补一条 `Notify(NotificationLevel.Warning, "影子缺失，无法备份", …)`，文案带上 `DashboardText.BackupTrigger(missing)`（触发事件 + 工坊日志行号），与「壁纸已备份」同一口径。测试侧没有引入 `InternalsVisibleTo`/反射/可测性钩子：在影子根下建一个名为 `000999` 的目录，`ShadowIds()` 用 `uint.TryParse` 解析出 999 而 `ShadowItemPath(999)` 指向不存在的 `999` 目录，于是 `Backup(999, …)` 稳定返回 `ShadowMissing`；`RunP4` 尾部新增 6 项断言。构建 **0 警告 0 错误**，**421 项自检全通过**（v1.1.15 为 415 项），`dist` 已 publish 为 **1.1.16.0**（533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32）。只改通知调用与断言、**未动 UI**，因此没跑 96/144 截图。**未部署**。
+**v1.1.16 已提交 `447f31c`、已部署（2026-12-04 21:26）**：**补上唯一一处「备份失败却不吭声」的分支**。`GuardEngine.BackupShadowLocked` 里五条备份结局——成功、目标已存在（完整/不完整）、空间不足、备份失败——本来都会弹气泡，唯独 `BackupOutcome.ShadowMissing`（影子目录在两次检查之间消失，TOCTOU 兜底）只往状态行写「影子缺失：{id}」并 `_log.Warn`，用户不看主界面就完全不知道这张壁纸连最后的影子也没了。现在该分支补一条 `Notify(NotificationLevel.Warning, "影子缺失，无法备份", …)`，文案带上 `DashboardText.BackupTrigger(missing)`（触发事件 + 工坊日志行号），与「壁纸已备份」同一口径。测试侧没有引入 `InternalsVisibleTo`/反射/可测性钩子：在影子根下建一个名为 `000999` 的目录，`ShadowIds()` 用 `uint.TryParse` 解析出 999 而 `ShadowItemPath(999)` 指向不存在的 `999` 目录，于是 `Backup(999, …)` 稳定返回 `ShadowMissing`；`RunP4` 尾部新增 6 项断言。构建 **0 警告 0 错误**，**421 项自检全通过**（v1.1.15 为 415 项），`dist` 已 publish 为 **1.1.16.0**（533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32）。只改通知调用与断言、**未动 UI**，因此没跑 96/144 截图。**21:22 已部署到安装位**（用户 m00359「部署」授权，脚本 `.test-temp/deploy-v1116.ps1`：旧版 1.1.15.0 整份备份为 `app.bak-v1115`（7 文件），覆盖后 `FileVersion=1.1.16.0`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E` 与 dist 逐位相同、图标 32x32，重启 **PID 38288**；日志 WARN/ERROR **0**，真实配置哈希前后同为 `22B4BDD7D5E0996B`）。
 
 **上一版（v1.1.15）已 publish、已提交 `57b2ec1`、已部署（2026-12-04 20:36）**：**通用性改造（范围 1）**，让程序换台电脑 / 换账号也能简单配置后直接跑。①**启动自愈**——`Program.RunRepairIfNeeded`(170) 在 `LoadOrCreateAt` 之后、`Validate` 之前用 `SetupProbe.Inspect` 体检配置里的三条路径，不成立就写 WARN 日志、用本机注册表探测结果覆盖 `config.Clone()` 副本、弹 `SetupWizardForm` 的 `WizardMode.Repair`（标题「WallpaperGuard 路径修复」、说明行逐条列出「Steam 根目录：目录不存在；影子目录：与 Steam 不在同一磁盘卷」），保存后重新读配置再启动保护。②**便携数据目录**——新增 `--data-dir <path>` 与 `--portable`（exe 同级 `data`），`AppConfig.DataDir` 改为 `_dataDirOverride ?? %APPDATA%\WallpaperGuard`(`AppConfig.cs:29`)、`ConfigPath` 自动跟随，配置/状态/日志一起搬；`StartupManager.BuildCommand(string?)`(48) 把 `--data-dir` 一并写进 HKCU Run，否则开机自启动会退回 `%APPDATA%` 读另一份配置。③**向导多库展示**——`SetupProbe.ListLibraries`(68) 列出本机所有 Steam 库，逐条标「N 张壁纸 · 可建影子 / 不在影子目录所在卷，建不了影子」，多库且有库建不了影子时整行标红（硬链接必须同卷这条约束此前完全不可见）。构建 **0 警告 0 错误**，**415 项自检全通过**（v1.1.14 为 386 项：`RunP0` +5、`RunP11` +24），向导 96/144 两档复核（798x627 / 1109x858，含自愈与首次运行两种形态），便携冒烟与自愈端到端各跑通一轮；`dist` 已 publish 为 **1.1.15.0**（533,504 B，dll `B512C0C66D123052` / Core `4A3DDA769E83E92C`，图标 32x32）。**20:36 已部署到安装位**（用户 m01920「部署」授权，脚本 `.test-temp/deploy-v1115.ps1`：旧版 1.1.14.0 整份备份为 `app.bak-v1114`（7 文件），覆盖后 `FileVersion=1.1.15.0`、ProductVersion `1.1.15+76b81340f0b13388…`、dll/Core 哈希与 dist 逐位相同、图标 32x32，重启 **PID 33356**；日志走完「未启动 → 启动对账 → 对账中 → 监控中 → 绿色」，WARN/ERROR **0**；`%APPDATA%\WallpaperGuard\config.json` 的 SHA256 前后都是 `22B4BDD7D5E0996B`，**真实配置未被改动**）。
 
@@ -23,12 +23,12 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.16**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**未部署**） |
+| 版本 | **v1.1.16**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**） |
 | exe | `dist\WallpaperGuard.exe` = **v1.1.16.0**（533,504 B，2026-12-04 21:15 publish；ProductVersion `1.1.16+547447fde8d59c9e…`） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`EBFAFE337EC7A92C`**、`WallpaperGuard.Core.dll` **`5AD509415220924E`**（v1.1.16 产物）；v1.1.15 为 `B512C0C66D123052` / `4A3DDA769E83E92C` |
 | 提交 | v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前仍是 v1.1.15.0**，2026-12-04 20:36 部署，部署时 PID **33356**；**v1.1.16 已 publish 但未部署**——覆盖安装位需要在聊天里拿到「部署」授权；旧版 1.1.14.0 整份备份为 `app.bak-v1114`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.16.0**，2026-12-04 21:22 部署，部署后 PID **38288**；旧版 1.1.15.0 整份备份为 `app.bak-v1115`，再前的 1.1.14.0 为 `app.bak-v1114`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
@@ -41,7 +41,7 @@
 | 构建（Core + App + SelfTest，v1.1.16） | 0 警告 0 错误（2026-12-04 21:14 实测，App 与 SelfTest 两个 csproj 各一行「0 个警告 / 0 个错误」，日志 `.test-temp/build-116-app.log` / `.test-temp/build-116-test.log`） |
 | 自检 `--phase all`（v1.1.16） | **421 项 / 失败 0 / 退出码 0**（v1.1.15 为 415 项：`RunP4` 尾部 +6 项「影子缺失（TOCTOU 兜底）」子场景——`Failed == 1`、`Backups == 0`、备份目录不出现 999、通知以 `Warning: 影子缺失，无法备份` 开头且含 999、`LastBackupDetail` 是 999 的失败详情、`LastError` 含「影子缺失：999」；日志 `.test-temp/selftest-116.log`，grep '  OK' 计数 421） |
 | 发布（v1.1.16） | **已完成**（2026-12-04 21:15）：`dist\WallpaperGuard.exe` FileVersion **1.1.16.0**、533,504 B、`ExtractAssociatedIcon` 32x32；dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`（校验脚本 `.test-temp/verify-116.ps1` → `.test-temp/verify-116.log`） |
-| 部署（v1.1.16） | **未部署**：覆盖安装位需要在聊天里拿到用户「部署」授权；安装位仍是 v1.1.15.0 |
+| 部署（v1.1.16） | **已完成**（2026-12-04 21:22，用户 m00359「部署」授权，脚本 `.test-temp/deploy-v1116.ps1`）：停 PID 33356 → 1.1.15.0 备份为 `app.bak-v1115`（7 文件）→ 覆盖 7 文件 → `FileVersion=1.1.16.0`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`（与 dist 相同）、图标 32x32 → 重启 PID **38288**；日志 WARN/ERROR **0**，配置哈希前后同为 `22B4BDD7D5E0996B`；记录 `.test-temp/deploy-v1116.log` |
 | UI 截图（v1.1.16） | **未跑**：只改了一条 `Notify` 调用与自检断言，没动任何布局/文案函数，96/144 两档不需要重截 |
 | 构建（Core + App + SelfTest，v1.1.15） | 0 警告 0 错误（2026-12-04 20:26 实测，App 1.02s / SelfTest 0.76s） |
 | 自检 `--phase all`（v1.1.15） | **415 项 / 失败 0 / 退出码 0**（v1.1.14 为 386 项：`RunP0` +5 项数据目录切换/复位、`RunP11` +24 项 `NeedsRepair` 与 `RepairReason` 文案、三种窗口标题与按钮互不相同、`ListLibraries` 双库与 `CanHostShadow`、`LibrarySummary` 三种说法、`DataDirSummary`） |
@@ -117,7 +117,7 @@
 | 托盘三态 | 绿 `(94,231,137)→(9,194,97)`、灰 `(148,155,165)`、黑 `(0,0,0)`（本轮未改） |
 | 部署 | **已覆盖安装位**（用户 m01300「部署」授权，脚本 `.test-temp/deploy-v118.ps1`）：安装位现为 **1.1.8.0**（exe `88EECF8E8EDF74FC` / dll `0AA485C93AAE28D4`），部署时 PID **25208**，启动日志 155 行、WARN/ERROR **0**；旧版备份 `app.bak-v117` |
 | 12-03 蓝线排查回滚后复测 | 构建 0 警告 0 错误；`--phase all` **229 项 / 0 失败 / 退出码 0**；`grep -rn "WG_DEBUG" src/` 无命中、`git diff` 为空（记录于 `CHANGELOG.md` 的 `## [未发布] — 2026-12-03`；本轮只做文档同步，未重跑） |
-| 安装位进程 | **正在运行 v1.1.15.0**（v1.1.16 未部署）（PID **33356**，2026-12-04 20:36 部署后以 `--minimized` 拉起，托盘常驻；PID 每次重启都会变，以 `Get-Process` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
+| 安装位进程 | **正在运行 v1.1.16.0**（PID **38288**，2026-12-04 21:22 部署后以 `--minimized` 拉起，托盘常驻；PID 每次重启都会变，以 `Get-Process` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
 
 ## 4. 快速定位表（想改 X → 去哪）
 
@@ -202,7 +202,7 @@
 
 0. ~~**v1.1.14 收尾**~~ **已全部完成（2026-12-04 19:40）**：代码 / dist / 提交 / 部署 / 托盘目视证据均已在 18:36 前完成；**清理窗口的成功路径 GUI 端到端也已在 19:30 补完**——隔离数据两轮（`%TEMP%` 与 `D:\WallpaperGuard\probe`，后者与真实备份同卷）跑通「点清理 → 全选 → 确认 → 已把 3 张备份（1.51 KB）移入回收站。」并从回收站原样还原（文件/字节逐项相同），真实库只做打开与取消、42 目录 / 359 文件 / 3,567,262,318 B 未变。证据 `VERIFICATION.md` 第 22 节。**没有对真实备份执行删除**（那需要用户在聊天里单独授权；回收站可写性由 20.5 节用户亲手跑的 `verify-recycle.cmd` 单独证明）。
 0.1 **下一步候选（未开工）**：① 若要对真实库做一次清理演练，需用户明确授权并指定具体作品 id，流程照第 22 节；② 其余见下面 2 / 5 / 6 三条。
-0.15 ~~**v1.1.16 补「影子缺失」气泡**~~ **代码与门禁已完成（2026-12-04 21:19）**：`GuardEngine.BackupShadowLocked` 的 `ShadowMissing` 分支补一条 `Notify(Warning, "影子缺失，无法备份", …)`(781-782)，`RunP4` 尾部 +6 项断言（用零填充目录名 `000999` 让 `Backup(999, …)` 稳定返回 `ShadowMissing`，不引入可测性钩子），构建 0 警告、**421 项自检全通过**、`dist` 已 publish 为 1.1.16.0。**未部署**——覆盖安装位需要用户在聊天里说「部署」。只改通知与断言、未动 UI，因此没重截 96/144。
+0.15 ~~**v1.1.16 补「影子缺失」气泡**~~ **代码与门禁已完成（2026-12-04 21:19）**：`GuardEngine.BackupShadowLocked` 的 `ShadowMissing` 分支补一条 `Notify(Warning, "影子缺失，无法备份", …)`(781-782)，`RunP4` 尾部 +6 项断言（用零填充目录名 `000999` 让 `Backup(999, …)` 稳定返回 `ShadowMissing`，不引入可测性钩子），构建 0 警告、**421 项自检全通过**、`dist` 已 publish 为 1.1.16.0。**21:22 已部署**（用户 m00359「部署」，脚本 `.test-temp/deploy-v1116.ps1`：`app.bak-v1115` 备份旧版 → 覆盖 → PID 38288，WARN/ERROR 0，配置哈希未变）。只改通知与断言、未动 UI，因此没重截 96/144。
 0.2 ~~**v1.1.15 通用性改造（范围 1）**~~ **已完成代码与门禁（2026-12-04 20:30）**：启动自愈 + 便携数据目录 + 向导多库展示，构建 0 警告、415 项自检全通过、向导两档截图 + 便携冒烟 + 自愈端到端均已跑通，`dist` 已 publish 为 1.1.15.0。**已提交 `57b2ec1`（15 文件 / +627 −60）、20:36 已部署**（旧版备份 `app.bak-v1114`，PID 33356，日志 WARN/ERROR 0，真实配置哈希未变）。**剩余只有第 6 条的换机真实验证**。部署后界面已复核（1143x897，无裁剪）；`HANDOFF.md` 已升到 v1.1.15（标题/状态/版本表/代码位置/已知边界/部署历史全部同步）。范围 2（多卷影子根）与范围 3（向导改 AppId）本轮明确不做：前者会动“影子必须同卷”的不变量，后者与 `PRD.md` 第 3 节冲突。
 6. **换机后的真实场景尚未在“另一台机器”上验证**（v1.1.15 遗留）：自愈与便携都是在本机用隔离配置模拟的（`Q:\no-such-steam`、`--data-dir .test-temp/…`）。若将来真换机，建议照 `VERIFICATION.md` 第 23 节走一遍：拷 `dist` 或整个便携目录 → 首次启动应弹自愈 → 保存后确认影子与备份都指向新盘。
 

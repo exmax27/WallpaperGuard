@@ -1,8 +1,8 @@
 # WallpaperGuard 交接说明（v1.1.16）
 
-日期：2026-12-04 21:22（**v1.1.16 已构建、自检 421 项 / 0 失败、publish 为 1.1.16.0，未部署**；v1.1.15 的自愈/便携/多库、96/144 两档向导截图与部署后界面复核见第 1 节与 `VERIFICATION.md` 第 23 节，v1.1.14 的黑底修复与清理窗口 GUI 端到端见第 21/22 节）
+日期：2026-12-04 21:26（**v1.1.16 已构建、自检 421 项 / 0 失败、publish 为 1.1.16.0，21:22 已部署到安装位**；v1.1.15 的自愈/便携/多库、96/144 两档向导截图与部署后界面复核见第 1 节与 `VERIFICATION.md` 第 23 节，v1.1.14 的黑底修复与清理窗口 GUI 端到端见第 21/22 节）
 工作区：`D:\Work place\DSH\wallpaper`（分支 `master`，工作区干净）
-状态：**`dist` 已是 v1.1.16.0，安装位 `D:\WallpaperGuard\app` 仍是 v1.1.15.0（v1.1.16 未部署）**（dist 21:15 publish，533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32；安装位 20:36 覆盖为 1.1.15.0，旧版 1.1.14.0 已整份备份为 `D:\WallpaperGuard\app.bak-v1114`）。安装位**当前正在运行 v1.1.15.0**（托盘常驻，日志 WARN/ERROR 0；PID 每次重启都变，以进程 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准——部署后为 **33356**）。**覆盖安装位需要用户在聊天里说「部署」**（选项卡片不算授权）。
+状态：**`dist` 与安装位 `D:\WallpaperGuard\app` 都是 v1.1.16.0**（dist 21:15 publish / 安装位 21:22 覆盖，533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32；旧版 1.1.15.0 已整份备份为 `D:\WallpaperGuard\app.bak-v1115`）。安装位**当前正在运行 v1.1.16.0**（托盘常驻，日志 WARN/ERROR 0；PID 每次重启都变，以进程 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准——部署后为 **38288**）。**覆盖安装位需要用户在聊天里说「部署」**（选项卡片不算授权）。
 
 > 本文件是**当前状态快照 + 历史部署记录**。接手规矩以 `AGENTS.md` 为准、实时进度以 `PROGRESS.md` 为准；本文件回答"这东西现在是什么样、以前怎么演进、下次升级怎么走"。
 
@@ -48,7 +48,7 @@
 | 1.1.13 | 回收站双层实测保险（`SHQueryRecycleBin` + 前置校验 + 后置 `VolumesWithoutGrowth`），378 → 386 项；已部署（22:28） |
 | 1.1.14 | 按钮黑底修复（`UiTheme.BackdropOf`/`FillBackdrop` + `RepaintAll`）+ 托盘图标放大（`Crop(tray,0)`、`fill=1.0`、小尺寸补 alpha），仍 386 项；已部署（12-04 18:30） |
 | 1.1.15 | 换机自愈（`Program.RunRepairIfNeeded` + `WizardMode.Repair` + `SetupProbe.NeedsRepair`）+ 便携数据目录（`AppConfig.UseDataDir` + `--data-dir`/`--portable` + `StartupManager.BuildCommand(string?)`）+ 向导多库展示（`SteamLibrary`/`ListLibraries`/`LibrarySummary`），386 → **415 项**；已部署（12-04 20:36） |
-| 1.1.16 | 补「影子缺失」气泡（`GuardEngine.BackupShadowLocked` 的 `BackupOutcome.ShadowMissing` 分支 + `Notify(Warning, "影子缺失，无法备份", …)` 781-782），415 → **421 项**（`RunP4` +6）；**已 publish、未部署**（12-04 21:15） |
+| 1.1.16 | 补「影子缺失」气泡（`GuardEngine.BackupShadowLocked` 的 `BackupOutcome.ShadowMissing` 分支 + `Notify(Warning, "影子缺失，无法备份", …)` 781-782），415 → **421 项**（`RunP4` +6）；**已 publish（21:15）、已提交 `447f31c`、已部署（21:22）** |
 
 ## 3. 运行方式
 
@@ -100,7 +100,7 @@
 - Core / App / SelfTest 三份构建：**0 警告、0 错误**（v1.1.16：App 与 SelfTest 两个 csproj 各一行「0 个警告 / 0 个错误」，日志 `.test-temp/build-116-app.log` / `.test-temp/build-116-test.log`）。
 - 自检 `--phase all`：**421 项、失败 0 项、退出码 0**（v1.1.16 实测，日志 `.test-temp/selftest-116.log`，grep '  OK' 计数 421、末行「检查 421 项，失败 0 项。」；基线：v1.1.15 415、v1.1.14 386、v1.1.13 386、v1.1.12 378）。
 - publish 退出码 0（2026-12-04 21:15，v1.1.16）：`dist\WallpaperGuard.exe` 533,504 B / FileVersion **1.1.16.0** / ProductVersion `1.1.16+547447fde8d59c9e…` / `ExtractAssociatedIcon` **32x32**；`WallpaperGuard.dll` SHA256 前 16 位 **`EBFAFE337EC7A92C`**；`WallpaperGuard.Core.dll` **`5AD509415220924E`**（校验脚本 `.test-temp/verify-116.ps1` → `.test-temp/verify-116.log`）。
-- **v1.1.16 未跑 UI 截图**：只改了一条 `Notify` 调用与自检断言，没有动任何布局或文案函数，96/144 两档不需要重截。**未部署**：安装位仍是 1.1.15.0。
+- **v1.1.16 未跑 UI 截图**：只改了一条 `Notify` 调用与自检断言，没有动任何布局或文案函数，96/144 两档不需要重截。**已部署（2026-12-04 21:22）**：脚本 `.test-temp/deploy-v1116.ps1`，旧版 1.1.15.0 备份为 `app.bak-v1115`，重启 PID 38288，日志 WARN/ERROR 0，配置哈希未变。
 - publish 记录（v1.1.15，2026-12-04 20:27）：`dist\WallpaperGuard.exe` 533,504 B / FileVersion **1.1.15.0** / ProductVersion `1.1.15+76b81340…`；`WallpaperGuard.dll` **`B512C0C66D123052`**；`WallpaperGuard.Core.dll` **`4A3DDA769E83E92C`**。
 - **v1.1.15 新增验证**：向导/自愈 96 与 144 两档外框 **798x627 / 1109x858**（说明行改 `AutoSize` 后连 3 行也不裁，`.test-temp/cleanup-gui/wiz-repair-96.png` / `-144.png` / `wiz-firstrun-96.png` / `-144.png`）；便携冒烟 `--data-dir .test-temp/portable-smoke-… --smoke-ms 4000 --skip-startup --minimized` 退出码 0 且该目录同时出现 `config.json` + `state.json` + `logs/`；自愈端到端（`.test-temp/repair-115.ps1`，隔离配置 `SteamPath=Q:\no-such-steam`）点「保存并继续」后配置被写回 `d:\steam` / `d:\WallpaperGuard\shadow` / `d:\steam\…\myprojects`，日志记「配置路径不可用：…」→「路径已修复：…」→ 进入「监控中」；**部署后界面复核**（`.test-temp/v115-main-print.png`，1143x897）四角干净、7 按钮同行、「清理」仍在备份目录行、页脚对齐。
 - **黑底量化（v1.1.14）**：Node 自解 PNG 逐像素统计，纯黑 = RGB 全 ≤8。96 档按钮带 x50..870 y292..350 **0 个**、144 档 x70..1210 y400..470 **0 个**、**已部署实例** `v114-main.png`（1143x897，125%）按钮带 y355..405 与整个客户区、页脚带 **全 0**。
@@ -155,10 +155,10 @@
 
 ## 8. 后续建议
 
-0. **待办：把 v1.1.16 部署到安装位**（需用户在聊天里说「部署」）——`dist` 已是 1.1.16.0，脚本照 `.test-temp/deploy-v1115.ps1` 改 `$bak`（下一份应为 `app.bak-v1115`）与日志名；预期只有备份通知的一处行为差异，界面无变化，部署后核对 `FileVersion=1.1.16.0`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`、日志 WARN/ERROR 0。
+0. ~~**把 v1.1.16 部署到安装位**~~（2026-12-04 21:22 已完成）：用户 m00359「部署」授权，脚本 `.test-temp/deploy-v1116.ps1`（由 v1115 脚本改 `$bak`/日志名/版本预检而来）停 PID 33356 → 1.1.15.0 整份备份为 `app.bak-v1115`（7 文件）→ 覆盖 7 文件 → `FileVersion=1.1.16.0`、ProductVersion `1.1.16+547447fde8d59c9e…`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E` 与 dist 逐位相同、图标 32x32 → `--minimized` 重启 **PID 38288**，日志 WARN/ERROR 0，`%APPDATA%` 配置哈希前后同为 `22B4BDD7D5E0996B`；记录 `.test-temp/deploy-v1116.log`。
 1. ~~部署 1.1.15 + 部署后验证~~（2026-12-04 20:36 / 20:39 均已完成）：备份 `app.bak-v1114`（7 文件）→ 覆盖 → 重启 PID **33356**，`FileVersion 1.1.15.0`、dll `B512C0C66D123052`、Core `4A3DDA769E83E92C`、图标 32x32，日志 WARN/ERROR 0，`%APPDATA%` 配置哈希前后同为 `22B4BDD7D5E0996B`；部署实例主界面 1143x897 四角干净、7 按钮同行、页脚对齐（`.test-temp/v115-main-print.png`）。**下一步只剩「换机真实场景」**（第 7 节末条、`VERIFICATION.md` 第 23 节）；若要对真实备份真正执行一次删除，仍需用户在聊天里单独授权并指定作品 id。
 2. 下一批候选（见 `PROGRESS.md` 第 7 节）：**深色模式**（工作量不小、用户价值明显，至今未做）；其余均为已划掉的历史项。144 DPI 蓝线优先级最低。
-3. 升级流程固定为：退出程序（`Stop-Process` 后要循环 `Kill()` + `WaitForExit` + `Start-Sleep`）→ 先整份备份旧目录为 `app.bak-vXXX` → 用新 `dist\` **整目录**覆盖 `D:\WallpaperGuard\app`（不要只换 exe）→ 以 `--minimized` 重启 → 核对 `FileVersion` 与日志 WARN/ERROR 计数。现成脚本：`.test-temp/deploy-v1115.ps1`（改 `$bak` 与日志名即可复用；它比早期版本多了 dist 版本/哈希预检与配置哈希前后比对）。
+3. 升级流程固定为：退出程序（`Stop-Process` 后要循环 `Kill()` + `WaitForExit` + `Start-Sleep`）→ 先整份备份旧目录为 `app.bak-vXXX` → 用新 `dist\` **整目录**覆盖 `D:\WallpaperGuard\app`（不要只换 exe）→ 以 `--minimized` 重启 → 核对 `FileVersion` 与日志 WARN/ERROR 计数。现成脚本：`.test-temp/deploy-v1116.ps1`（改 `$bak`、日志名与版本预检三处即可复用；它比早期版本多了 dist 版本/哈希预检与配置哈希前后比对）。
 
 ## 9. 部署历史
 

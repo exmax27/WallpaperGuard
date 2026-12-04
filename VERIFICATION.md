@@ -1083,9 +1083,9 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 
 校验脚本 `.test-temp/verify-116.ps1` → `.test-temp/verify-116.log`。
 
-### 24.5 没做的部分（明确的边界）
+### 24.5 部署与没做的部分（明确的边界）
 
-- **未部署**：`dist` 是 1.1.16.0，安装位 `D:\WallpaperGuard\app` 仍是 1.1.15.0；覆盖安装位需要用户在聊天里说「部署」。
+- **已部署（2026-12-04 21:22）**：用户 m00359「部署」授权，新写脚本 `.test-temp/deploy-v1116.ps1`（照 23.7 用的 v1115 脚本改 `$bak`/日志名/版本预检三处）——停 PID 33356 → 把 1.1.15.0 整份备份为 `app.bak-v1115`（7 文件）→ 覆盖 7 文件 → `FileVersion 1.1.16.0`、ProductVersion `1.1.16+547447fde8d59c9e…`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E` 与 dist 逐位相同、图标 32x32 → 以 `--minimized` 重启 **PID 38288**，日志 WARN/ERROR **0**，`config.json` 哈希前后同为 `22B4BDD7D5E0996B`。记录 `.test-temp/deploy-v1116.log`。
 - **未跑 96/144 截图**：只加了一条 `Notify` 调用与自检断言，没动任何布局、字号、行高或 `DashboardText` 函数，因此不需要重裁两档。
 - **气泡是否真被用户看见不由程序保证**：`WinNotifier` 只把标题/正文截到 63/255 字符后 `ShowBalloonTip(5000)`，最终显不显示还取决于系统通知设置与专注助手。所以这条失败同时留在状态行（`LastError`）与日志（WARN）里，气泡只是加速发现。
 - **没有做「影子目录整体消失」的额外探测**：`InspectHealth`(304) 只按 `index.json` 逐条实测已登记的 id，若磁盘上 `000999` 这类零填充目录存在，会归到「索引无记录」；本轮不改体检语义。
