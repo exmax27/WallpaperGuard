@@ -3,6 +3,35 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.15] — 2026-12-04
+
+**换台电脑也能直接跑：路径失效时自动弹修复向导、配置/状态/日志可随 exe 走（便携）、向导列出所有 Steam 库**
+
+### 新增
+- `src/WallpaperGuard.App/CommandLineOptions.cs`：新增 `--portable`（数据目录 = exe 同级 `data`，常量 `PortableDataFolderName`(22)）与 `--data-dir <path>`；record 末尾加第 10 个参数 `string? DataDir`(19)。`Parse` 里 `configPath` 初值改为 `null`，循环结束后先 `AppConfig.UseDataDir(dataDir)`(90) 再 `configPath ??= AppConfig.ConfigPath`(91)——顺序反了就会读到旧目录。
+- `src/WallpaperGuard.Core/AppConfig.cs`：`DataDir` 由只读表达式改为 `_dataDirOverride ?? DefaultDataDir`(29)，新增 `DefaultDataDir`(19)、`UsesCustomDataDir`(32)、`UseDataDir(string?)`(40)（传空复位回 `%APPDATA%\WallpaperGuard`）；`ConfigPath`(34) 自动跟随。
+- `src/WallpaperGuard.App/Program.cs`：新增 `RunRepairIfNeeded`(170)——启动时用 `SetupProbe.Inspect` 体检配置里的三条路径，不成立就 `logger.Warn("配置路径不可用：…")`、用本机探测结果覆盖 `config.Clone()` 副本、弹 `SetupWizardForm` 的 `WizardMode.Repair`；保存后返回 true，调用方重新 `LoadOrCreateAt`(46-51)。`Parse` 之后再补一次 `AppConfig.UseDataDir(options.DataDir)`(30)，防将来 `Parse` 改动导致退回 `%APPDATA%`。
+- `src/WallpaperGuard.App/SetupWizardForm.cs`：`_settingsMode` 布尔升级为 `WizardMode { FirstRun, Settings, Repair }`(8)，派生 `IsSettings`(52) / `IsRepair`(55)，日志用 `ModeName()`(576)；`ClientSize` 780x540 → **780x580**；字段卡片 `RowCount` 7 → 8，新增多库摘要行 `_libraries` 与 `RefreshLibraries`(479)（Steam 路径无效时整行收起；多库且有库建不了影子时整行标 `IssueRed`）。
+- `src/WallpaperGuard.Core/SetupProbe.cs`：新增 `record SteamLibrary(string Path, int ItemCount, bool HasContentDir, bool CanHostShadow)`(54)、`ListLibraries(string? steamPath, uint appId, string? shadowRoot)`(68)（复用 `SteamWorkshop.FindLibraries`，`CanHostShadow` 由 `PathUtil.SameVolume` 判定）、`NeedsRepair(SetupInspection)`(91)。
+- `src/WallpaperGuard.Core/DashboardText.cs`：新增 244-300 小节——`RepairWindowTitle`(244)、`RepairHeaderTitle`(247)、`RepairHeaderSubtitle`(250)、`RepairSaveButton`(252)、`RepairCancelButton`(254)、`RepairSkipped`(256)、`RepairReason`(259)、`LibraryLine`(277)、`LibrarySummary`(287)、`DataDirSummary`(300)。
+- `src/WallpaperGuard.App/StartupManager.cs`：`BuildCommand()`(42) 改为委托 `BuildCommand(string? dataDir)`(48)，便携时把 ` --data-dir "<dir>"` 一起写进 HKCU Run。
+- `tests/WallpaperGuard.SelfTest/Program.cs`：`RunP0` 加 5 项（自定义数据目录生效 / `ConfigPath` 跟随 / 空白视为未指定 / 复位回 `%APPDATA%`，`finally` 里 `UseDataDir(null)`）；`RunP11` 加 24 项（`NeedsRepair` 两态、`RepairReason` 文案、三种窗口标题与两套按钮文案互不相同、`ListLibraries` 双库与 `CanHostShadow` 判定、`LibrarySummary` 三种说法、`DataDirSummary`）。**基线 386 → 415。**
+
+### 为什么
+- **换机后不能“静默失效”**：`AppConfig.Validate` 只写日志、不阻断（本来就是刻意的，避免一条失效路径把程序拦死），于是旧配置跟着电脑搬走时，界面会一直红条、一张影子也建不起来，用户无从下手。自愈向导把“为什么不能用”直接写进说明行——`RepairReason` 把 `SetupIssue` 翻成「Steam 根目录：目录不存在；影子目录：与 Steam 不在同一磁盘卷，硬链接会失败」——再按本机探测预填三条路径，一次点击就恢复保护。
+- **自愈要排在首次向导之后，且只在启动时判定**：先弹首次向导时若再按旧配置判定，会叠出第二个模态窗口；运行中不重判，因为用户可能只是临时拔了移动硬盘，过一会儿又插回来。所以 `wizardShown` 为真就跳过自愈，且自愈只在 `Program.Main` 调一次。
+- **便携必须连自启动命令一起改**：`StartupManager` 原本只写 `"exe" --minimized`，便携后开机启动会退回 `%APPDATA%`，读到的是另一份（甚至新造的默认）配置——表现是“开机后什么都没保护”。把 `--data-dir` 写进 Run 值才算真便携。
+- **`UseDataDir` 必须早于 `Logger`**：日志目录默认是 `AppConfig.DataDir\logs`，晚一步调用日志就落到 `%APPDATA%`，便携目录里只剩配置没有日志。同理 `Parse` 内部也要自己调一次，因为 `--config` 的默认值就是从那时的 `ConfigPath` 推出来的。
+- **多库要摆到明面上**：`SteamWorkshop.FindLibraries` 早就支持多库，但硬链接要求影子与内容同卷——多库横跨两个盘时只有一个库能建影子，这条约束此前完全不可见。向导识别到多个库时逐条列出「路径（N 张壁纸 · 可建影子 / 不在影子目录所在卷，建不了影子）」，并把整行标红，用户才知道该把影子目录放到哪个卷。
+
+### 门禁
+- 构建 `src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release`：**0 警告 0 错误**。
+- `SelfTest --phase all`：**415 项 / 失败 0 / 退出码 0**（v1.1.14 为 386 项）。
+- 向导四张截图（`--dpi-override 96|144`，脚本 `.test-temp/wizard-115.ps1`）：`wiz-repair-96.png` **798x627** / `wiz-repair-144.png` **1109x858**（标题「WallpaperGuard 路径修复」、页头「路径需要重新确认 / 换机器 · 换盘符 · 目录被移动」、说明两行完整、多库行「检测到的 Steam 库：d:\steam（1085 张壁纸 · 可建影子）」、按钮「重新检测 / 先不修 / 保存并继续」）；`wiz-firstrun-96.png` 798x627 / `wiz-firstrun-144.png` 1109x858（按钮「重新检测 / 稍后再说 / 保存并启动」）。
+- **便携冒烟**：`WallpaperGuard.exe --data-dir .test-temp/portable-smoke-… --smoke-ms 4000 --skip-startup --minimized` → 退出码 0，该目录里同时出现 `config.json` + `state.json` + `logs/guard-yyyyMMdd.log`，日志走完「已创建默认配置 → 启动对账 → 对账中 → 监控中 → 退出」。
+- **自愈端到端**：拿 `SteamPath` 为 `Q:\no-such-steam` 的隔离配置启动 → 自动弹修复窗口（798x627）→ 点「保存并继续」→ 配置文件被写回 `d:\steam` / `d:\WallpaperGuard\shadow` / `…\myprojects`；日志依次记「配置路径不可用：…」「路径已修复：…」「路径修复结果：…工坊内 1085 个作品，清单 有」，随后进入「监控中」。
+- 说明行要能自适应高度：`BuildIntro` 原本 `Dock = Fill` 且 `BuildLayout` 把该行写死 `Absolute Px(46)`，自愈说明换到两行后 96 DPI 下整段第二行被裁；改成 `RowStyle(AutoSize)` + `AutoSize = true` + `MaximumSize = (Px(780 - 48), 0)` 后两档都完整显示、与卡片留白正常。
+
 ## [1.1.14] — 2026-12-04
 
 **修掉主界面按钮四角的黑底；把托盘图标放大到与其他软件视觉相当**

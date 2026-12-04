@@ -25,6 +25,9 @@ internal static class Program
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
 
             var options = CommandLineOptions.Parse(args);
+            // Parse 内部已调过一次（配置/状态/日志的默认位置要跟着数据目录走）；这里再落一次是幂等的，
+            // 万一将来 Parse 不再自己调用，启动链也不会退回 %APPDATA%。
+            AppConfig.UseDataDir(options.DataDir);
 
             // 必须在创建任何窗体之前定好缩放系数：窗体用 AutoScaleMode.None，尺寸和字号都由它换算。
             var plan = UiScale.Initialize(options.DpiOverride);
@@ -38,10 +41,15 @@ internal static class Program
                 $"界面缩放：DPI {UiScale.Dpi}（覆盖 {(options.DpiOverride > 0 ? options.DpiOverride.ToString() : "无")}），" +
                 $"系数 {plan.Scale:0.###}，客户区 {plan.Width}x{plan.Height}");
             // 首次运行引导：只在缺配置（或 --setup 强制）且不在自动化入口时弹，写完配置再启动保护。
-            if (options.ShouldRunSetup)
-                RunSetupIfNeeded(options, logger);
+            var wizardShown = options.ShouldRunSetup && RunSetupIfNeeded(options, logger);
 
             var config = AppConfig.LoadOrCreateAt(options.ConfigPath, logger);
+
+            // 换机器 / 换盘符 / 目录被移动后，配置里的旧路径会整片失效（Validate 只记日志、不阻断），
+            // 表现是界面一直红条、一张影子都建不起来。这里在启动时先探测一次，失效就当场引导修复。
+            if (!wizardShown && RunRepairIfNeeded(config, options, logger))
+                config = AppConfig.LoadOrCreateAt(options.ConfigPath, logger);
+
             config.Validate(logger);
             if (!options.SkipStartup)
                 StartupManager.Apply(config.AutoStart, logger);
@@ -123,20 +131,21 @@ internal static class Program
     /// 首次运行（或 --setup）时先让用户确认三处路径。配置已存在且非强制时直接跳过。
     /// 用户点“稍后再说”且此前没有配置时，用检测到的路径写一份初始配置，避免落到硬编码的 D:steam。
     /// </summary>
-    private static void RunSetupIfNeeded(CommandLineOptions options, Logger logger)
+    private static bool RunSetupIfNeeded(CommandLineOptions options, Logger logger)
     {
         var exists = File.Exists(options.ConfigPath);
         if (exists && !options.ForceSetup)
-            return;
+            return false;
 
         var seed = exists
             ? AppConfig.LoadOrCreateAt(options.ConfigPath, logger)
             : SeedConfig();
 
-        using var wizard = new SetupWizardForm(seed, options.ConfigPath, logger, autoDetect: !exists);
+        using var wizard = new SetupWizardForm(
+            seed, options.ConfigPath, logger, autoDetect: !exists, WizardMode.FirstRun);
         wizard.ShowDialog();
         if (wizard.Saved || exists)
-            return;
+            return true;
 
         try
         {
@@ -147,6 +156,60 @@ internal static class Program
         {
             logger.Error($"引导跳过时写初始配置失败：{options.ConfigPath}", ex);
         }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 换机自愈：配置里的路径在这台机器上不成立（盘符变了、目录被移走、影子跨卷）时，
+    /// 直接弹路径修复窗口并预填本机探测结果。返回 true 表示配置已写回，调用方要重新读一遍。
+    /// 冒烟（--smoke-ms）与 --no-wizard 一律跳过，避免自动化脚本卡在模态窗口上；
+    /// DPI 回归允许弹窗（路径本来就有效时不会触发，路径失效时正该看见修复窗口），
+    /// 那类脚本要给无效路径就把 --no-wizard 一起传上。
+    /// </summary>
+    private static bool RunRepairIfNeeded(AppConfig config, CommandLineOptions options, Logger logger)
+    {
+        if (options.NoWizard || options.SmokeMilliseconds > 0)
+            return false;
+
+        SetupInspection inspection;
+        try
+        {
+            inspection = SetupProbe.Inspect(config.SteamPath, config.ShadowRoot, config.BackupRoot, config.AppId);
+        }
+        catch (Exception ex)
+        {
+            logger.Warn($"启动路径体检失败，按原配置继续：{ex.Message}");
+            return false;
+        }
+
+        if (!SetupProbe.NeedsRepair(inspection))
+            return false;
+
+        var reason = DashboardText.RepairReason(inspection);
+        logger.Warn($"配置路径不可用：{reason}");
+
+        var seed = config.Clone();
+        var detected = SetupProbe.DetectSteamPath();
+        if (!string.IsNullOrWhiteSpace(detected))
+        {
+            seed.SteamPath = detected;
+            seed.ShadowRoot = SetupProbe.SuggestShadowRoot(detected);
+            seed.BackupRoot = SetupProbe.SuggestBackupRoot(detected);
+            seed.Normalize();
+        }
+
+        using var wizard = new SetupWizardForm(
+            seed, options.ConfigPath, logger, autoDetect: true, WizardMode.Repair, reason);
+        wizard.ShowDialog();
+        if (!wizard.Saved)
+        {
+            logger.Warn(DashboardText.RepairSkipped);
+            return false;
+        }
+
+        logger.Info($"路径已修复：{options.ConfigPath}");
+        return true;
     }
 
     /// <summary>首次运行用的种子配置：优先采用注册表里探测到的 Steam 位置。</summary>

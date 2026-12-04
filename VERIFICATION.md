@@ -953,5 +953,95 @@ v1.1.12 的清理功能只有一道保底：`SHFileOperation` 返回 0 + 目录�
 - **教训（已写进 AGENTS.md 第 8 节）**：任何需要 shell32/COM 的 GUI 验收，必须把 exe 复制到工作区外（`%TEMP%` 或 `D:\WallpaperGuard\probe`），否则会得到 E_ACCESSDENIED 的假失败。
 - 自动化点击统一用 `PostMessageW + BM_CLICK` 与 Win32 枚举（UIA 对这组自绘 WinForms 控件的 `Descendants` 返回 0）；**绝不能跨进程发带指针的窗口消息**——第一版用 `LVM_SETITEMSTATE` 传 `LVITEM` 指针让目标进程 `coreclr.dll` 0xc0000005 崩溃（事件日志 Application Error 1000 / WER 1001），勾选一律改点「全选」按钮或发 WM_LBUTTONDOWN/UP。
 
+## 23. v1.1.15 通用性改造：换机自愈 / 便携数据目录 / 多库展示（2026-12-04）
+
+目标（用户 m00705）：「提高软件通用性（当我换台电脑，换个账号也能简单配置然后正常运行）」。本轮只做**范围 1**——不动影子的同卷硬链接机制，也不给向导加 AppId 输入（前者是 `AGENTS.md` 第 5 节不变量，后者与 `PRD.md` 第 3 节「只覆盖三项路径」冲突）。
+
+### 23.1 改了什么
+
+| 缺口 | 改法 | 落点 |
+|---|---|---|
+| 换机器后配置里的旧路径整片失效，程序只写 WARN 日志、界面一直红条 | 启动时体检三条路径，不成立就弹「WallpaperGuard 路径修复」并预填本机探测结果 | `Program.RunRepairIfNeeded`（`src/WallpaperGuard.App/Program.cs:170`）、`SetupProbe.NeedsRepair`（`src/WallpaperGuard.Core/SetupProbe.cs:91`）、`DashboardText.RepairReason`（`src/WallpaperGuard.Core/DashboardText.cs:259`） |
+| 配置/状态/日志只能待在 `%APPDATA%`，无法整个文件夹拷走 | 新增 `--data-dir <path>` 与 `--portable`；`AppConfig.DataDir` 可切换、`ConfigPath` 跟随 | `AppConfig.UseDataDir`（`src/WallpaperGuard.Core/AppConfig.cs:40`）、`CommandLineOptions`（`--portable` 49 / `--data-dir` 52 / 收尾 `UseDataDir` 90） |
+| 便携后开机自启动会退回 `%APPDATA%` 读另一份配置 | Run 值里一并写 `--data-dir` | `StartupManager.BuildCommand(string?)`（`src/WallpaperGuard.App/StartupManager.cs:48`） |
+| 多 Steam 库只有一部分能建影子，用户完全看不见 | 向导加一行多库摘要，逐库标「N 张壁纸 · 可建影子 / 不在影子目录所在卷，建不了影子」，多库且有库建不了时整行标红 | `SetupProbe.ListLibraries`（`src/WallpaperGuard.Core/SetupProbe.cs:68`）、`SetupWizardForm.RefreshLibraries`（`src/WallpaperGuard.App/SetupWizardForm.cs:479`） |
+
+### 23.2 构建与自检
+
+```
+dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release          # 0 警告 0 错误（1.02s）
+dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release  # 0 警告 0 错误（0.76s）
+WallpaperGuard.SelfTest.exe --phase all                                          # 检查 415 项，失败 0 项，退出码 0
+```
+
+新增断言：`RunP0` +5（`UseDataDir` 生效 / `ConfigPath` 跟随 / 空白视为未指定 / 复位回 `%APPDATA%`，`finally` 里复位）；`RunP11` +24（`NeedsRepair` 两态、`RepairReason` 文案、三种窗口标题与两套取消/保存按钮文案互不相同、`ListLibraries` 双库与 `CanHostShadow`、`LibrarySummary` 三种说法、`DataDirSummary`）。基线 386 → **415**。
+
+### 23.3 向导 96 / 144 两档截图
+
+脚本 `.test-temp/wizard-115.ps1`：隔离配置 `config-repair.json`（`SteamPath=Q:\no-such-steam`）与 `config-firstrun.json`（真实 `D:\steam`，配 `--setup`），各按 `--dpi-override 96|144` 起一次 exe，`ShowWindow(5)` 后 `PrintWindow` 出图。
+
+| 图 | 尺寸 | 关键像素事实 |
+|---|---|---|
+| `wiz-repair-96.png` | 798x627 | 标题「WallpaperGuard 路径修复」；页头「路径需要重新确认 / 换机器 · 换盘符 · 目录被移动」；说明两行完整；多库行「检测到的 Steam 库：d:\steam（1085 张壁纸 · 可建影子）」；状态行「已检测到工坊内容 1085 个作品」；按钮「重新检测 / 先不修 / 保存并继续」 |
+| `wiz-repair-144.png` | 1109x858 | 同上，说明仍两行且下缘与卡片留白约 8px |
+| `wiz-firstrun-96.png` | 798x627 | 页头「首次运行设置 / 硬链接影子 · 自动备份 · 状态监控」；说明单行；按钮「重新检测 / 稍后再说 / 保存并启动」 |
+| `wiz-firstrun-144.png` | 1109x858 | 同上，无裁剪 |
+
+**说明行裁切的坑与修法**：`BuildIntro` 原本 `Dock = Fill`，而 `BuildLayout` 把该行写死 `RowStyle(Absolute, UiScale.Px(46))`；自愈说明会换到 2–3 行，96 DPI 下第二行整段被裁（144 档更隐蔽：第二行紧贴卡片上边框）。修法：行高改 `SizeType.AutoSize`，Label 改 `AutoSize = true` + `MaximumSize = new Size(UiScale.Px(780 - 48), 0)` + `Anchor = Top|Left` + 底边留 `Px(8)`。教训与 `AGENTS.md` 第 6 节「行高不许写死」同源：**会换行的文字不能放进固定行高**。
+
+### 23.4 便携数据目录冒烟
+
+```
+./src/WallpaperGuard.App/bin/Release/net8.0-windows/WallpaperGuard.exe \
+  --data-dir .test-temp/portable-smoke-1796386710032 --smoke-ms 4000 --skip-startup --minimized
+# 退出码 0
+```
+
+该目录下同时出现 `config.json`、`state.json`、`logs/guard-20261204.log`；日志依次记「WallpaperGuard 启动」→「界面缩放：DPI 120（覆盖 无），系数 1.25」→「已创建默认配置：…\.test-temp\portable-smoke-…\config.json」→「启动对账」→「监控中 → 绿色」→「WallpaperGuard 退出」。**证明配置、状态、日志会一起跟着数据目录走**（`UseDataDir` 早于 `Logger` 构造这一点是关键，否则日志仍落 `%APPDATA%`）。
+
+### 23.5 换机自愈端到端
+
+脚本 `.test-temp/repair-115.ps1`（纯 ASCII，中文按钮用码点拼）：停真实实例 → 把 `SteamPath=Q:\no-such-steam` 的配置复制成 `config-repair-live.json` → 起 bin 里的 exe（`--config/--log-dir/--state/--skip-startup/--dpi-override 96`）→ `PrintWindow` 存 `repair-live-before.png` → `EnumChildWindows`+`GetWindowTextW` 找「保存并继续」→ `PostMessageW(BM_CLICK)` → 读回配置 → dump 日志 → 重启真实实例。
+
+```
+CONFIG-BEFORE Steam=Q:\no-such-steam
+WINDOW 798x627
+SAVE-BUTTON enabled=True
+CONFIG-AFTER Steam=d:\steam
+CONFIG-AFTER Shadow=d:\WallpaperGuard\shadow
+CONFIG-AFTER Backup=d:\steam\steamapps\common\wallpaper_engine\projects\myprojects
+```
+
+日志（GBK 乱码可辨，顺序即启动顺序）：
+
+1. `[WARN] 配置路径不可用：上次保存的路径在这台机器上不成立：Steam 根目录：目录不存在；影子目录：与 Steam 不在同一磁盘卷，硬链接会失败。…`
+2. `[INFO] 已修复路径：…\config-repair-live.json，正在启动保护。`
+3. `[INFO] 路径修复结果：Steam=d:\steam，影子=d:\WallpaperGuard\shadow，备份=d:\steam\…\myprojects，工坊内 1085 个作品，清单 有`
+4. `[INFO] 路径已修复：…\config-repair-live.json`
+5. 随后进入「监控中 → 绿色」
+
+结论：一条失效路径 → 自动弹窗 → 一次点击 → 恢复保护的链路成立，不需要用户手改 `config.json`。
+
+### 23.6 发布
+
+```
+dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+```
+
+| 项 | 值 |
+|---|---|
+| FileVersion | **1.1.15.0**（ProductVersion `1.1.15+76b81340f0b13388…`） |
+| exe | 533,504 B，`ExtractAssociatedIcon` 32x32 |
+| `WallpaperGuard.dll` | 3,146,240 B，SHA256 前 16 位 **`B512C0C66D123052`** |
+| `WallpaperGuard.Core.dll` | 119,296 B，SHA256 前 16 位 **`4A3DDA769E83E92C`** |
+
+### 23.7 未做 / 边界
+
+- **未部署**：安装位仍是 1.1.14.0，覆盖需要用户在聊天里说「部署」，届时把 1.1.14.0 备份成 `app.bak-v1114`。
+- **未在“另一台机器”上验证**：自愈与便携都是本机用隔离配置模拟的（`Q:\no-such-steam`、`.test-temp/portable-smoke-*`）。真换机时建议按 23.4 / 23.5 复跑一遍。
+- **多库只展示、不改机制**：跨卷的库依然建不了影子，「影子必须同卷」的不变量没动；向导把这条约束说出来，但不替你搬影子目录。
+- **自愈只在启动时判定一次**：运行中改路径仍走「路径设置」并提示重启（不做热重载，见 `PROGRESS.md` 第 6 节）；`--no-wizard` 与 `--smoke-ms` 会跳过自愈，`--dpi-override` 不跳过。
+
+
 
 

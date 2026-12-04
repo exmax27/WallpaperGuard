@@ -15,8 +15,12 @@ internal sealed record CommandLineOptions(
     bool Minimized,
     int DpiOverride,
     bool ForceSetup,
-    bool NoWizard)
+    bool NoWizard,
+    string? DataDir)
 {
+    /// <summary>便携模式的数据目录名：与 exe 同级的 data 文件夹。</summary>
+    internal const string PortableDataFolderName = "data";
+
     /// <summary>
     /// 是否进入首次运行引导：只认默认配置位置，且排除冒烟与 DPI 回归这些自动化入口，
     /// 保证 .test-temp 下的脚本永不弹窗。--setup 可强制打开（配置已存在时用于改路径）。
@@ -26,7 +30,9 @@ internal sealed record CommandLineOptions(
 
     public static CommandLineOptions Parse(string[] args)
     {
-        var configPath = AppConfig.ConfigPath;
+        // 便携模式：数据目录跟着 exe 走，换台机器整份文件夹拷过去就能跑。
+        string? dataDir = null;
+        string? configPath = null;
         string? logDirectory = null;
         string? statePath = null;
         var smokeMilliseconds = 0;
@@ -40,6 +46,12 @@ internal sealed record CommandLineOptions(
         {
             switch (args[i])
             {
+                case "--portable":
+                    dataDir = PathUtil.Normalize(Path.Combine(AppContext.BaseDirectory, PortableDataFolderName));
+                    break;
+                case "--data-dir" when i + 1 < args.Length:
+                    dataDir = PathUtil.Normalize(args[++i]);
+                    break;
                 case "--config" when i + 1 < args.Length:
                     configPath = args[++i];
                     break;
@@ -73,6 +85,11 @@ internal sealed record CommandLineOptions(
         if (statePath == null && logDirectory != null)
             statePath = Path.Combine(logDirectory, "state.json");
 
+        // 先把数据目录落到 AppConfig 上，配置/状态/日志的默认位置才会跟着走；
+        // 之后 Program 再调一次 UseDataDir 是幂等的。
+        AppConfig.UseDataDir(dataDir);
+        configPath ??= AppConfig.ConfigPath;
+
         return new CommandLineOptions(
             configPath,
             logDirectory,
@@ -82,6 +99,7 @@ internal sealed record CommandLineOptions(
             minimized,
             dpiOverride,
             forceSetup,
-            noWizard);
+            noWizard,
+            dataDir);
     }
 }

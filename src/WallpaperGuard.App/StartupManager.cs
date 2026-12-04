@@ -39,7 +39,13 @@ internal static class StartupManager
         }
     }
 
-    internal static string BuildCommand()
+    internal static string BuildCommand() => BuildCommand(AppConfig.UsesCustomDataDir ? AppConfig.DataDir : null);
+
+    /// <summary>
+    /// 生成自启动命令行。便携模式（--portable / --data-dir）必须把数据目录一起写进去，
+    /// 否则开机自启动会退回 %APPDATA%，读到的是另一份配置甚至凭空的默认配置。
+    /// </summary>
+    internal static string BuildCommand(string? dataDir)
     {
         var executable = Environment.ProcessPath;
         if (string.IsNullOrEmpty(executable) ||
@@ -53,6 +59,10 @@ internal static class StartupManager
         if (string.IsNullOrEmpty(executable))
             throw new InvalidOperationException("无法确定当前可执行文件路径。");
 
-        return $"\"{executable}\" --minimized";
+        var command = $"\"{executable}\" --minimized";
+        if (!string.IsNullOrWhiteSpace(dataDir))
+            command += $" --data-dir \"{dataDir}\"";
+
+        return command;
     }
 }

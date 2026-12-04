@@ -238,6 +238,67 @@ public static class DashboardText
 
     public const string SettingsCancelledHint = "已取消路径设置，配置未改动。";
 
+    // ===== 换机自愈、便携数据目录、多库提示（v1.1.15） =====
+
+    /// <summary>启动时发现路径不成立，弹出自愈向导的窗口标题。</summary>
+    public const string RepairWindowTitle = "WallpaperGuard 路径修复";
+
+    /// <summary>自愈向导页头标题。</summary>
+    public const string RepairHeaderTitle = "路径需要重新确认";
+
+    /// <summary>自愈向导页头副标题：点出最常见的三种原因。</summary>
+    public const string RepairHeaderSubtitle = "换机器 · 换盘符 · 目录被移动";
+
+    public const string RepairSaveButton = "保存并继续";
+
+    public const string RepairCancelButton = "先不修";
+
+    public const string RepairSkipped = "已跳过路径修复，按原配置继续；影子可能建不起来。";
+
+    /// <summary>自愈向导的说明文字：把三条路径的问题码翻译成一句话，用户才知道为什么要重设。</summary>
+    public static string RepairReason(SetupInspection inspection)
+    {
+        var parts = new List<string>(3);
+        if (inspection.SteamIssue != SetupIssue.None)
+            parts.Add("Steam 根目录：" + SetupIssueText(inspection.SteamIssue));
+        if (inspection.ShadowIssue != SetupIssue.None)
+            parts.Add("影子目录：" + SetupIssueText(inspection.ShadowIssue));
+        if (inspection.BackupIssue != SetupIssue.None)
+            parts.Add("备份目录：" + SetupIssueText(inspection.BackupIssue));
+
+        if (parts.Count == 0)
+            return "三处路径都可用，不需要修复。";
+
+        return "上次保存的路径在这台机器上不成立：" + string.Join("；", parts) +
+               "。下面已按本机探测结果预填，确认后点“保存并继续”。";
+    }
+
+    /// <summary>单个 Steam 库的一行说明：作品数 + 能否建影子（硬链接要求同卷）。</summary>
+    public static string LibraryLine(SteamLibrary library)
+    {
+        var count = library.ItemCount > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{library.ItemCount} 张壁纸")
+            : library.HasContentDir ? "还没有壁纸" : "没有 Wallpaper Engine 内容";
+        var shadow = library.CanHostShadow ? "可建影子" : "不在影子目录所在卷，建不了影子";
+        return library.Path + "（" + count + " · " + shadow + "）";
+    }
+
+    /// <summary>多库摘要：没库、单库、多库三种说法；多库时逐条列出并标出哪个库能建影子。</summary>
+    public static string LibrarySummary(IReadOnlyList<SteamLibrary> libraries)
+    {
+        if (libraries.Count == 0)
+            return "未找到 Steam 库；确认 Steam 根目录后点“重新检测”。";
+
+        if (libraries.Count == 1)
+            return "检测到的 Steam 库：" + LibraryLine(libraries[0]);
+
+        return string.Create(CultureInfo.InvariantCulture, $"检测到 {libraries.Count} 个 Steam 库：") +
+               string.Join("；", libraries.Select(LibraryLine));
+    }
+
+    /// <summary>数据目录的一句话说明：便携模式与自定义 --data-dir 时用来告诉用户配置存哪。</summary>
+    public static string DataDirSummary(string dataDir) => "数据目录：" + dataDir;
+
     // ===== 磁盘余量与影子体检（v1.1.11） =====
 
     /// <summary>备份盘余量的一句话摘要；主界面“磁盘”行标题与悬停提示共用。</summary>

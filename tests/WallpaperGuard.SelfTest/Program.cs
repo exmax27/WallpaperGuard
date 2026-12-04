@@ -173,6 +173,16 @@ internal static class Program
             Equal(expectedDataDir, AppConfig.DataDir, "默认数据目录位于 %APPDATA%");
             Equal(Path.Combine(expectedDataDir, "config.json"), AppConfig.ConfigPath, "默认配置路径");
 
+            // 便携模式（v1.1.15）：数据目录可切换，配置路径跟着一起走；复位后必须回到 %APPDATA%。
+            var portable = Path.Combine(root, "portable");
+            AppConfig.UseDataDir(portable);
+            Check(AppConfig.UsesCustomDataDir, "指定数据目录后标记为自定义");
+            Equal(PathUtil.Normalize(portable), AppConfig.DataDir, "自定义数据目录生效");
+            Equal(Path.Combine(PathUtil.Normalize(portable), "config.json"), AppConfig.ConfigPath, "配置路径跟随数据目录");
+            AppConfig.UseDataDir("   ");
+            Check(!AppConfig.UsesCustomDataDir, "空白数据目录视为未指定");
+            Equal(expectedDataDir, AppConfig.DataDir, "复位后回到 %APPDATA%");
+
             var configPath = Path.Combine(root, "config", "config.json");
             var config = AppConfig.LoadOrCreateAt(configPath, log);
             Check(File.Exists(configPath), "默认配置已创建");
@@ -205,6 +215,7 @@ internal static class Program
         }
         finally
         {
+            AppConfig.UseDataDir(null);
             Cleanup(root);
         }
     }
@@ -1045,6 +1056,61 @@ private static void RunP9()
                 !string.Equals(DashboardText.SettingsSkipped, DashboardText.SetupSkipped, StringComparison.Ordinal),
                 "路径设置取消文案与首次运行不同");
             Equal(DashboardText.SettingsHeaderSubtitle, DashboardText.SetupHeaderSubtitle, "两种模式共用副标题");
+
+            // 换机自愈（v1.1.15）：路径不成立时要不要弹修复、弹窗说什么。
+            Check(!SetupProbe.NeedsRepair(ok), "三条路径都合法时不需要修复");
+            Check(SetupProbe.NeedsRepair(empty), "路径为空时需要修复");
+            Equal("三处路径都可用，不需要修复。", DashboardText.RepairReason(ok), "无需修复时的说明");
+            var missingReason = DashboardText.RepairReason(empty);
+            Check(missingReason.Contains("Steam 根目录", StringComparison.Ordinal), "修复说明点名失效的路径");
+            Check(missingReason.Contains("Steam 路径不能为空", StringComparison.Ordinal) ||
+                  missingReason.Contains("路径不能为空", StringComparison.Ordinal), "修复说明引用问题码文案");
+            Check(
+                !string.Equals(DashboardText.RepairWindowTitle, DashboardText.SettingsWindowTitle, StringComparison.Ordinal) &&
+                !string.Equals(DashboardText.RepairWindowTitle, DashboardText.SetupWindowTitle, StringComparison.Ordinal),
+                "修复窗口标题与另外两种模式都不同");
+            Check(
+                !string.Equals(DashboardText.RepairHeaderTitle, DashboardText.SettingsHeaderTitle, StringComparison.Ordinal),
+                "修复页头标题与路径设置不同");
+            Check(
+                !string.Equals(DashboardText.RepairSaveButton, DashboardText.SettingsSaveButton, StringComparison.Ordinal),
+                "修复保存按钮文案与路径设置不同");
+            Check(
+                !string.Equals(DashboardText.RepairSkipped, DashboardText.SettingsSkipped, StringComparison.Ordinal),
+                "修复取消文案与路径设置不同");
+
+            // 多库（v1.1.15）：Steam 装了两块盘时，只有与影子同卷的库能建影子。
+            var secondLibrary = Path.Combine(root, "lib2");
+            CreateContent(secondLibrary, 601);
+            File.WriteAllText(
+                Path.Combine(steam, "steamapps", "libraryfolders.vdf"),
+                "\"libraryfolders\"\n{\n" +
+                "  \"0\"\n  {\n    \"path\" \"" + steam.Replace("\\", "\\\\") + "\"\n  }\n" +
+                "  \"1\"\n  {\n    \"path\" \"" + secondLibrary.Replace("\\", "\\\\") + "\"\n  }\n}\n");
+
+            var libraries = SetupProbe.ListLibraries(steam, 431960, shadow);
+            Equal(2, libraries.Count, "识别出两个 Steam 库");
+            Equal(2, libraries[0].ItemCount, "主库统计到 2 张壁纸");
+            Check(libraries[0].CanHostShadow, "主库与影子同卷，可建影子");
+            Check(libraries[1].HasContentDir, "第二库有工坊内容目录");
+            Equal(1, libraries[1].ItemCount, "第二库统计到 1 张壁纸");
+            Check(libraries[1].CanHostShadow, "第二库也在同一卷，可建影子");
+            Check(
+                SetupProbe.ListLibraries(steam, 431960, otherDrive + "\\WallpaperGuard\\shadow").All(l => !l.CanHostShadow),
+                "影子换到别的卷后所有库都建不了影子");
+            Equal(0, SetupProbe.ListLibraries("  ", 431960, shadow).Count, "空 Steam 路径没有库");
+            Check(libraries[1].Path.Contains("lib2", StringComparison.Ordinal), "库路径原样返回");
+
+            var singleSummary = DashboardText.LibrarySummary(new[] { libraries[0] });
+            Check(singleSummary.Contains("2 张壁纸", StringComparison.Ordinal), "单库摘要带作品数");
+            Check(singleSummary.Contains("可建影子", StringComparison.Ordinal), "单库摘要说明能否建影子");
+            var multiSummary = DashboardText.LibrarySummary(libraries);
+            Check(multiSummary.Contains("2 个 Steam 库", StringComparison.Ordinal), "多库摘要带库数量");
+            Check(multiSummary.Contains("lib2", StringComparison.Ordinal), "多库摘要逐条列出");
+            Check(
+                DashboardText.LibrarySummary(Array.Empty<SteamLibrary>()).Contains("重新检测", StringComparison.Ordinal),
+                "没有库时提示重新检测");
+            Equal("数据目录：D:\\wg\\data", DashboardText.DataDirSummary(@"D:\wg\data"), "数据目录摘要");
         }
         finally
         {

@@ -4,6 +4,19 @@ using WallpaperGuard.Core;
 
 namespace WallpaperGuard.App;
 
+/// <summary>向导的三种用途；文案与按钮跟着换，字段与校验逻辑完全共用。</summary>
+internal enum WizardMode
+{
+    /// <summary>首次运行（缺配置或 --setup）。</summary>
+    FirstRun,
+
+    /// <summary>运行中打开「路径设置」，保存后提示重启才生效。</summary>
+    Settings,
+
+    /// <summary>启动时发现路径在这台机器上不成立，自动弹出来修复。</summary>
+    Repair
+}
+
 /// <summary>
 /// 路径向导：确认 Steam 根目录、影子目录与备份目录。
 /// 首次运行（缺配置或 --setup）时弹出；运行中可从主界面「路径设置」或托盘菜单再次打开，
@@ -16,7 +29,7 @@ internal sealed class SetupWizardForm : Form
     private readonly AppConfig _config;
     private readonly string _configPath;
     private readonly Logger _log;
-    private readonly bool _settingsMode;
+    private readonly WizardMode _mode;
 
     private TextBox _steamBox = null!;
     private TextBox _shadowBox = null!;
@@ -24,22 +37,39 @@ internal sealed class SetupWizardForm : Form
     private Label _steamHint = null!;
     private Label _shadowHint = null!;
     private Label _backupHint = null!;
+    private Label _intro = null!;
+    private Label _libraries = null!;
     private Label _status = null!;
     private RoundedButton _saveButton = null!;
+
+    private readonly string? _repairReason;
 
     private bool _loading;
     private bool _shadowAuto;
     private bool _backupAuto;
     private bool _saved;
 
+    private bool IsSettings => _mode == WizardMode.Settings;
+
+    /// <summary>启动自愈模式：路径在这台机器上不成立时弹出，说明原因并预填探测结果。</summary>
+    private bool IsRepair => _mode == WizardMode.Repair;
+
     /// <param name="seed">待确认的配置；路径设置模式下应传副本，避免改动正在运行的对象。</param>
-    /// <param name="settingsMode">true 表示运行中打开（「路径设置」），文案与按钮换成非首次运行的版本。</param>
-    public SetupWizardForm(AppConfig seed, string configPath, Logger log, bool autoDetect, bool settingsMode = false)
+    /// <param name="mode">首次运行 / 运行中路径设置 / 启动自愈，三种模式共用同一套字段，只换文案与顶部说明。</param>
+    /// <param name="repairReason">自愈模式下开场要说明的原因；传空则由当前字段的校验结果现场生成。</param>
+    public SetupWizardForm(
+        AppConfig seed,
+        string configPath,
+        Logger log,
+        bool autoDetect,
+        WizardMode mode = WizardMode.FirstRun,
+        string? repairReason = null)
     {
         _config = seed;
         _configPath = configPath;
         _log = log;
-        _settingsMode = settingsMode;
+        _mode = mode;
+        _repairReason = repairReason;
 
         BuildLayout();
         LoadValues(seed, autoDetect);
@@ -57,9 +87,14 @@ internal sealed class SetupWizardForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        Text = _settingsMode ? DashboardText.SettingsWindowTitle : DashboardText.SetupWindowTitle;
+        Text = _mode switch
+        {
+            WizardMode.Settings => DashboardText.SettingsWindowTitle,
+            WizardMode.Repair => DashboardText.RepairWindowTitle,
+            _ => DashboardText.SetupWindowTitle
+        };
         Icon = AppIcon.App;
-        ClientSize = UiScale.Size(780, 540);
+        ClientSize = UiScale.Size(780, 580);
         DoubleBuffered = true;
         KeyPreview = true;
 
@@ -72,7 +107,8 @@ internal sealed class SetupWizardForm : Form
             Padding = new Padding(UiScale.Px(24), UiScale.Px(20), UiScale.Px(24), UiScale.Px(16))
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiScale.Px(84)));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiScale.Px(46)));
+        // 说明行按内容自适应高度：自愈说明可能是两行，写死高度会把第二行裁掉。
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiScale.Px(34)));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiScale.Px(56)));
@@ -107,7 +143,12 @@ internal sealed class SetupWizardForm : Form
 
         var title = new Label
         {
-            Text = _settingsMode ? DashboardText.SettingsHeaderTitle : DashboardText.SetupHeaderTitle,
+            Text = _mode switch
+            {
+                WizardMode.Settings => DashboardText.SettingsHeaderTitle,
+                WizardMode.Repair => DashboardText.RepairHeaderTitle,
+                _ => DashboardText.SetupHeaderTitle
+            },
             Font = UiTheme.Font(15f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             BackColor = UiTheme.Surface,
@@ -117,7 +158,12 @@ internal sealed class SetupWizardForm : Form
 
         var subtitle = new Label
         {
-            Text = _settingsMode ? DashboardText.SettingsHeaderSubtitle : DashboardText.SetupHeaderSubtitle,
+            Text = _mode switch
+            {
+                WizardMode.Settings => DashboardText.SettingsHeaderSubtitle,
+                WizardMode.Repair => DashboardText.RepairHeaderSubtitle,
+                _ => DashboardText.SetupHeaderSubtitle
+            },
             Font = UiTheme.Font(9f),
             ForeColor = UiTheme.TextMuted,
             BackColor = UiTheme.Surface,
@@ -133,17 +179,29 @@ internal sealed class SetupWizardForm : Form
 
     private Control BuildIntro()
     {
-        return new Label
+        _intro = new Label
         {
-            Text = _settingsMode ? DashboardText.SettingsIntro : DashboardText.SetupIntro,
+            Text = _mode switch
+            {
+                WizardMode.Settings => DashboardText.SettingsIntro,
+                WizardMode.Repair => _repairReason ?? string.Empty,
+                _ => DashboardText.SetupIntro
+            },
             Font = UiTheme.Font(9f),
             ForeColor = UiTheme.TextMuted,
             BackColor = UiTheme.Canvas,
-            Dock = DockStyle.Fill,
+            // 自愈模式这句话会随失效项数量涨到两三行，所以说明行按文本自适应：
+            // 宽度上限取客户区去掉左右 Padding 后的宽度，换行算出来的高度才准；
+            // 写死 46 设计像素时，96 DPI 下第二行会被整段裁掉（v1.1.15 实测）。
+            AutoSize = true,
+            MaximumSize = new Size(UiScale.Px(780 - 48), 0),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
             TextAlign = ContentAlignment.TopLeft,
-            AutoEllipsis = true,
-            Margin = new Padding(UiScale.Px(2), UiScale.Px(10), 0, 0)
+            AutoEllipsis = false,
+            Margin = new Padding(UiScale.Px(2), UiScale.Px(10), 0, UiScale.Px(8))
         };
+
+        return _intro;
     }
 
     private Control BuildFields()
@@ -162,7 +220,7 @@ internal sealed class SetupWizardForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 7,
+            RowCount = 8,
             BackColor = UiTheme.Surface
         };
         card.Controls.Add(table);
@@ -171,21 +229,42 @@ internal sealed class SetupWizardForm : Form
         _shadowBox = AddField(table, 1, DashboardText.SetupShadowLabel, out _shadowHint);
         _backupBox = AddField(table, 2, DashboardText.SetupBackupLabel, out _backupHint);
 
+        // 多库摘要：换机器后最常见的困惑是“为什么只有一部分壁纸有影子”，
+        // 这里把每个库、作品数、能不能建影子一次说清（只占两行，不新增输入框）。
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, DpiLayout.LineBox(8.5f, UiScale.Factor) * 2 + UiScale.Px(12)));
+        _libraries = new Label
+        {
+            Text = string.Empty,
+            Font = UiTheme.Font(8.5f),
+            ForeColor = UiTheme.TextMuted,
+            BackColor = UiTheme.Surface,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.TopLeft,
+            AutoEllipsis = false,
+            Margin = new Padding(0, UiScale.Px(2), 0, 0)
+        };
+        table.Controls.Add(_libraries, 0, 6);
+
         table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         table.Controls.Add(
             new Label
             {
-                Text = _settingsMode ? DashboardText.SettingsTip : DashboardText.SetupTip,
+                Text = _mode switch
+                {
+                    WizardMode.Settings => DashboardText.SettingsTip,
+                    WizardMode.Repair => DashboardText.SetupTip,
+                    _ => DashboardText.SetupTip
+                },
                 Font = UiTheme.Font(8.5f),
                 ForeColor = UiTheme.TextMuted,
                 BackColor = UiTheme.Surface,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.TopLeft,
-                AutoEllipsis = true,
+                AutoEllipsis = false,
                 Margin = new Padding(0, UiScale.Px(6), 0, 0)
             },
             0,
-            6);
+            7);
 
         _steamBox.TextChanged += (_, _) => OnSteamChanged();
         _shadowBox.TextChanged += (_, _) =>
@@ -302,11 +381,23 @@ internal sealed class SetupWizardForm : Form
             Margin = Padding.Empty
         };
 
-        _saveButton = UiTheme.Button(_settingsMode ? DashboardText.SettingsSaveButton : DashboardText.SetupSaveButton, true);
+        _saveButton = UiTheme.Button(
+            _mode switch
+            {
+                WizardMode.Settings => DashboardText.SettingsSaveButton,
+                WizardMode.Repair => DashboardText.RepairSaveButton,
+                _ => DashboardText.SetupSaveButton
+            },
+            true);
         _saveButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
         _saveButton.Click += OnSave;
 
-        var cancel = UiTheme.Button(_settingsMode ? DashboardText.SettingsCancelButton : DashboardText.SetupCancelButton);
+        var cancel = UiTheme.Button(_mode switch
+        {
+            WizardMode.Settings => DashboardText.SettingsCancelButton,
+            WizardMode.Repair => DashboardText.RepairCancelButton,
+            _ => DashboardText.SetupCancelButton
+        });
         cancel.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
         cancel.Click += (_, _) => Skip();
 
@@ -374,6 +465,32 @@ internal sealed class SetupWizardForm : Form
         ApplyIssue(_backupHint, DashboardText.SetupBackupHint, inspection.BackupIssue);
         _saveButton.Enabled = inspection.Ok;
         ShowStatus(DashboardText.SetupSummary(inspection), warn: !inspection.Ok);
+
+        if (IsRepair && string.IsNullOrEmpty(_repairReason))
+            _intro.Text = DashboardText.RepairReason(inspection);
+
+        RefreshLibraries(inspection);
+    }
+
+    /// <summary>
+    /// 刷新多库摘要：列出这台机器上所有 Steam 库，并标出哪个库与影子目录同卷。
+    /// 只在 Steam 路径成立时才有意义，读不到就收起这一行。
+    /// </summary>
+    private void RefreshLibraries(SetupInspection inspection)
+    {
+        if (inspection.SteamIssue != SetupIssue.None)
+        {
+            _libraries.Text = string.Empty;
+            _libraries.Visible = false;
+            return;
+        }
+
+        var libraries = SetupProbe.ListLibraries(inspection.SteamPath, _config.AppId, inspection.ShadowRoot);
+        _libraries.Text = DashboardText.LibrarySummary(libraries);
+        _libraries.ForeColor = libraries.Count > 1 && libraries.Any(l => !l.CanHostShadow)
+            ? IssueRed
+            : UiTheme.TextMuted;
+        _libraries.Visible = true;
     }
 
     private static void ApplyIssue(Label label, string hint, SetupIssue issue)
@@ -431,9 +548,14 @@ internal sealed class SetupWizardForm : Form
         }
 
         _saved = true;
-        _log.Info(_settingsMode ? DashboardText.SettingsSaved(_configPath) : DashboardText.SetupSaved(_configPath));
+        _log.Info(_mode switch
+        {
+            WizardMode.Settings => DashboardText.SettingsSaved(_configPath),
+            WizardMode.Repair => "已修复路径：" + DashboardText.SetupSaved(_configPath),
+            _ => DashboardText.SetupSaved(_configPath)
+        });
         _log.Info(
-            $"{(_settingsMode ? "路径设置" : "引导")}结果：Steam={_config.SteamPath}，影子={_config.ShadowRoot}，" +
+            $"{ModeName()}结果：Steam={_config.SteamPath}，影子={_config.ShadowRoot}，" +
             $"备份={_config.BackupRoot}，工坊内 {inspection.ItemCount} 个作品，清单 {(inspection.HasManifest ? "有" : "无")}");
         DialogResult = DialogResult.OK;
         Close();
@@ -441,10 +563,22 @@ internal sealed class SetupWizardForm : Form
 
     private void Skip()
     {
-        _log.Info(_settingsMode ? DashboardText.SettingsSkipped : DashboardText.SetupSkipped);
+        _log.Info(_mode switch
+        {
+            WizardMode.Settings => DashboardText.SettingsSkipped,
+            WizardMode.Repair => DashboardText.RepairSkipped,
+            _ => DashboardText.SetupSkipped
+        });
         DialogResult = DialogResult.Cancel;
         Close();
     }
+
+    private string ModeName() => _mode switch
+    {
+        WizardMode.Settings => "路径设置",
+        WizardMode.Repair => "路径修复",
+        _ => "引导"
+    };
 
     private void SetText(TextBox box, string value)
     {

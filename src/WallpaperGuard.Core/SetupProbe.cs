@@ -46,6 +46,13 @@ public sealed record SetupInspection(
         BackupIssue == SetupIssue.None;
 }
 
+/// <summary>一个 Steam 库（libraryfolders.vdf 里的一行），以及它对建影子是否可用。</summary>
+/// <param name="Path">库根目录（含 steamapps 的那一级）。</param>
+/// <param name="ItemCount">该库下 431960 工坊内容里的作品数。</param>
+/// <param name="HasContentDir">该库是否真的存在 content\431960 目录。</param>
+/// <param name="CanHostShadow">该库与影子目录同卷，硬链接影子才建得起来。</param>
+public sealed record SteamLibrary(string Path, int ItemCount, bool HasContentDir, bool CanHostShadow);
+
 /// <summary>
 /// 首次运行引导的探测逻辑：注册表找 Steam、按 Steam 根推荐影子/备份目录、校验三条路径。
 /// 只读，不创建目录、不写文件，便于自检直接断言。
@@ -53,6 +60,35 @@ public sealed record SetupInspection(
 public static class SetupProbe
 {
     public const uint DefaultAppId = 431960;
+
+    /// <summary>
+    /// 列出这台机器上所有 Steam 库（含主库），并标出哪些库能建影子。
+    /// 换机器后路径变了的自愈向导用它说明“影子为什么只对其中一个库生效”。
+    /// </summary>
+    public static IReadOnlyList<SteamLibrary> ListLibraries(string? steamPath, uint appId, string? shadowRoot)
+    {
+        var steam = Normalize(steamPath);
+        if (steam.Length == 0)
+            return Array.Empty<SteamLibrary>();
+
+        var shadow = Normalize(shadowRoot);
+        var libraries = new List<SteamLibrary>();
+        foreach (var library in SteamWorkshop.FindLibraries(steam))
+        {
+            var contentDir = SteamWorkshop.FindContentDir(library, appId);
+            var count = contentDir == null ? 0 : CountItems(contentDir);
+            var canHostShadow = shadow.Length > 0 && PathUtil.SameVolume(library, shadow);
+            libraries.Add(new SteamLibrary(library, count, contentDir != null, canHostShadow));
+        }
+
+        return libraries;
+    }
+
+    /// <summary>
+    /// 启动自愈判定：三条路径有一项不合法就值得重新确认（换电脑后盘符变了、目录被移走最常见）。
+    /// 纯函数，自检直接断言。
+    /// </summary>
+    public static bool NeedsRepair(SetupInspection inspection) => !inspection.Ok;
 
     /// <summary>探测本机 Steam 安装位置：HKCU SteamPath → HKLM WOW6432Node InstallPath → HKLM InstallPath。</summary>
     public static string? DetectSteamPath()

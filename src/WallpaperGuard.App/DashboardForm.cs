@@ -834,7 +834,7 @@ internal sealed class DashboardForm : Form
                 _configPath,
                 _log,
                 autoDetect: false,
-                settingsMode: true);
+                mode: WizardMode.Settings);
             wizard.ShowDialog(this);
             SetResult(wizard.Saved ? DashboardText.SettingsSavedHint : DashboardText.SettingsCancelledHint, false);
         }

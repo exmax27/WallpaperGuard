@@ -15,11 +15,38 @@ public sealed class AppConfig
     public bool DryRun { get; set; } = false;
     public List<uint> IgnoreItemIds { get; set; } = new();
 
-    public static string DataDir => Path.Combine(
+    /// <summary>默认数据目录：%APPDATA%\WallpaperGuard。</summary>
+    public static string DefaultDataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "WallpaperGuard");
 
+    private static string? _dataDirOverride;
+
+    /// <summary>
+    /// 当前数据目录。默认是 %APPDATA%\WallpaperGuard；
+    /// 传入 --data-dir / --portable 时改由 <see cref="UseDataDir"/> 覆盖，配置、状态、日志一起跟着走。
+    /// </summary>
+    public static string DataDir => _dataDirOverride ?? DefaultDataDir;
+
+    /// <summary>是否已切到自定义（便携）数据目录。</summary>
+    public static bool UsesCustomDataDir => _dataDirOverride != null;
+
     public static string ConfigPath => Path.Combine(DataDir, "config.json");
+
+    /// <summary>
+    /// 切换数据目录；传空表示回到默认的 %APPDATA%\WallpaperGuard。
+    /// 只影响之后用到的 DataDir / ConfigPath，调用点必须在创建日志与读配置之前。
+    /// </summary>
+    public static void UseDataDir(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            _dataDirOverride = null;
+            return;
+        }
+
+        _dataDirOverride = PathUtil.Normalize(directory);
+    }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
