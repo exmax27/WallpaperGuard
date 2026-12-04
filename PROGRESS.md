@@ -22,7 +22,7 @@
 | 版本 | **v1.1.14**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**） |
 | exe | `dist\WallpaperGuard.exe` = **v1.1.14.0**（533,504 B，2026-12-04 18:12 publish；ProductVersion `1.1.14+eed55290814f581a…`） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`A13E7380EBDDEA07`**、`WallpaperGuard.Core.dll` **`A0A5907DA11918AA`**（v1.1.14 产物）；v1.1.13 为 `B4F3D4A4A4241E7B` / `A53FA7403EAB3169` |
-| 提交 | **HEAD `880bd5c`**（`docs: 更新交接文件到 v1.1.14 部署后验证状态`）；功能提交 `91d682b`（14 文件 / +142 −34）、部署记录 `eb65bec`、验证收尾 `b9eef8e`；上一版基线 `eed5529` |
+| 提交 | 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c`（其后只有记录提交号的小提交，看 `git log`）；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
 | **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.14.0**，2026-12-04 18:30 部署，PID **31200**；旧版 `app.bak-v1113` 保留 1.1.13.0） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
