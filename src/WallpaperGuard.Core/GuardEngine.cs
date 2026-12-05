@@ -136,6 +136,12 @@ public sealed class GuardEngine
     private int _healthScanning;
     private readonly IRecycler _recycler;
 
+    // ===== 自动对账（v1.1.22）=====
+    // 工坊日志只报下架/更新/取消订阅，新订阅没有任何事件，因此靠周期性轻量扫描内容目录补建影子。
+    // _autoScanned 是单飞标记（同 _healthScanning）：扫描本身不上锁，但与对账并跑没有意义。
+    private int _autoScanned;
+    private DateTime? _lastAutoScanUtc;
+
     public GuardEngine(
         AppConfig config,
         Logger log,
@@ -312,6 +318,10 @@ public sealed class GuardEngine
                         await ReconcileAsync(_stop.Token).ConfigureAwait(false);
                     }
 
+                    // 自动对账（v1.1.22）：新订阅的壁纸没有任何工坊日志事件，
+                    // 这里按 AutoReconcileSeconds 做一次轻量内容扫描，发现新 id 就补建影子。
+                    await AutoReconcileIfDueAsync(_stop.Token).ConfigureAwait(false);
+
                     await ProcessPendingUpdatesAsync(false, _stop.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
@@ -349,6 +359,69 @@ public sealed class GuardEngine
             {
                 // 正常停止。
             }
+        }
+    }
+
+    /// <summary>
+    /// 自动对账：按 <see cref="AppConfig.AutoReconcileSeconds"/> 定期轻量扫描内容目录，
+    /// 发现「内容目录里有、影子目录里没有」的壁纸就补建影子（走完整对账）。
+    /// </summary>
+    /// <remarks>
+    /// 为什么不能只靠工坊日志：用户订阅新壁纸时 Steam 不写任何事件，日志里完全没有痕迹。
+    /// 为什么扫描很便宜：<see cref="SteamWorkshop.ScanItems"/> 只枚举目录名，不读 ACF、不读 project.json，
+    /// 1000 张约 1 毫秒，所以两分钟一次对磁盘没有可感知的负担。
+    /// 为什么只查「多了」不查「少了」：某个 Steam 库临时读不到时枚举会返回空集合，
+    /// 若把它当成「全部下架」就会触发大批误备份；删除侧仍由日志事件与整轮对账负责。
+    /// 暂停期间完全不扫：暂停的语义就是「别看磁盘」，恢复后由 EndPauseAsync 补一次整轮对账。
+    /// </remarks>
+    private async Task AutoReconcileIfDueAsync(CancellationToken ct)
+    {
+        if (IsPaused)
+            return;
+
+        var seconds = AutoReconcilePolicy.Clamp(_config.AutoReconcileSeconds);
+        var now = DateTime.UtcNow;
+        if (!AutoReconcilePolicy.IsDue(now, _lastAutoScanUtc, seconds))
+            return;
+
+        if (Interlocked.Exchange(ref _autoScanned, 1) != 0)
+            return;
+
+        try
+        {
+            _lastAutoScanUtc = now;
+
+            var content = SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log);
+            var contentIds = new List<uint>(content.Count);
+            foreach (var item in content)
+                contentIds.Add(item.Id);
+
+            var missing = AutoReconcilePolicy.MissingShadows(contentIds, _shadows.ShadowIds(), _config.IgnoreItemIds);
+            if (missing.Count == 0)
+                return;
+
+            _log.Info($"自动对账：发现 {missing.Count} 张新壁纸还没建影子（{AutoReconcilePolicy.Describe(missing)}），开始补建。");
+            ct.ThrowIfCancellationRequested();
+            var summary = await ReconcileAsync(ct).ConfigureAwait(false);
+            _log.Info($"自动对账完成：建 {summary.ShadowsBuilt}，刷新 {summary.ShadowsRefreshed}，备份 {summary.Backups}，清理 {summary.Cleaned}，失败 {summary.Failed}。");
+
+            // 新订阅的壁纸第一次被接管时说一声：用户不必再去点「立即对账」确认有没有生效。
+            if (summary.ShadowsBuilt > 0 && !_config.DryRun)
+                Notify(NotificationLevel.Info, DashboardText.AutoProtectTitle, DashboardText.AutoProtectBody(summary.ShadowsBuilt));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 自动对账失败不能打断监控循环：记日志、记状态，下一轮还会再试。
+            _log.Error("自动对账失败", ex);
+            UpdateStatus("监控中", error: ex.Message);
+        }
+        finally
+        {
+            Volatile.Write(ref _autoScanned, 0);
         }
     }
 

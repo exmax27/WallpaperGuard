@@ -93,6 +93,7 @@ internal static class Program
             tray.DashboardRequested += dashboard.ShowDashboard;
             tray.PathSettingsRequested += dashboard.OpenPathSettings;
             tray.CleanupRequested += dashboard.OpenCleanup;
+            tray.HelpRequested += dashboard.OpenHelp;
             dashboard.ExitRequested += tray.RequestExit;
             using var showEvent = ShowDashboardSignal.CreateListener(scope);
             var showRegistration = ThreadPool.RegisterWaitForSingleObject(

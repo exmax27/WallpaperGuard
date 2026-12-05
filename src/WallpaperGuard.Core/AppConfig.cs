@@ -12,6 +12,14 @@ public sealed class AppConfig
     public bool Notify { get; set; } = true;
     public int UpdateRefreshDelaySeconds { get; set; } = 10;
     public int PollSeconds { get; set; } = 2;
+
+    /// <summary>
+    /// 自动对账间隔（秒），0 = 关闭。工坊日志只记下架/更新/取消订阅，用户新订阅一张壁纸时没有任何事件，
+    /// 所以必须周期性轻量扫描内容目录，才能自动给新壁纸补建影子（v1.1.22）。
+    /// 初始值同时充当「旧配置里没有这个键」时的默认值：反序列化时缺键会保留这里的 120。
+    /// </summary>
+    public int AutoReconcileSeconds { get; set; } = AutoReconcilePolicy.DefaultSeconds;
+
     public bool DryRun { get; set; } = false;
     public List<uint> IgnoreItemIds { get; set; } = new();
 
@@ -121,6 +129,7 @@ public sealed class AppConfig
 
         if (UpdateRefreshDelaySeconds < 1) UpdateRefreshDelaySeconds = 1;
         if (PollSeconds < 1) PollSeconds = 1;
+        AutoReconcileSeconds = AutoReconcilePolicy.Clamp(AutoReconcileSeconds);
     }
 
     /// <summary>

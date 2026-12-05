@@ -7,5 +7,5 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("WallpaperGuard Setup")]
 [assembly: AssemblyCopyright("WallpaperGuard")]
 [assembly: ComVisible(false)]
-[assembly: AssemblyVersion("1.1.21.0")]
-[assembly: AssemblyFileVersion("1.1.21.0")]
+// 版本号不写在这里：build-installer.ps1 会把 -Version 生成成 installer\version.g.cs 一起编译，
+// 避免「脚本升了版本、安装包元数据还是旧版」这种漂移（v1.1.22 踩过）。

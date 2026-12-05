@@ -31,6 +31,9 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>托盘「清理旧备份」：主界面负责弹清理窗口，这里只转发请求。</summary>
     public event Action? CleanupRequested;
 
+    /// <summary>托盘「使用说明」：主界面负责弹说明窗口，这里只转发请求。</summary>
+    public event Action? HelpRequested;
+
     public TrayContext(NotifyIcon icon, GuardEngine engine, AppConfig config, string configPath, Logger log)
     {
         _icon = icon;
@@ -56,6 +59,8 @@ internal sealed class TrayContext : ApplicationContext
 
         _menu = new ContextMenuStrip { ShowItemToolTips = true };
         _menu.Items.Add(new ToolStripMenuItem("打开主界面", null, (_, _) => DashboardRequested?.Invoke()));
+        // 说明书入口放最上面第二项：新手第一次右键托盘就能看见，不用知道设置在哪。
+        _menu.Items.Add(new ToolStripMenuItem(DashboardText.HelpMenuText, null, (_, _) => HelpRequested?.Invoke()));
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(_usageItem);
         _menu.Items.Add(_diskItem);

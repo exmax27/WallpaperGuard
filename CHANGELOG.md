@@ -3,6 +3,52 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.22] — 2026-12-05（自动对账 / 内置使用说明 / 说明改新人版）
+
+**用户提了三条体验问题：①新订阅的壁纸不会自动对账，必须手动点「立即对账」；②使用说明只能去安装目录翻文件，新手装完不知道怎么用；③说明写得太复杂。三条一起做，全部落在本条。业务判定仍是硬链接建影子 + 内容消失转备份，备份/回收策略一行未动。**
+
+### 修改
+
+**① 自动对账**
+- 新增 `src/WallpaperGuard.Core/AutoReconcilePolicy.cs`（纯函数，零依赖，便于自检）：`DefaultSeconds = 120` / `MinimumSeconds = 5` / `MaximumSeconds = 86400`；`Clamp(int seconds)`（<=0 → 0 关闭；<5 抬到 5；>86400 夹到 86400）、`IsDue(DateTime nowUtc, DateTime? lastScanUtc, int seconds)`（seconds<=0 → false；lastScanUtc 为 null → true）、`MissingShadows(IEnumerable<uint> contentIds, IReadOnlyCollection<uint> shadowIds, IReadOnlyCollection<uint> ignoreIds)`（内容有、影子无、不在 ignore，升序）、`Describe(IReadOnlyList<uint> missing)`（≤10 点名，否则「前 10 个 等 N 张」）。
+- `src/WallpaperGuard.Core/AppConfig.cs`：`public int AutoReconcileSeconds { get; set; } = AutoReconcilePolicy.DefaultSeconds;`（**初始值就是旧配置缺键时的默认值**，System.Text.Json 反序列化缺键保留初始值，老用户升级不会静默关闭自动对账）；`Normalize()` 末尾加 `AutoReconcileSeconds = AutoReconcilePolicy.Clamp(AutoReconcileSeconds)`。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：新增字段 `_autoScanned`（`Interlocked.Exchange` 单飞）与 `_lastAutoScanUtc`；轮询循环里 `_resumeReconcilePending` 分支之后、`await ProcessPendingUpdatesAsync(false, _stop.Token)` 之前插 `await AutoReconcileIfDueAsync(_stop.Token)`；新方法 `AutoReconcileIfDueAsync`：暂停中直接返回 → `Clamp` → `IsDue` 否则返回 → 单飞 → 记 `_lastAutoScanUtc` → `SteamWorkshop.ScanItems(...)` 收 contentIds → `MissingShadows(...)`，为空就 return；否则 `_log.Info` + `await ReconcileAsync(ct)`，`summary.ShadowsBuilt > 0 && !_config.DryRun` 时弹 `DashboardText.AutoProtectTitle/AutoProtectBody`；`catch OperationCanceledException` 重抛，其余异常记 ERROR + `UpdateStatus("监控中", error: ex.Message)`（不打断循环），`finally` 复位单飞标志。
+- `src/WallpaperGuard.Core/DashboardText.cs`：`AutoProtectTitle = "已自动保护新壁纸"`、`AutoProtectBody(int built)`。
+
+**② 内置使用说明**
+- 新增 `src/WallpaperGuard.Core/ManualText.cs`：够用的 Markdown 解析（`ManualLineKind` Blank/Title/Heading/SubHeading/Bullet/Numbered/Code/Quote/Normal、`ManualLine`、`ManualSection`），`Parse` 按两个井号切节、文首单井号只当文档标题、代码围栏不显示、减号/星号列表转圆点、数字项 Numbered、竖线表格改全角竖线并丢分隔行、大于号转 Quote、三个井号转 SubHeading、分隔线整行丢弃；另有 `Flatten` / `Matches`（标题或正文忽略大小写，空关键字一律命中）/ `Inline`（链接转「文字（链接）」，去粗体删除线反引号）。
+- 新增 `src/WallpaperGuard.App/HelpForm.cs`（`internal sealed class HelpForm : Form`）：左章节列表 + 右正文 RichTextBox + 底部搜索框，`LoadManual` 先读内嵌资源 `WallpaperGuard.App.manual.md`，失败再读 exe 同目录的 `使用说明.md`；`ClientSize = UiScale.Size(880,620)`、`MinimumSize = UiScale.Size(720,460)`，6 个 Font 只建一次并在 `Dispose` 里逐个释放，Esc 关闭。
+- `src/WallpaperGuard.App/WallpaperGuard.App.csproj`：新增 `<EmbeddedResource Include="..\..\使用说明.md" LogicalName="WallpaperGuard.App.manual.md" />`。
+- `src/WallpaperGuard.App/DashboardForm.cs`：页头右侧（状态胶囊左边）新增「使用说明」次级按钮 `_helpButton`，`PlacePill()` 里跟胶囊一起重排，点击 `OpenHelp()` → `new HelpForm(_log).ShowDialog(this)`。**没放进操作栏**：那里已有 7 个按钮（96 DPI 最右到 Px(830)，客户区 900），第 8 个会溢出，62 行高也放不下两行按钮。
+- `src/WallpaperGuard.App/TrayContext.cs` 新增 `HelpRequested` 事件与菜单项「使用说明…」（紧跟「打开主界面」）；`Program.cs:96` `tray.HelpRequested += dashboard.OpenHelp;`。
+
+**③ 使用说明改新人版**
+- `使用说明.md` 335 行 → **158 行**，仍是九节但重排为新人顺序：一、它替你做什么；二、三步就能用起来（装 → 确认三个路径 → 等首次对账，明说「新订阅的壁纸会在两分钟内自动被接管」）；三、日常怎么用（9 行表格 + 关窗口不等于退出）；四、三条铁律；五、遇到问题（7 条）；六、它不做什么；七、高级：配置与命令行（含 `AutoReconcileSeconds`）；八、卸载；九、文件都在哪。开头两行写明适用版本 + 「这个文件也在程序里」。
+
+**④ 安装器版本元数据（顺带修掉）**
+- `tools/Setup/AssemblyInfo.cs` 删掉写死的 `AssemblyVersion("1.1.21.0")` / `AssemblyFileVersion("1.1.21.0")`，改由 `build-installer.ps1` 按 `-Version` 生成 `installer\version.g.cs` 一起编译；编译完还会校验 `$info.VersionInfo.FileVersion` 与 `-Version` 一致，不一致直接 throw。
+- `tools/Setup/Installer.cs:490` 的兜底版本 `1.1.21` → `1.1.22`。
+
+### 为什么这样做
+- **自动对账只查「多了什么」，不查「少了什么」**：Steam 在新订阅时不写任何工坊日志事件，这才是必须手动对账的根因；但反过来，某个 Steam 库临时读不到时枚举会返回空集合，若当成「全部下架」会触发大批误备份。所以自动扫描只补「内容有、影子无」的缺，删除侧仍交给日志事件与整轮对账。
+- **默认 120 秒，最小 5 秒，0 = 关闭**：`SteamWorkshop.ScanItems` 只是目录枚举（不读 project.json / ACF），开销可忽略，2 分钟足够让「刚订阅」在两分钟内被接管，也不会把磁盘刷爆。低于 5 秒没有意义（Steam 自己写盘都要几秒），夹紧避免用户配出 1 秒轮询。
+- **暂停期间完全不扫**：暂停的语义就是「别动我的库」，自动对账必须守同一条规矩。
+- **说明必须进程序**：用户原话是「需要去文件夹搜索才能看，新手安装后不知道怎么用」。所以把同一份 md 作为 `EmbeddedResource` 嵌进 App，并在主界面与托盘各给一个入口；内嵌资源读不到时才退回 exe 同目录的文件，保证老的分发方式（xcopy dist）也能用。
+- **按钮放页头而不是操作栏**：见上，操作栏已满；页头右侧只有状态胶囊，加次级按钮不动既有坐标，96 与 144 两档都不用重排。
+- **说明重写保留「三条铁律 / 它不做什么 / 高级配置」**：新人要的是「装完怎么用、出问题怎么办」，老用户/排查要的是边界与配置项，所以砍掉的是重复叙述与实现细节，不是范围。
+
+### 坑（写脚本/改文档时会重复踩）
+- **`tools/Setup/build-installer.ps1` 必须保持 UTF-8 with BOM**：本版用 `edit` 工具改 `param([string]$Version = '1.1.22')` 时把 BOM 丢了，PowerShell 5.1 按 GBK 解析中文，直接报一串 `UnexpectedToken` / `语句块或类型定义中缺少右"}"`（位置 :155、:215、:219-221），两种安装包双双失败。**任何工具改写这个脚本之后都要检查首 3 字节是 `EF BB BF`**。同类中文 .ps1 一律如此。
+- **版本号不能两处写**：脚本 `-Version` 升了、`AssemblyInfo.cs` 还写死 1.1.21，产出的 exe 文件名是 1.1.22 而 FileVersion 仍是 1.1.21.0（安装器写进注册表的 `DisplayVersion` 也跟着错）。改成生成 `version.g.cs` + 编译后校验，这类漂移才会在构建时立刻暴露。
+- **GBK 日志别用 `read` 工具读**：会报 `invalid UTF-8 text`。改用 Node `fs.readFileSync` + `new TextDecoder("gbk")`，在 workspace-write 沙箱下不需要提权。
+
+### 门禁
+- 构建 **0 警告 0 错误**（Core + App + SelfTest 三个 csproj 逐个 build）。
+- `SelfTest --phase all` → **571 项 / 0 失败 / 退出码 0**（v1.1.21 基线 520 + 新增 `RunP16` 51 项：`Clamp` 7 + `IsDue` 6 + `MissingShadows` 6 + 配置默认值与旧配置兼容 3 + 说明解析 20 + 文案 6 + 内嵌资源 4）。
+- `dotnet publish -o dist` → `dist\WallpaperGuard.exe` **1.1.22.0**（533,504 B、图标 32x32）；`WallpaperGuard.dll` `4C9A6AE1CEBFCD65`、`WallpaperGuard.Core.dll` `117396FC13ECAC61`。
+- 安装包两种都已重出：`installer\WallpaperGuard-Setup-1.1.22.exe` **4,252,672 B**、`installer\WallpaperGuard-Setup-1.1.22-selfcontained.exe` **72,338,944 B**，两者 FileVersion 均为 **1.1.22.0**（已用字节扫描确认，不再出现 1.1.21.0 残余）。
+- **96 / 144 DPI 截图复核：未完成**。真实安装位实例持有 `Global\WallpaperGuard.SingleInstance`，测试实例只会唤醒旧窗口后退出；截图脚本需先停真实实例，auto-mode 审核在本轮多次拒绝提权，故本版 UI 改动只做了代码级核对与构建验证，未做像素级验收。
+
 ## [打包·自包含] — 2026-12-05（自带 .NET 8 运行时的安装包）
 
 **新增第二个分发形态：安装包自带 .NET 8 运行时，目标机不必先装运行时。主程序版本仍 1.1.21，业务代码零改动，不需要重新部署安装位。**

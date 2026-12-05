@@ -58,6 +58,9 @@ internal static class Program
         if (phase is "all" or "p15")
             RunP15();
 
+        if (phase is "all" or "p16")
+            RunP16();
+
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
     }
@@ -1803,6 +1806,155 @@ private static void RunP9()
         {
             Check(firstCreated, "首个句柄是新建");
             Check(!secondCreated, "同名第二个句柄拿到已存在标记（单实例判定的底层语义）");
+        }
+    }
+
+/// <summary>
+    /// v1.1.22：自动对账策略（新订阅壁纸不必再手动点「立即对账」）+ 内置使用说明的解析与入口文案。
+    /// </summary>
+    private static void RunP16()
+    {
+        Section("P16 自动对账与内置使用说明");
+
+        // ---- 间隔夹紧：0 = 关闭；太小没意义，太等于关闭 ----
+        Equal(0, AutoReconcilePolicy.Clamp(0), "0 表示关闭自动对账");
+        Equal(0, AutoReconcilePolicy.Clamp(-5), "负数一律视为关闭");
+        Equal(AutoReconcilePolicy.MinimumSeconds, AutoReconcilePolicy.Clamp(1), "过小的间隔抬到下限");
+        Equal(AutoReconcilePolicy.MinimumSeconds, AutoReconcilePolicy.Clamp(5), "正好下限时保持不变");
+        Equal(120, AutoReconcilePolicy.Clamp(120), "默认间隔 120 秒原样保留");
+        Equal(AutoReconcilePolicy.MaximumSeconds, AutoReconcilePolicy.Clamp(999999), "过大的间隔压到上限");
+        Equal(120, AutoReconcilePolicy.DefaultSeconds, "默认间隔就是两分钟");
+
+        // ---- 到点判定 ----
+        var now = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
+        Check(AutoReconcilePolicy.IsDue(now, null, 120), "从未扫描过时立刻到点");
+        Check(!AutoReconcilePolicy.IsDue(now, now.AddSeconds(-119), 120), "没到间隔时不到点");
+        Check(AutoReconcilePolicy.IsDue(now, now.AddSeconds(-120), 120), "正好到间隔时到点");
+        Check(AutoReconcilePolicy.IsDue(now, now.AddSeconds(-600), 120), "超过间隔时到点");
+        Check(!AutoReconcilePolicy.IsDue(now, now.AddSeconds(-600), 0), "关闭时永远不到点");
+        Check(!AutoReconcilePolicy.IsDue(now, null, 0), "关闭时即使从未扫描也不到点");
+
+        // ---- 该补哪些影子：内容有、影子没有、且不在忽略表 ----
+        var content = new uint[] { 1, 2, 3, 4, 5 };
+        var shadows = new uint[] { 2, 3 };
+        var ignore = new uint[] { 4 };
+        var missing = AutoReconcilePolicy.MissingShadows(content, shadows, ignore);
+        Equal("1,5", string.Join(",", missing), "只列出「内容有、影子没有、且没被忽略」的 id（升序）");
+        Equal(0, AutoReconcilePolicy.MissingShadows(content, content, ignore).Count, "全都有影子时不需要补建");
+        Equal(0, AutoReconcilePolicy.MissingShadows(new List<uint>(), shadows, ignore).Count,
+            "内容目录临时读不到（空集合）时不触发任何动作（避免误判下架）");
+        Equal("7", AutoReconcilePolicy.Describe(new List<uint> { 7 }), "少量时直接点名 id");
+        Equal("没有需要补建影子的壁纸", AutoReconcilePolicy.Describe(new List<uint>()), "空列表有明确文案");
+        Check(AutoReconcilePolicy.Describe(Enumerable.Range(1, 12).Select(i => (uint)i).ToList()).Contains("等 12 张"),
+            "超过 10 张时只点前 10 个并说总数");
+
+        // ---- 配置默认值与旧配置兼容（缺键时不能变成关闭）----
+        Equal(120, new AppConfig().AutoReconcileSeconds, "新建配置默认开启自动对账（120 秒）");
+        var legacyRoot = NewTemp();
+        try
+        {
+            // 旧版 config.json 里根本没有 AutoReconcileSeconds 这个键：
+            // 反序列化必须保留字段初始值 120，否则老用户升级后自动对账会静默关闭。
+            var legacyPath = Path.Combine(legacyRoot, "config.json");
+            var legacyJson = string.Join(Environment.NewLine, new[]
+            {
+                "{",
+                "  \"SteamPath\": \"" + legacyRoot.Replace("\\", "\\\\") + "\",",
+                "  \"ShadowRoot\": \"" + legacyRoot.Replace("\\", "\\\\") + "\",",
+                "  \"BackupRoot\": \"" + legacyRoot.Replace("\\", "\\\\") + "\",",
+                "  \"PollSeconds\": 2",
+                "}"
+            });
+            File.WriteAllText(legacyPath, legacyJson);
+            var legacy = AppConfig.LoadOrCreateAt(legacyPath, new Logger(Path.Combine(legacyRoot, "logs")));
+            Equal(120, legacy.AutoReconcileSeconds, "旧 config.json 没有该键时仍是 120，不会静默关闭");
+        }
+        finally
+        {
+            Cleanup(legacyRoot);
+        }
+        var clamped = new AppConfig { AutoReconcileSeconds = 1 };
+        clamped.Normalize();
+        Equal(AutoReconcilePolicy.MinimumSeconds, clamped.AutoReconcileSeconds, "Normalize 把过小的间隔抬到下限");
+        var off = new AppConfig { AutoReconcileSeconds = 0, SteamPath = ".", ShadowRoot = ".", BackupRoot = "." };
+        off.Normalize();
+        Equal(0, off.AutoReconcileSeconds, "Normalize 保留 0（用户明确关闭）");
+
+        // ---- 使用说明：解析、切节、搜索、入口文案 ----
+        var fence = new string((char)96, 3);
+        var manual = string.Join("\n", new[]
+        {
+            "# 使用说明",
+            "",
+            "引言行。",
+            "",
+            "## 一、三步上手",
+            "",
+            "- 第一条",
+            "- 第二条 **加粗**",
+            "",
+            "### 子标题",
+            "",
+            "1. 第一步",
+            "2. 第二步",
+            "",
+            "## 二、常见问题",
+            "",
+            "| 问题 | 做法 |",
+            "|---|---|",
+            "| 打不开 | 看托盘 |",
+            "",
+            fence,
+            "WallpaperGuard.exe --portable",
+            fence
+        });
+
+        var sections = ManualText.Parse(manual);
+        Equal(2, sections.Count, "按 ## 切成两节（文首 # 标题不单独成节）");
+        Equal("一、三步上手", sections[0].Title, "第一节标题去掉井号");
+        Equal("二、常见问题", sections[1].Title, "第二节标题去掉井号");
+        Check(sections[0].Lines.Any(l => l.Kind == ManualLineKind.Bullet && l.Text.StartsWith("• ")), "无序列表换成圆点");
+        Check(sections[0].Lines.Any(l => l.Kind == ManualLineKind.Bullet && !l.Text.Contains("**")), "行内加粗标记被去掉");
+        Check(sections[0].Lines.Any(l => l.Kind == ManualLineKind.SubHeading && l.Text == "子标题"), "### 识别为三级标题");
+        Check(sections[0].Lines.Any(l => l.Kind == ManualLineKind.Numbered && l.Text.StartsWith("1.")), "有序列表保留编号");
+        Check(sections[1].Lines.Any(l => l.Kind == ManualLineKind.Normal && l.Text.Contains(" ｜ ")), "表格行拼成一行");
+        Check(!sections[1].Lines.Any(l => l.Kind == ManualLineKind.Normal && l.Text.Contains("---", StringComparison.Ordinal)),
+            "表格分隔行不显示");
+        Check(sections[1].Lines.Any(l => l.Kind == ManualLineKind.Code && l.Text.Contains("--portable")),
+            "代码块逐行保留（围栏本身不显示）");
+        Check(ManualText.Matches(sections[0], "上手"), "按标题命中");
+        Check(ManualText.Matches(sections[1], "托盘"), "按正文命中");
+        Check(!ManualText.Matches(sections[1], "不存在的关键字"), "没命中就是不命中");
+        Check(ManualText.Matches(sections[1], "  "), "空关键字一律命中");
+
+        var flat = ManualText.Flatten(sections);
+        Equal(ManualLineKind.Title, flat[0].Kind, "合并视图从标题开始");
+        Equal(2, flat.Count(l => l.Kind == ManualLineKind.Title), "合并视图每节一个标题");
+
+        Equal("使用说明（https://example.com）", ManualText.Inline("[使用说明](https://example.com)"), "链接变成「文字（地址）」");
+        Equal("纯文本", ManualText.Inline("**纯**`文本`"), "行内强调与反引号都被剥掉");
+
+        Check(DashboardText.HelpMenuText.Contains("使用说明"), "托盘菜单项文案");
+        Check(DashboardText.HelpButtonText.Contains("使用说明"), "主界面按钮文案");
+        Check(DashboardText.HelpWindowTitle.Contains("使用说明"), "窗口标题文案");
+        Check(DashboardText.HelpSource(true) != DashboardText.HelpSource(false), "内嵌与外部两种来源的说明不同");
+        Check(DashboardText.HelpNoMatch("xyz").Contains("xyz"), "搜不到时把关键字回显给用户");
+        Check(DashboardText.AutoProtectBody(3).Contains("3"), "自动保护气泡带上张数");
+
+        // ---- 内嵌资源确实打进了 App 程序集（缺了就只能退回安装目录的 .md）----
+        // 自检是控制台项目，不能引用 App（WinExe），因此直接看编译好的 dll：
+        // 托管资源的名字与原始文件字节都以 UTF-8 存在清单里，搜字符串就能证明「打进去了」。
+        var appDll = Path.Combine(Directory.GetCurrentDirectory(),
+            "src", "WallpaperGuard.App", "bin", "Release", "net8.0-windows", "WallpaperGuard.dll");
+        Check(File.Exists(appDll), "App 程序集已构建：" + appDll);
+        if (File.Exists(appDll))
+        {
+            var bytes = File.ReadAllBytes(appDll);
+            var text = System.Text.Encoding.UTF8.GetString(bytes);
+            Check(text.Contains(ManualText.ResourceName, StringComparison.Ordinal),
+                "使用说明已内嵌进 App 程序集（资源名 " + ManualText.ResourceName + "）");
+            Check(text.Contains("三步就能用起来", StringComparison.Ordinal), "内嵌的是新人版说明（含「三步就能用起来」）");
+            Check(text.Contains("AutoReconcileSeconds", StringComparison.Ordinal), "内嵌说明写明了自动对账配置项");
         }
     }
 

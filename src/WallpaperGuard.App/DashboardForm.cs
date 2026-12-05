@@ -40,6 +40,7 @@ internal sealed class DashboardForm : Form
     private Label _resultLabel = null!;
     private RoundedButton _reconcileButton = null!;
     private RoundedButton _pauseButton = null!;
+    private RoundedButton _helpButton = null!;
     private PathRow _backupPathRow = null!;
     private CheckBox _autoStartCheck = null!;
     private Action? _layoutFooter;
@@ -220,11 +221,22 @@ internal sealed class DashboardForm : Form
         };
         _phasePill.SetStatus("初始化", UiTheme.TextMuted, Color.FromArgb(243, 244, 246), Color.FromArgb(55, 65, 81));
 
+        // 说明书按钮（v1.1.22）：摆在状态胶囊左侧。放操作栏会变成第 8 个按钮挤不下，
+        // 页头这块右侧本来就空着（只有胶囊），加一个次级按钮不影响任何既有坐标。
+        _helpButton = UiTheme.Button(DashboardText.HelpButtonText);
+        _helpButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _helpButton.Click += (_, _) => OpenHelp();
+        _tip.SetToolTip(_helpButton, "三步上手、日常操作、常见问题；不用去安装目录翻文件");
+
         void PlacePill()
         {
             _phasePill.Location = new Point(
                 Math.Max(UiScale.Px(20), header.ClientSize.Width - _phasePill.Width - UiScale.Px(22)),
                 Math.Max(0, (header.ClientSize.Height - _phasePill.Height) / 2));
+            var pillLeft = _phasePill.Location.X;
+            _helpButton.Location = new Point(
+                Math.Max(UiScale.Px(20), pillLeft - _helpButton.Width - UiScale.Px(12)),
+                Math.Max(0, (header.ClientSize.Height - _helpButton.Height) / 2));
         }
 
         header.Resize += (_, _) => PlacePill();
@@ -234,6 +246,9 @@ internal sealed class DashboardForm : Form
         header.Controls.Add(title);
         header.Controls.Add(subtitle);
         header.Controls.Add(_phasePill);
+        header.Controls.Add(_helpButton);
+        // 页头高度 92，胶囊与按钮都是 36 上下，先摆一次再挂 Resize（PlacePill 里会重算）。
+        PlacePill();
         return header;
     }
 
@@ -441,6 +456,9 @@ internal sealed class DashboardForm : Form
         _tip.SetToolTip(settings, "修改 Steam / 影子 / 备份路径；保存后需重启 WallpaperGuard 才生效");
         flow.Controls.Add(settings);
 
+        // 说明书入口不放这里：这一行已经有 7 个按钮，96 DPI 下最右到 Px(830)，
+        // 第 8 个会挤出客户区（900）；而行高 62 也放不下两行 36 高的按钮。
+        // 入口改到页头、状态胶囊左侧（见 BuildHeader 的 _helpButton）。
         return flow;
     }
 
@@ -833,6 +851,22 @@ internal sealed class DashboardForm : Form
             _autoStartCheck.Checked = !enabled;
             _loading = false;
             SetResult("设置失败：" + ex.Message, true);
+        }
+    }
+
+    /// <summary>打开内置使用说明窗口（v1.1.22）：新手不用再去安装目录找 .md 文件。</summary>
+    public void OpenHelp()
+    {
+        try
+        {
+            using var form = new HelpForm(_log);
+            form.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            // 说明窗口坏掉不能拖垮整个托盘程序：记日志并在页脚提示。
+            _log.Error("打开使用说明失败", ex);
+            SetResult("打开使用说明失败：" + ex.Message, true);
         }
     }
 

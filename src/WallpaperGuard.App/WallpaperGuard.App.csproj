@@ -9,7 +9,7 @@
     <AssemblyName>WallpaperGuard</AssemblyName>
     <RootNamespace>WallpaperGuard.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.21</Version>
+    <Version>1.1.22</Version>
     <SelfContained>false</SelfContained>
     <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
@@ -22,5 +22,7 @@
     <EmbeddedResource Include="..\..\assets\tray-running.ico" LogicalName="WallpaperGuard.App.tray-running.ico" />
     <EmbeddedResource Include="..\..\assets\tray-stopped.ico" LogicalName="WallpaperGuard.App.tray-stopped.ico" />
     <EmbeddedResource Include="..\..\assets\icon.png" LogicalName="WallpaperGuard.App.icon.png" />
+    <!-- 使用说明随程序内嵌：新手装完不用去安装目录翻文件，窗口里就能看（v1.1.22）。 -->
+    <EmbeddedResource Include="..\..\使用说明.md" LogicalName="WallpaperGuard.App.manual.md" />
   </ItemGroup>
 </Project>

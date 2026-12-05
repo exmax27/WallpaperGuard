@@ -339,6 +339,43 @@ public static class DashboardText
         };
     }
 
+    // ===== 自动对账与使用说明（v1.1.22） =====
+
+    /// <summary>自动补建影子后的气泡标题。</summary>
+    public const string AutoProtectTitle = "已自动保护新壁纸";
+
+    /// <summary>自动补建影子后的气泡正文。</summary>
+    public static string AutoProtectBody(int built) =>
+        string.Create(CultureInfo.InvariantCulture, $"检测到 {built} 张新壁纸还没建影子，已自动补上。以后订阅新壁纸不用再手动对账。");
+
+    /// <summary>托盘「使用说明…」菜单项。</summary>
+    public const string HelpMenuText = "使用说明…";
+
+    /// <summary>主界面「使用说明」按钮。</summary>
+    public const string HelpButtonText = "使用说明";
+
+    /// <summary>使用说明窗口标题。</summary>
+    public const string HelpWindowTitle = "WallpaperGuard 使用说明";
+
+    /// <summary>使用说明窗口页头标题。</summary>
+    public const string HelpHeaderTitle = "使用说明";
+
+    /// <summary>使用说明窗口页头副标题。</summary>
+    public const string HelpHeaderSubtitle = "三步上手 · 日常操作 · 常见问题";
+
+    /// <summary>目录里「全部内容」那一项。</summary>
+    public const string HelpAllSections = "全部内容";
+
+    /// <summary>说明正文读不到时的提示（内嵌资源与安装目录文件都失败）。</summary>
+    public const string HelpMissingManual = "读不到说明正文：安装目录里的 使用说明.md 可能已被删除。程序核心功能不受影响。";
+
+    /// <summary>说明正文来源的一句话说明，显示在窗口页脚。</summary>
+    public static string HelpSource(bool fromResource) =>
+        fromResource ? "说明随程序内嵌，离线也能看。" : "说明来自安装目录里的 使用说明.md。";
+
+    /// <summary>搜索无结果时的提示。</summary>
+    public static string HelpNoMatch(string keyword) => $"没有包含「{keyword}」的章节，换个词试试。";
+
     /// <summary>影子体检摘要（卡片详情行）：正常时说校验通过，异常时报张数。</summary>
     public static string ShadowHealthSummary(ShadowHealth? health)
     {

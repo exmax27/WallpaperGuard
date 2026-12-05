@@ -4,7 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
 # -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
 param(
-  [string]$Version = '1.1.21',
+  [string]$Version = '1.1.22',
   [switch]$SelfContained,
   [string]$RuntimeVersion = '8.0.23'
 )
@@ -174,6 +174,15 @@ if ($SelfContained) {
 
 # 5) 写 csc 响应文件
 Write-Host '== 4/4 编译安装包 =='
+
+# 版本号从 -Version 生成，别写死在 AssemblyInfo.cs 里（v1.1.22 曾出现脚本升了版本、安装包元数据仍是 1.1.21）
+$versionProps = @(
+  'using System.Reflection;'
+  '[assembly: AssemblyVersion("' + $Version + '.0")]'
+  '[assembly: AssemblyFileVersion("' + $Version + '.0")]'
+)
+$versionFile = Join-Path $out 'version.g.cs'
+[System.IO.File]::WriteAllLines($versionFile, $versionProps, (New-Object System.Text.UTF8Encoding($false)))
 $rsp = Join-Path $out 'csc.rsp'
 $icon = Join-Path $root 'assets\icon.ico'
 $manifest = Join-Path $setupDir 'app.manifest'
@@ -200,6 +209,7 @@ foreach ($line in $resourceLines) { $lines.Add($line) }
 foreach ($file in Get-ChildItem $setupDir -Filter *.cs | Sort-Object Name) {
   $lines.Add('"' + $file.FullName + '"')
 }
+$lines.Add('"' + $versionFile + '"')
 
 # 使用说明：先复制成 ASCII 文件名，资源名固定 payload.manual（中文资源名在 rsp 里容易被编码搞坏）
 $manual = Join-Path $root '使用说明.md'
@@ -221,4 +231,7 @@ Write-Host ('产物：' + $info.FullName)
 Write-Host ('类型：' + $(if ($SelfContained) { '自包含（内含 .NET ' + $RuntimeVersion + ' 运行时）' } else { '框架依赖（目标机需装 .NET 8 桌面运行时）' }))
 Write-Host ('大小：' + [math]::Round($info.Length / 1MB, 2) + ' MB (' + $info.Length + ' 字节)')
 Write-Host ('版本：' + $info.VersionInfo.FileVersion)
+if ($info.VersionInfo.FileVersion -notlike ($Version + '*')) {
+  throw ('安装包版本元数据是 ' + $info.VersionInfo.FileVersion + '，与 -Version ' + $Version + ' 不一致')
+}
 Write-Host '----------------------------------------'
