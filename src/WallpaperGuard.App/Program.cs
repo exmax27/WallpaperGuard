@@ -5,15 +5,16 @@ namespace WallpaperGuard.App;
 
 internal static class Program
 {
-    private const string MutexName = @"Local\WallpaperGuard.SingleInstance";
-
     [STAThread]
     private static void Main(string[] args)
     {
-        using var mutex = new Mutex(true, MutexName, out var createdNew);
+        // 单实例锁与唤醒事件必须同 scope：先用 Global\，拿不到再退回 Local\（见 SingleInstanceGuard）。
+        // 早退发生在建 logger 之前，所以回退告警先记在 scopeFallback 里，等 logger 建好再写。
+        var scope = SingleInstanceGuard.Acquire(out var mutex, out var createdNew, out var scopeFallback);
+        using var _mutexOwner = mutex;
         if (!createdNew)
         {
-            ShowDashboardSignal.RequestShow();
+            ShowDashboardSignal.RequestShow(scope);
             return;
         }
 
@@ -55,6 +56,8 @@ internal static class Program
 
             using var logger = new Logger(options.LogDirectory);
             logger.Info("WallpaperGuard 启动");
+            if (scopeFallback != null)
+                logger.Warn(scopeFallback);
             foreach (var unknown in optionWarnings)
                 logger.Warn($"忽略无法识别的命令行参数：{unknown}");
 
@@ -91,7 +94,7 @@ internal static class Program
             tray.PathSettingsRequested += dashboard.OpenPathSettings;
             tray.CleanupRequested += dashboard.OpenCleanup;
             dashboard.ExitRequested += tray.RequestExit;
-            using var showEvent = ShowDashboardSignal.CreateListener();
+            using var showEvent = ShowDashboardSignal.CreateListener(scope);
             var showRegistration = ThreadPool.RegisterWaitForSingleObject(
                 showEvent,
                 (_, _) => dashboard.PostShowRequest(),

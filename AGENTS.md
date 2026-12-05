@@ -22,7 +22,7 @@
 ```bash
 cd "D:\Work place\DSH\wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release   # 期望 0 警告 0 错误
-dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 502 项 / 0 失败 / 退出码 0
+dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 520 项 / 0 失败 / 退出码 0
 ```
 
 ## 1. 项目是什么
@@ -43,8 +43,8 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 | 路径 | 内容 |
 |---|---|
 | `src/WallpaperGuard.Core/` | 17 个文件（16 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / BackupCleaner / DiskSpace / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout / SetupProbe |
-| `src/WallpaperGuard.App/` | 14 个文件（12 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / WinNotifier |
-| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，502 项断言（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs`，因为 App 是 WinExe 不能被引用） |
+| `src/WallpaperGuard.App/` | 15 个文件（13 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / SingleInstanceGuard / WinNotifier |
+| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，520 项断言（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs` 与 `SingleInstanceGuard.cs`，因为 App 是 WinExe 不能被引用；这两个文件都不含 WinForms 类型） |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
@@ -60,7 +60,7 @@ dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Rel
 
 # 自检（门禁）
 dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
-# 单阶段：--phase p0|p1|p2|p3|p4|p5|p8|p9|p10|p11|p12|p13|p14    真实库只读扫描：--real "D:\steam"
+# 单阶段：--phase p0|p1|p2|p3|p4|p5|p8|p9|p10|p11|p12|p13|p14|p15    真实库只读扫描：--real "D:\steam"
 
 # 图标（只在换了 assets/*-src.png 或托盘配色后需要）
 dotnet run --project tools/IconPack/IconPack.csproj -c Release -- "D:\Work place\DSH\wallpaper"
@@ -77,17 +77,17 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
   --smoke-ms 6000 --minimized --skip-startup
 ```
 
-命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）`--data-dir <path>` `--portable`（v1.1.15，数据目录换成指定目录 / exe 同级 `data`，配置、状态、日志一起搬；见下文“便携”）。**v1.1.17 起解析有错误出口**：`CommandLineOptions.Parse(args, out errors, out warnings)`(36) 把缺值 / 空串 / 非法路径 / 非整数记进 errors，`Program.Main`(28-46) 弹「命令行参数有误，程序未启动」+ 参数速查表后直接退出（旧版是静默跳过整条 case，`--smoke-ms abc` 会让脚本永远等不到退出）；不认识的参数只记 WARN。路径参数统一过 `PathUtil.Normalize`。
+命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）`--data-dir <path>` `--portable`（v1.1.15，数据目录换成指定目录 / exe 同级 `data`，配置、状态、日志一起搬；见下文“便携”）。**v1.1.17 起解析有错误出口**：`CommandLineOptions.Parse(args, out errors, out warnings)`(36) 把缺值 / 空串 / 非法路径 / 非整数记进 errors，`Program.Main`(29-49) 弹「命令行参数有误，程序未启动」+ 参数速查表后直接退出（旧版是静默跳过整条 case，`--smoke-ms abc` 会让脚本永远等不到退出）；不认识的参数只记 WARN。路径参数统一过 `PathUtil.Normalize`。
 
-**首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(28) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(155) 在 `LoadOrCreateAt`(61) 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
+**首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(28) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(161) 在 `LoadOrCreateAt`(72) 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
 
-**换机自愈 + 便携（v1.1.15）**：`Program.RunRepairIfNeeded`(191) 在 `LoadOrCreateAt` 之后、`Validate` 之前跑一次 `SetupProbe.Inspect`，三条路径不成立（换机器/换盘符/目录被移走）就弹 `SetupWizardForm` 的 `WizardMode.Repair`——说明行由 `DashboardText.RepairReason` 逐条点名“Steam 根目录：目录不存在 / 影子目录：与 Steam 不在同一磁盘卷”，字段预填本机探测结果，保存后重新读配置再启动保护；`--no-wizard` 与 `--smoke-ms` 跳过，`--dpi-override` 不跳过。便携模式：`AppConfig.UseDataDir`(40) 覆盖 `DataDir`(29)（默认 `%APPDATA%\WallpaperGuard`），`ConfigPath` 随之变化；`StartupManager.BuildCommand(string?)`(48) 会把 `--data-dir` 写进 HKCU Run，否则开机启动读的是另一份配置。**`UseDataDir` 必须在建 `Logger` 之前调用**，否则日志仍落 `%APPDATA%`。
+**换机自愈 + 便携（v1.1.15）**：`Program.RunRepairIfNeeded`(197) 在 `LoadOrCreateAt` 之后、`Validate` 之前跑一次 `SetupProbe.Inspect`，三条路径不成立（换机器/换盘符/目录被移走）就弹 `SetupWizardForm` 的 `WizardMode.Repair`——说明行由 `DashboardText.RepairReason` 逐条点名“Steam 根目录：目录不存在 / 影子目录：与 Steam 不在同一磁盘卷”，字段预填本机探测结果，保存后重新读配置再启动保护；`--no-wizard` 与 `--smoke-ms` 跳过，`--dpi-override` 不跳过。便携模式：`AppConfig.UseDataDir`(40) 覆盖 `DataDir`(29)（默认 `%APPDATA%\WallpaperGuard`），`ConfigPath` 随之变化；`StartupManager.BuildCommand(string?)`(48) 会把 `--data-dir` 写进 HKCU Run，否则开机启动读的是另一份配置。**`UseDataDir` 必须在建 `Logger` 之前调用**，否则日志仍落 `%APPDATA%`。
 
-**路径设置（v1.1.10）**：同一个 `SetupWizardForm` 加了 `settingsMode`（构造函数第 5 个参数，默认 `false`；`Program.cs` 的既有调用不动）。运行中改路径有两个入口——主界面操作栏第 7 个按钮「路径设置」（`DashboardForm.BuildActions` 399 之后的 `settings`）与托盘菜单「路径设置…」（`TrayContext` 68，事件 `PathSettingsRequested` 29 → `Program.cs:89` → `DashboardForm.OpenPathSettings` 72 → `OpenSetupWizard` 828）。**传进去的是 `_config.Clone()`（`AppConfig.cs:157` 的深拷贝，含 `IgnoreItemIds` 独立副本）**，所以改的是副本、正在跑的 `GuardEngine` 不受影响；保存只写 `config.json`，界面用 `SetResult(DashboardText.SettingsSavedHint)` 提示「重启后生效」，**不做进程内热重载**（影子/备份要按新路径重新对账）。文案全部在 `DashboardText.cs` 150-240：`SetupHeaderTitle`(154) / `SetupHeaderSubtitle` / `SettingsWindowTitle`(218) 等，`RunP8`+`RunP11` 断言两套文案互不相同。
+**路径设置（v1.1.10）**：同一个 `SetupWizardForm` 加了 `settingsMode`（构造函数第 5 个参数，默认 `false`；`Program.cs` 的既有调用不动）。运行中改路径有两个入口——主界面操作栏第 7 个按钮「路径设置」（`DashboardForm.BuildActions` 399 之后的 `settings`）与托盘菜单「路径设置…」（`TrayContext` 68，事件 `PathSettingsRequested` 29 → `Program.cs:94` → `DashboardForm.OpenPathSettings` 72 → `OpenSetupWizard` 828）。**传进去的是 `_config.Clone()`（`AppConfig.cs:157` 的深拷贝，含 `IgnoreItemIds` 独立副本）**，所以改的是副本、正在跑的 `GuardEngine` 不受影响；保存只写 `config.json`，界面用 `SetResult(DashboardText.SettingsSavedHint)` 提示「重启后生效」，**不做进程内热重载**（影子/备份要按新路径重新对账）。文案全部在 `DashboardText.cs` 150-240：`SetupHeaderTitle`(154) / `SetupHeaderSubtitle` / `SettingsWindowTitle`(218) 等，`RunP8`+`RunP11` 断言两套文案互不相同。
 
 ## 4. 运行逻辑（够用版，细节看代码）
 
-**启动链**：`Program.Main` → 互斥量 `Local\WallpaperGuard.SingleInstance`（已存在则 `ShowDashboardSignal.RequestShow()` 后直接退出）→ `CommandLineOptions.Parse` → `AppConfig.UseDataDir`（便携）→ `SetHighDpiMode(PerMonitorV2)` → Logger → 首次引导（仅缺配置）→ `AppConfig.LoadOrCreateAt` → 换机自愈（路径失效才弹）→ `Validate` → `StartupManager.Apply(AutoStart)` → `NotifyIcon(AppIcon.Tray)` → `WinNotifier` → `GuardEngine` → `TrayContext` → `DashboardForm` → `engine.Start()` → `Application.Run(tray)`；退出时 `engine.StopAsync()`。
+**启动链**：`Program.Main` → `SingleInstanceGuard.Acquire` 拿互斥量（v1.1.21 起先试 `Global\WallpaperGuard.SingleInstance`，抛异常则退回 `Local\` 并记 WARN；已存在则 `ShowDashboardSignal.RequestShow(scope)` 后直接退出）→ `CommandLineOptions.Parse` → `AppConfig.UseDataDir`（便携）→ `SetHighDpiMode(PerMonitorV2)` → Logger → 首次引导（仅缺配置）→ `AppConfig.LoadOrCreateAt` → 换机自愈（路径失效才弹）→ `Validate` → `StartupManager.Apply(AutoStart)` → `NotifyIcon(AppIcon.Tray)` → `WinNotifier` → `GuardEngine` → `TrayContext` → `DashboardForm` → `engine.Start()` → `Application.Run(tray)`；退出时 `engine.StopAsync()`。
 
 **保护核心**：
 
@@ -119,7 +119,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 4. **长路径**一律走 `PathUtil.Long()`（`\\?\` 前缀，UNC 转 `\\?\UNC\`）或 `EnumerateFilesSafe`。
 5. **UI 线程**：`StatusChanged` 来自后台线程，必须 `BeginInvoke` 且捕获 `InvalidOperationException`（窗口可能已释放）。
 6. **纯文本放 Core**：界面文案都在 `src/WallpaperGuard.Core/DashboardText.cs`，不要在 Form 里拼字符串（P8 自检直接断言它）。
-7. **单实例靠互斥量**：残留进程时新进程只会唤醒旧实例并立即退出（表现为“退出码 0 但没日志”）。
+7. **单实例靠互斥量**：残留进程时新进程只会唤醒旧实例并立即退出（表现为“退出码 0 但没日志”）。v1.1.21 起用 `Global\WallpaperGuard.SingleInstance`（全机唯一），拿不到时退回 `Local\` 并记 WARN；**唤醒事件必须与互斥量同 scope**，两者都从 `SingleInstanceGuard.Acquire` 返回的 `scope` 派生，别在别处硬编码名字。
 
 ## 6. UI 约定
 
@@ -162,12 +162,12 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 - **像素分析走 Node，别提权跑 PowerShell**：`run_code` 里用 `zlib.inflateSync` 手写 PNG 解码逐像素统计（`GetPixel` 全画面遍历会超时，提权裁图会被 auto-mode 拒）；合成对比图自写 `crc32` + 最小 PNG 编码器即可。
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.19.0**（v1.1.20 已 publish 但**未部署**，等「部署」授权；安装位仍是 2026-12-05 18:27 那次部署，PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；部署后 PID 36248；旧版 1.1.18.0 整份备份为 `app.bak-v1118`，再前的 1.1.17.0 为 `app.bak-v1117`），旧版备份在 `D:\WallpaperGuard\app.bak-v1115`（1.1.15）、`D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.19.0**（v1.1.21 已 publish（`dist` = 1.1.21.0）但**未部署**，等「部署」授权；安装位仍是 2026-12-05 18:27 那次部署，PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；部署后 PID 36248；旧版 1.1.18.0 整份备份为 `app.bak-v1118`，再前的 1.1.17.0 为 `app.bak-v1117`），旧版备份在 `D:\WallpaperGuard\app.bak-v1115`（1.1.15）、`D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 502 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(159，含 `Clone` 深拷贝 4 项 + 数据目录切换/复位 5 项) / `RunP1`(265) / `RunP2`(318) / `RunP3`(499) / `RunP4`(588，含备份容量 7 项 + `BackupInventory.AddItem` 纯函数 10 项 + v1.1.16 的「影子缺失」子场景 6 项 + 第三轮 `.bak` 回退 4 项) / `RunP4IndexBatch`(449，索引批量落盘 11 项) / `RunP4Events`(742) / `RunP5`(819) / `RunP10`(866，暂停监控) / `RunP8`(957，含容量与清理文案) / `RunP9`(1044) / `RunP11`(1103，首次运行引导探测 + 路径设置文案 + 自愈判定与多库摘要) / `RunP12`(1292，磁盘余量 + 影子体检) / `RunP14`(1634，命令行解析：归一化 / 缺值 / 空串 / 非整数 / 值本身是参数 / 未知参数只警告 / `QuotedArgument` 剥引号) / `RunP13`(1408，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1556))）；
+2. `SelfTest --phase all` → 520 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(159，含 `Clone` 深拷贝 4 项 + 数据目录切换/复位 5 项) / `RunP1`(265) / `RunP2`(318) / `RunP3`(499) / `RunP4`(588，含备份容量 7 项 + `BackupInventory.AddItem` 纯函数 10 项 + v1.1.16 的「影子缺失」子场景 6 项 + 第三轮 `.bak` 回退 4 项) / `RunP4IndexBatch`(449，索引批量落盘 11 项) / `RunP4Events`(742) / `RunP5`(819) / `RunP10`(866，暂停监控) / `RunP8`(957，含容量与清理文案) / `RunP9`(1044) / `RunP11`(1103，首次运行引导探测 + 路径设置文案 + 自愈判定与多库摘要) / `RunP12`(1292，磁盘余量 + 影子体检) / `RunP14`(1634，命令行解析：归一化 / 缺值 / 空串 / 非整数 / 值本身是参数 / 未知参数只警告 / `QuotedArgument` 剥引号) / `RunP13`(1408，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1556)) / `RunP15`(v1.1.21 单实例作用域：`MutexName`/`EventName` 按 scope 拼装、两 scope 互不相同、`Acquire` 正常与回退两条分支（注入 `MutexFactory` 假工厂，不动系统全局对象）、命名互斥量语义，18 项)）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。

@@ -3,6 +3,29 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.21] — 2026-12-05
+
+**单实例锁 Local → Global（第八步）：同机多用户/多会话只跑一份，拿不到全局锁时自动退回 Local（自检 502 → 520 项）**
+
+### 修改
+- 新增 `src/WallpaperGuard.App/SingleInstanceGuard.cs`：`GlobalScope` / `LocalScope` / `MutexLeaf` / `EventLeaf` 常量，`ComposeName` / `MutexName` / `EventName` 三个纯函数，`Acquire(...)` 先试 `Global\`、失败退回 `Local\` 并把回退文案交回调用方，`FallbackWarning` 生成告警。`MutexFactory` 委托让自检能注入「Global 抛 `UnauthorizedAccessException`」的分支。
+- `src/WallpaperGuard.App/Program.cs`：删掉 `:8` 的 `Local\WallpaperGuard.SingleInstance` 常量与 `:13` 的直接 `new Mutex`，改调 `SingleInstanceGuard.Acquire`；拿到 `scope` 后传给 `ShowDashboardSignal.RequestShow(scope)` / `CreateListener(scope)`；回退告警在 logger 建好之后写一条 WARN（`:59` 后）。
+- `src/WallpaperGuard.App/ShowDashboardSignal.cs`：`EventName` 常量改为按 scope 拼；`CreateListener(string scope)` / `RequestShow(string scope)` 跟随改动——**事件名与互斥量必须同 scope**，否则第二个实例唤醒不到第一个。
+- `tests/WallpaperGuard.SelfTest`：`<Compile Include>` 链入 `SingleInstanceGuard.cs`（只依赖 `System.Threading`），新增 `RunP15`（`--phase p15`，18 项）。
+
+### 为什么
+- **同机多会话会各跑一份，写同一批文件**：`Local\` 的名字空间按登录会话隔离，同一台机器上换用户登录、或同用户开多个会话时，每个会话都能拿到「单实例」锁，于是两份 `GuardEngine` 同时写 `state.json`、`index.json`、同一份日志，并争抢同一批硬链接的建立与备份。改 `Global\` 后全机唯一。
+- **但不能因为拿不到全局锁就完全起不来**：`Global\` 在其他用户会话已持有互斥量、且默认 DACL 不允许访问时会抛 `UnauthorizedAccessException`（缺少 `SeCreateGlobalPrivilege` 时抛 `UnauthorizedAccessException`/`IOException`）。此时退回 `Local\` 并写 WARN——行为与 v1.1.20 完全一致，宁可只覆盖单会话，也不要变成「双击没反应」。
+- **唤醒事件必须跟锁同 scope**：第二个实例的早退路径是 `RequestShow()`；如果锁在 Global、事件还在 Local，跨会话双击会静默无反应。两者现在都从同一个 `scope` 派生。
+- 早退发生在建 logger 之前，所以回退告警先存在局部变量 `scopeFallback` 里，等 `logger` 建好再落盘。
+
+### 门禁
+- Core + App + SelfTest 构建：**0 警告 0 错误**。
+- `SelfTest --phase all`：**520 项、失败 0 项、退出码 0**（v1.1.20 基线 502 + `RunP15` 18）。
+- 单实例端到端冒烟：同一份新构建连起两次（`--smoke-ms 9000 --minimized --skip-startup`），第一个实例正常走完「启动 → 对账中 → 监控中 → 退出」，第二个实例**退出码 0 且没建日志文件**——即被互斥量挡下并只做了一次 `RequestShow`。
+- `dotnet publish`（win-x64、framework-dependent）：`dist\WallpaperGuard.exe` = **1.1.21.0**（533,504 B）、`ExtractAssociatedIcon` = 32x32、dll `46A10EEF88CFA32E` / Core `05D6B9CE6C4C90A6`。**未部署**，安装位仍是 1.1.19.0。
+- 未改 UI / 文案 / 配置格式 → 不跑 96 / 144 截图。
+
 ## [1.1.20] — 2026-12-05
 
 **PERF 中危收口：备份容量增量累加、first-file-wins、清理窗口后台统计、状态刷新脏检查（自检 483 → 502 项）**

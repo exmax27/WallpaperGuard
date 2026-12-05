@@ -4,19 +4,18 @@ namespace WallpaperGuard.App;
 
 /// <summary>
 /// 第二个实例通过命名事件请求已运行实例显示主界面。
+/// 事件名与单实例互斥量共用同一 scope（见 <see cref="SingleInstanceGuard"/>），否则跨会话唤醒不到。
 /// </summary>
 internal static class ShowDashboardSignal
 {
-    internal const string EventName = @"Local\WallpaperGuard.ShowDashboard";
+    public static EventWaitHandle CreateListener(string scope) =>
+        new(false, EventResetMode.AutoReset, SingleInstanceGuard.EventName(scope));
 
-    public static EventWaitHandle CreateListener() =>
-        new(false, EventResetMode.AutoReset, EventName);
-
-    public static void RequestShow()
+    public static void RequestShow(string scope)
     {
         try
         {
-            using var handle = EventWaitHandle.OpenExisting(EventName);
+            using var handle = EventWaitHandle.OpenExisting(SingleInstanceGuard.EventName(scope));
             handle.Set();
         }
         catch (WaitHandleCannotBeOpenedException)

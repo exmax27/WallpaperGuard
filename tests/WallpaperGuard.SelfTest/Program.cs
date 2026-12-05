@@ -55,6 +55,8 @@ internal static class Program
             RunP13();
         if (phase is "all" or "p14")
             RunP14();
+        if (phase is "all" or "p15")
+            RunP15();
 
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
@@ -1730,6 +1732,76 @@ private static void RunP9()
         Equal("\"\"", PathUtil.QuotedArgument("  "), "空白路径不至于拼出裸参数");
         var injected = PathUtil.QuotedArgument("C:\\a\" --evil");
         Equal(2, injected.Count(c => c == '"'), "注入串里的引号不残留（整串始终只有一对引号）");
+    }
+
+    /// <summary>
+    /// v1.1.21 第八步：单实例锁从 Local\ 换到 Global\，并把唤醒事件绑到同一 scope。
+    /// 这里断言的是纯拼装与回退分支——真去抢 Global\ 会跟正在跑的实例打架，自检不能碰系统全局命名对象。
+    /// </summary>
+    private static void RunP15()
+    {
+        Section("P15 单实例作用域（第八步 Global\\）");
+
+        Equal(@"Global\WallpaperGuard.SingleInstance",
+            WallpaperGuard.App.SingleInstanceGuard.MutexName(WallpaperGuard.App.SingleInstanceGuard.GlobalScope),
+            "Global 作用域拼出全局互斥量名");
+        Equal(@"Local\WallpaperGuard.SingleInstance",
+            WallpaperGuard.App.SingleInstanceGuard.MutexName(WallpaperGuard.App.SingleInstanceGuard.LocalScope),
+            "Local 作用域拼出会话内互斥量名");
+        Equal(@"Global\WallpaperGuard.ShowDashboard",
+            WallpaperGuard.App.SingleInstanceGuard.EventName(WallpaperGuard.App.SingleInstanceGuard.GlobalScope),
+            "Global 作用域拼出全局唤醒事件名");
+        Equal(@"Local\WallpaperGuard.ShowDashboard",
+            WallpaperGuard.App.SingleInstanceGuard.EventName(WallpaperGuard.App.SingleInstanceGuard.LocalScope),
+            "Local 作用域拼出会话内唤醒事件名");
+        Check(WallpaperGuard.App.SingleInstanceGuard.MutexName(WallpaperGuard.App.SingleInstanceGuard.GlobalScope) !=
+              WallpaperGuard.App.SingleInstanceGuard.MutexName(WallpaperGuard.App.SingleInstanceGuard.LocalScope),
+            "两个作用域的互斥量名不同（否则跨会话会互相误判为同一实例）");
+        Check(WallpaperGuard.App.SingleInstanceGuard.EventName(WallpaperGuard.App.SingleInstanceGuard.GlobalScope) !=
+              WallpaperGuard.App.SingleInstanceGuard.EventName(WallpaperGuard.App.SingleInstanceGuard.LocalScope),
+            "两个作用域的唤醒事件名不同");
+
+        // 正常路径：拿得到 Global\ 就不回退。
+        var globalCalls = 0;
+        var scope = WallpaperGuard.App.SingleInstanceGuard.Acquire(
+            (string s, out bool created) => { globalCalls++; created = true; return new Mutex(); },
+            out var mutex1, out var created1, out var warning1);
+        using (mutex1)
+        {
+            Equal(WallpaperGuard.App.SingleInstanceGuard.GlobalScope, scope, "Global 可用时使用 Global 作用域");
+            Check(created1, "首个实例拿到的是新建标记");
+            Equal<string?>(null, warning1, "未回退时没有告警");
+            Equal(1, globalCalls, "只在 Global 作用域尝试一次");
+        }
+
+        // 回退路径：Global\ 抛异常时必须落到 Local\，并且文案里点名两个名字。
+        scope = WallpaperGuard.App.SingleInstanceGuard.Acquire(
+            (string s, out bool created) =>
+            {
+                if (s == WallpaperGuard.App.SingleInstanceGuard.GlobalScope)
+                    throw new UnauthorizedAccessException("拒绝访问");
+                created = false;
+                return new Mutex();
+            },
+            out var mutex2, out var created2, out var warning2);
+        using (mutex2)
+        {
+            Equal(WallpaperGuard.App.SingleInstanceGuard.LocalScope, scope, "Global 不可用时退回 Local 作用域");
+            Check(!created2, "回退分支沿用工厂给出的 createdNew");
+            Check(warning2 != null, "回退时送出告警文案");
+            Check(warning2!.Contains(@"Global\WallpaperGuard.SingleInstance"), "告警点名拿不到的全局名");
+            Check(warning2.Contains(@"Local\WallpaperGuard.SingleInstance"), "告警点名退回的会话内名");
+            Check(warning2.Contains("UnauthorizedAccessException"), "告警带异常类型，便于事后 grep");
+        }
+
+        // 真去抢一次命名互斥量：只验证构造函数可用，不跨进程（用 Guid 后缀避免和正在跑的实例撞名）。
+        var probeName = @"Local\WallpaperGuard.SelfTest." + Guid.NewGuid().ToString("N");
+        using (var first = new Mutex(true, probeName, out var firstCreated))
+        using (var second = new Mutex(true, probeName, out var secondCreated))
+        {
+            Check(firstCreated, "首个句柄是新建");
+            Check(!secondCreated, "同名第二个句柄拿到已存在标记（单实例判定的底层语义）");
+        }
     }
 
     private static string NewTemp()

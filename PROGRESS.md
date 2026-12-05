@@ -1,11 +1,13 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-05 19:20（**v1.1.20 PERF 中危收口已提交 `afe420b`、已 publish、未部署**：备份容量改增量累加、备份存在性判定改 first-file-wins、清理窗口列表移到线程池、主界面状态刷新全部走脏检查、`Logger` 实现 `IDisposable`；构建 0 警告 0 错误、自检 **502 项 / 0 失败**；安装位仍是 1.1.19.0（等「部署」授权）。上一版 2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
+> 最后更新：2026-12-05 19:30（**v1.1.21 单实例 Global\ 已过门禁、已 publish、未部署**：单实例互斥量与唤醒事件从 `Local\` 改为 `Global\`，拿不到全局锁时自动退回 `Local\` 并写 WARN；构建 0 警告 0 错误、自检 **520 项 / 0 失败**、单实例冒烟第二个实例退出码 0 且不建日志；安装位仍是 1.1.19.0（等「部署」授权）。上一版 2026-12-05 19:20（**v1.1.20 PERF 中危收口已提交 `afe420b`、已 publish、未部署**：备份容量改增量累加、备份存在性判定改 first-file-wins、清理窗口列表移到线程池、主界面状态刷新全部走脏检查、`Logger` 实现 `IDisposable`；构建 0 警告 0 错误、自检 **502 项 / 0 失败**；安装位仍是 1.1.19.0（等「部署」授权）。上一版 2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
 
-**v1.1.20（PERF 中危收口）已提交 `afe420b`、已发布、未部署（2026-12-05 19:20）**：把第 7 节剩下的 5 条中危全部做完，**功能语义零变化**——①备份成功后不再整份重扫备份根（3.4 GB 时 33–69 ms），改用 `BackupInventory.AddItem` 增量累加，误差由下一次对账尾的整份 `Scan` 纠正；②判断"这张是否已备份"由逐文件 `MeasureDirectory` 改成 `ShadowStore.HasAnyFile`（first-file-wins，O(文件数)→O(1)）；③清理窗口的列表统计从构造函数/刷新按钮的 UI 线程同步调用改成 `await Task.Run(() => _engine.ListBackups())`，统计期间状态栏显示「正在统计备份…」；④主界面 `UpdateStatus` 的 20 余处无条件赋值（3 个 Label、2 处行高、6 次 `SetToolTip`、`PathRow.Caption`、`RowStyles[2].Height`）全部改成"值没变就不动"的脏检查；⑤`Logger` 实现 `IDisposable`，`Program.cs` 三处构造改 `using var`。**中危 2 的常驻写句柄实测后回退**（详见第 7 节执行记录与 `CHANGELOG.md`）：句柄常驻会让 `File.ReadAllText` 等 `FileShare.Read` 读取方拿到共享冲突，运行期间读不到日志，代价远大于每行 0.171 ms。构建 0 警告 0 错误，**502 项自检全绿**（v1.1.19 基线 483 + 新增 19：`HasAnyFile` 4 + `AddItem` 纯函数 10 + 引擎端到端增量累加 5）。
+**v1.1.21（PERF 第八步：单实例 `Global\`）已过门禁、已 publish、待提交/部署（2026-12-05 19:30）**：把第 7 节合并计划最后一条——单实例互斥量从 `Local\` 改为 `Global\`——按用户 m00753 的明确授权做完。新增 `src/WallpaperGuard.App/SingleInstanceGuard.cs`（作用域常量 + `MutexName`/`EventName` 纯函数 + `Acquire` 带回退），`Program.cs` 不再硬编码 `Local\`、早退分支与监听事件都从同一个 `scope` 派生；**拿不到 `Global\` 时退回 `Local\` 并写 WARN**，行为与 v1.1.20 一致（宁可只覆盖单会话，也不要「双击没反应」）。构建 0 警告 0 错误，**520 项自检全绿**（v1.1.20 基线 502 + 新增 `RunP15` 18 项），单实例端到端冒烟：第二个实例退出码 0、不建日志文件。
+
+**上一版 v1.1.20（PERF 中危收口）已提交 `afe420b`、已发布、未部署（2026-12-05 19:20）**：把第 7 节剩下的 5 条中危全部做完，**功能语义零变化**——①备份成功后不再整份重扫备份根（3.4 GB 时 33–69 ms），改用 `BackupInventory.AddItem` 增量累加，误差由下一次对账尾的整份 `Scan` 纠正；②判断"这张是否已备份"由逐文件 `MeasureDirectory` 改成 `ShadowStore.HasAnyFile`（first-file-wins，O(文件数)→O(1)）；③清理窗口的列表统计从构造函数/刷新按钮的 UI 线程同步调用改成 `await Task.Run(() => _engine.ListBackups())`，统计期间状态栏显示「正在统计备份…」；④主界面 `UpdateStatus` 的 20 余处无条件赋值（3 个 Label、2 处行高、6 次 `SetToolTip`、`PathRow.Caption`、`RowStyles[2].Height`）全部改成"值没变就不动"的脏检查；⑤`Logger` 实现 `IDisposable`，`Program.cs` 三处构造改 `using var`。**中危 2 的常驻写句柄实测后回退**（详见第 7 节执行记录与 `CHANGELOG.md`）：句柄常驻会让 `File.ReadAllText` 等 `FileShare.Read` 读取方拿到共享冲突，运行期间读不到日志，代价远大于每行 0.171 ms。构建 0 警告 0 错误，**502 项自检全绿**（v1.1.19 基线 483 + 新增 19：`HasAnyFile` 4 + `AddItem` 纯函数 10 + 引擎端到端增量累加 5）。
 
 **上一版 v1.1.19（PERF 阶段二 · 第三轮）已提交 `c5f49b0`、已发布、已部署（2026-12-05 18:27）**：把 `index.json` 从「每建一张影子重写一次」改成批量落盘（`BeginIndexBatch`/`EndIndexBatch` + 脏标记 + `File.Replace` 留 `.bak`），目录枚举一次就拿到 `FileInfo`（不再对同一文件 stat 两次），`Build` 只在父目录变化时建目录；实测 300 张连续建影子 **2433.1 → 907.9 ms**、索引写入 **200 → 2 次**，真实备份根 `BackupInventory.Scan` **33.5 → 19.3 ms**，真实影子根体检 **1345.63 → 中位 ≈1100 ms**；**483 项自检全绿**。安装位 18:27 已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` 零写入、句柄 325→323、工作集 86.4 MB。
 
@@ -29,8 +31,8 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.20**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish（2026-12-05 19:20）、**未部署**——安装位仍是 1.1.19.0，等用户「部署」授权） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.20.0**（533,504 B，2026-12-05 19:20 publish；ProductVersion `1.1.20+554bb835f96f9f5e…`——构建时 HEAD 仍是 `554bb83`，本版代码以 `afe420b` 提交、未重新 publish） |
+| 版本 | **v1.1.21**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish（2026-12-05 19:29）、**未部署**——安装位仍是 1.1.19.0，等用户「部署」授权） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.21.0**（533,504 B，2026-12-05 19:29 publish；ProductVersion `1.1.21+f7d778aa4fa90f3e…`，图标 32x32） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`02AD3C25879241A5`**、`WallpaperGuard.Core.dll` **`4B3F222A2BF95191`**（v1.1.20 产物，**尚未部署**）；v1.1.19 为 `421D106C2C162261` / `4D0D7B7B1A0A5226`（当前安装位）；v1.1.18 为 `A9E5494D3037C32B` / `04FCEDF86DD3C48D`；v1.1.17 为 `83DFDD426DDE8C3A` / `58829663F26BF736`，v1.1.16 为 `EBFAFE337EC7A92C` / `5AD509415220924E` |
 | 提交 | **v1.1.17 审计修复：`4b65bc4`(#1) → `563aa98`(#4) → `03a595a`(#6) → `1520f37`(#2/#3) → `5acb16a`(断言+版本) → `3293a46`(文档) → `6f93650`(回填门禁) → `cddfbdf`(AGENTS 同步) → `e37d6c4`(VERIFICATION 第 25 节 + 发布部署记录)**；v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
@@ -48,6 +50,10 @@
 | 自检 `--phase all`（v1.1.20） | **502 项 / 失败 0 / 退出码 0**（v1.1.19 基线 483 + 新增 19：`RunP2` 的 `HasAnyFile` 4 项、`RunP4` 的 `BackupInventory.AddItem` 纯函数 10 项、`RunP4Events` 的引擎端到端增量累加 5 项；日志 `.test-temp/selftest-1120.log`） |
 | 发布（v1.1.20） | **已完成**（2026-12-05 19:20）：`dist\WallpaperGuard.exe` FileVersion **1.1.20.0**、533,504 B、图标 32x32；dll `02AD3C25879241A5` / Core `4B3F222A2BF95191`；校验脚本 `.test-temp/verify-1120.ps1` |
 | 部署（v1.1.20） | **未部署**：覆盖 `D:\WallpaperGuard\app` 需要用户在聊天里说「部署」；安装位仍是 1.1.19.0 |
+| 构建（Core + App + SelfTest，v1.1.21） | **0 警告 0 错误**（2026-12-05 19:25 实测） |
+| 自检 `--phase all`（v1.1.21） | **520 项 / 失败 0 / 退出码 0**（v1.1.20 基线 502 + 新增 `RunP15` 18 项；日志 `.test-temp/p15-all.log`） |
+| 单实例冒烟（v1.1.21） | **通过**：同一份新构建连起两次，第一个实例走完「启动 → 对账中 → 监控中 → 退出」（19:26:44.651 → 19:26:53.801），第二个实例**退出码 0 且 `logsB` 目录为空**（被 `Global\` 互斥量挡下，只做了一次 `RequestShow`）。路径 `.test-temp/p15smoke` |
+| 发布（v1.1.21） | **已 publish**（2026-12-05 19:29）：`dist\WallpaperGuard.exe` = **1.1.21.0**（533,504 B、图标 32x32、dll `46A10EEF88CFA32E` / Core `05D6B9CE6C4C90A6`）；**未部署**——安装位仍 1.1.19.0 |
 | UI 截图（v1.1.20） | **已跑 96 / 144**：主界面 918x727 / 1277x998（与既有基准一致）；清理窗口 778x587 / 1081x802，列表 41 张 · 3.31 GB，列头与页脚按钮完整、无裁剪、无蓝线。脚本 `.test-temp/shot-v1120.ps1` / `shot-cleanup2.ps1` / `shot-cleanup144.ps1` |
 | 构建（Core + App + SelfTest，v1.1.17） | **0 警告 0 错误**（2026-12-05 实测，三个 csproj 逐个 build） |
 | 自检 `--phase all`（v1.1.17） | **468 项 / 失败 0 / 退出码 0**（v1.1.16 为 421 项：`RunP14` 29 项 #2/#3/#6、`RunP0` 8 项 #1、`RunP3` 9 项 #4、`RunP1` 1 项；日志 `.test-temp/selftest-468.log`） |
@@ -432,8 +438,8 @@
 - [x] 第五步：**体检移出启动关键路径**（2026-12-05 阶段二已完成：`ScheduleHealthScan()` 后台单飞）（一-高危 4）——对账结束先切“监控中”，后台体检再刷状态；复测「对账中→监控中」。
 - [x] 第六步：**`MeasureTree` 单次 stat**（三-中危 1）+ **`ReadAllTextLimited` 一次打开**（三-中危 3）（2026-12-05 第三轮已完成）——`EnumerateFilesSafe` 改为 yield `FileInfo`，一次 stat 同时拿到属性与长度；`ReadAllTextLimited` 一次开流读完。实测：真实影子根体检 1345.63 ms → **1083.5–1170.9 ms**（4 次中位 ≈1100 ms）。
 - [x] 第七步：**`Build` 目录去重创建**（三-中危 2）（2026-12-05 第三轮已完成）——`Build` 只在父目录变化时 `CreateDirectory`（同目录文件共用一个父目录）。
-- [ ] 第八步（**需用户先确认行为**）：**单实例改 `Global\`**（二-中危 2）——属数据安全项；改后同机其他用户会话不再各自启动，与现有“多用户各跑一份”的隐含行为不同。
-- [x] **一-中危 1/2/3/4/5 已全部收口（2026-12-05 第四轮，v1.1.20，见下方「第四轮执行记录」）**；二-中危 1、低危与 3 条未知项**仍未动**。
+- [x] 第八步：**单实例改 `Global\`**（2026-12-05 第五轮已完成，用户 m00753 明确授权，见下方「第五轮执行记录」）（二-中危 2）——同机换用户登录 / 同用户多会话不再各跑一份；拿不到 `Global\` 时自动退回 `Local\` 并写 WARN，行为与旧版一致。
+- [x] **一-中危 1/2/3/4/5 已全部收口（2026-12-05 第四轮，v1.1.20，见下方「第四轮执行记录」）；第八步已收口（2026-12-05 第五轮，v1.1.21）**；二-中危 1、低危与 3 条未知项**仍未动**。
 
 > 阶段二纪律（PERF.md）：只改高危文件，**每改完一个文件跑一次自检**，并记录优化前后的实测数值；阶段三走 CHECK.md 验收。
 
@@ -520,12 +526,12 @@
 
 #### 未做（留给后续）
 
-- 第八步单实例改 `Global\` **需用户先确认行为**（同机多用户是否各跑一份），本轮不动。
+- 第八步单实例改 `Global\` **需用户先确认行为**（同机多用户是否各跑一份），本轮不动。**（2026-12-05 第五轮已获用户 m00753 授权并补做，见下节）**
 - 其余中危（一-中危 1/2/3/4/5、二-中危 1）、低危、3 条未知项**未动**。**（2026-12-05 第四轮已补做一-中危 1/2/3/4/5，见下节）**
 
 ### PERF 中危收口 · 第四轮执行记录（2026-12-05，v1.1.20）
 
-> 范围：第 7 节「中危（建议做）」一-中危 1/2/3/4/5。**第八步（`Global\` 互斥量）属行为契约变更，未动**；二-中危 1、低危、3 条未知项未动。
+> 范围：第 7 节「中危（建议做）」一-中危 1/2/3/4/5。**第八步（`Global\` 互斥量）属行为契约变更，未动**（第五轮已补做）；二-中危 1、低危、3 条未知项未动。
 > 纪律同前：每批改完 `dotnet build`（Core + App + SelfTest）+ `SelfTest --phase all`，不绿即回滚。
 
 #### 改了什么（5 条）
@@ -551,6 +557,40 @@
 - `SelfTest --phase all`：**502 项 / 失败 0 项 / 退出码 0**（v1.1.19 基线 483，本轮新增 19 项：`RunP2` 的 `ShadowStore.HasAnyFile` 4 项、`RunP4` 的 `BackupInventory.AddItem` 纯函数 10 项、`RunP4Events` 的引擎端到端增量累加 5 项）。
 - UI 改动 → 跑 96 / 144 两档：主界面 **918x727 / 1277x998**（与既有基准一致），清理窗口 **778x587 / 1081x802**（41 张 · 3.31 GB，列头与页脚按钮完整、无裁剪、无蓝线）。
 - 已 publish 为 **1.1.20.0**（533,504 B、图标 32x32、dll `02AD3C25879241A5` / Core `4B3F222A2BF95191`）；**未部署**——覆盖安装位需用户在聊天里说「部署」。
+
+### PERF 第八步 · 第五轮执行记录（2026-12-05，v1.1.21）
+
+> 范围：合并计划第八步——**单实例互斥量 `Local\` → `Global\`**（二-中危 2）。用户 m00753 明确授权「第八步 Global\ 互斥量 做这个」，此前一直标注的「需用户先确认行为」到此解除。
+> 纪律同前：改完 `dotnet build`（Core + App + SelfTest）+ `SelfTest --phase all` + 单实例端到端冒烟，不绿即回滚。
+
+#### 改了什么（3 处 + 1 组断言）
+
+| # | 报告条目 | 文件（改动后行号） | 做法 |
+|---|---|---|---|
+| 1 | 二-中危 2：单实例只在登录会话内唯一 | 新增 `src/WallpaperGuard.App/SingleInstanceGuard.cs`（57 行） | 常量 `GlobalScope`/`LocalScope`/`MutexLeaf`/`EventLeaf`；纯函数 `ComposeName`/`MutexName`/`EventName`；`Acquire(factory, out mutex, out createdNew, out fallback)` 先试 `Global\`、catch 后退回 `Local\` 并把 `FallbackWarning(...)` 交回调用方；`MutexFactory` 委托让自检注入「Global 抛异常」的分支而不去碰系统全局命名对象。 |
+| 2 | 同上 | `src/WallpaperGuard.App/Program.cs:8-21`（原 `:8` 常量与 `:13` `new Mutex`）、`:59-61`（回退 WARN）、`:97`（`CreateListener(scope)`） | `var scope = SingleInstanceGuard.Acquire(out var mutex, out var createdNew, out var scopeFallback);` + `using var _mutexOwner = mutex;`；早退分支改 `ShowDashboardSignal.RequestShow(scope)`；回退告警在 `logger.Info("WallpaperGuard 启动")` 之后写一条 WARN。 |
+| 3 | 同上 | `src/WallpaperGuard.App/ShowDashboardSignal.cs:12-16`、`:18-20` | `EventName` 常量改为按 scope 拼；`CreateListener(string scope)` / `RequestShow(string scope)` 跟随改签名——**事件名必须与互斥量同 scope**，否则第二个实例唤醒不到第一个。 |
+| 4 | 自检 | `tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj:22`、`Program.cs` 的 `Main` 分派 + 新增 `RunP15` | `<Compile Include>` 链入 `SingleInstanceGuard.cs`；新增 `--phase p15`，18 项断言。 |
+
+#### 为什么（取舍）
+
+- **`Local\` 的名字空间按登录会话隔离**：同一台机器换用户登录、或同用户开多个会话时，每个会话都能拿到自己的「单实例」锁——于是两份 `GuardEngine` 同时写 `state.json`、`index.json`、同一份日志，还会争抢同一批硬链接的建立与备份。`Global\` 才是全机唯一。
+- **但拿不到全局锁不能让程序起不来**：其他用户会话已持有该互斥量且默认 DACL 不允许访问时，`new Mutex(true, @"Global\...", out _)` 会抛 `UnauthorizedAccessException`；缺 `SeCreateGlobalPrivilege` 的受限环境同样如此。此时退回 `Local\` 并写 WARN，**行为与 v1.1.20 完全一致**——宁可只覆盖单会话，也不要变成「双击没反应」。
+- **回退告警必须延后写**：早退分支（第二个实例）在建 logger 之前执行，所以回退文案先存在局部变量里，等 `Logger` 建好再落盘；若第二个实例就把锁拿到（例如第一个实例刚退出），它照样会写这条 WARN。
+- **唤醒事件与锁同源**：两者都从同一个 `scope` 派生，杜绝「锁在 Global、事件还在 Local」导致跨会话双击静默无反应。
+
+#### 实测
+
+| 指标 | 结果 | 说明 |
+|---|---|---|
+| 构建（Core + App + SelfTest） | **0 警告 0 错误** | 2026-12-05 19:25 实测 |
+| `SelfTest --phase all` | **520 项 / 失败 0 / 退出码 0** | v1.1.20 基线 502 + `RunP15` 18；日志 `.test-temp/p15-all.log` |
+| 单实例端到端冒烟 | 第二个实例**退出码 0 且未建日志文件** | 同一份新构建连起两次（`--smoke-ms 9000 --minimized --skip-startup`）；第一个实例日志走完「启动 → 对账中 → 监控中 → 退出」（19:26:44.651 → 19:26:53.801），第二个实例的 `logsB` 目录里一个文件都没有 |
+
+#### 未做 / 限制
+
+- **跨用户会话的真实验证没做**：本机只有一个登录会话，无法目视「换用户后第二个实例被挡住」。等价证据是 `RunP15` 里对 `MutexName` 前缀的断言 + 同机单实例冒烟；`Global\` 跨会话可见性是 Windows 命名对象的内核语义，不需要程序侧额外证明。
+- 二-中危 1、低危与 3 条未知项**仍未动**。
 
 ---
 

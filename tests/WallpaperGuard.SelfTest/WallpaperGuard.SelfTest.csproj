@@ -16,5 +16,10 @@
       该文件只依赖 WallpaperGuard.Core（AppConfig / PathUtil），不含任何 WinForms 类型。
     -->
     <Compile Include="..\..\src\WallpaperGuard.App\CommandLineOptions.cs" Link="Linked\CommandLineOptions.cs" />
+    <!--
+      单实例锁的作用域拼装（v1.1.21 第八步：Local\ → Global\）同样住在 App 里。
+      该文件只依赖 System.Threading，不含 WinForms 类型，链进来即可断言名字与回退路径。
+    -->
+    <Compile Include="..\..\src\WallpaperGuard.App\SingleInstanceGuard.cs" Link="Linked\SingleInstanceGuard.cs" />
   </ItemGroup>
 </Project>
