@@ -3,6 +3,29 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [未发布] — 2026-12-05
+
+**PERF 阶段二第三轮：`index.json` 批量落盘、目录与文件各 stat 一次、`Build` 少建目录（300 张建影子 2433 ms → 908 ms）**
+
+### 修改
+- `src/WallpaperGuard.Core/ShadowStore.cs`：新增 `BeginIndexBatch()`(103) / `MarkIndexDirtyLocked()`(105) / `EndIndexBatch()`(116) 与 `IndexBatchScope`(138)——批量期间只置脏标记，结束时落盘一次；`SaveIndexLocked()`(613) 改走 `File.Replace` 并保留 `index.json.bak`；`LoadIndex()`(553) 失败时由新增的 `TryLoadBackupIndex()`(584) / `LoadEntries()`(604) 回退到 `.bak`。
+- `src/WallpaperGuard.Core/ShadowStore.cs`：`EnumerateFilesSafe()`(483) 改为 yield `FileInfo`（一次目录枚举同时拿到长度），`MeasureTree()`(437) / `MeasureDirectory()`(434) / `Build()`(173) / `CopyDirectory()`(529) 全部改用它，**不再对同一文件 stat 两次**；`Build()` 只在父目录变化时 `Directory.CreateDirectory`。
+- `src/WallpaperGuard.Core/PathUtil.cs`：`ReadAllTextLimited()`(64) 改成一次开流读完（旧版先 `FileInfo.Length` 再读，等于同一文件两次打开）。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`ReconcileCore`(576) 在建影子循环外开 `BeginIndexBatch()`(583)，整轮对账只写一次索引。
+- `tests/WallpaperGuard.SelfTest/Program.cs`：新增 `RunP4IndexBatch`(449) 11 项（批量期间不落盘 / 结束时落一次 / 脏标记复位 / `.bak` 生成 / `.bak` 回退读回 / 损坏索引仍能回退），总断言 468 → **483**。
+
+### 为什么
+- **索引落盘是建影子的隐藏 O(n²)**：`Build()` 每建一张就 `SaveIndexLocked()` 重写整份 `index.json`（1,085 张时约 270 KB，写 tmp + rename 实测 1.499 ms）。300 张连建时前 200 次写入里绝大部分是中间态，实测 300 张 **2433.1 ms → 907.9 ms**、写入次数 **200 → 2**。
+- **同一文件 stat 两次是纯浪费**：`Directory.EnumerateFiles` 后紧跟 `new FileInfo(f).Length` 等于每文件多一次 syscall，实测单次 0.0495–0.0753 ms；18,498 个文件就是几百毫秒。改成 `FileSystemInfo` 一次枚举后，真实影子根体检 **1345.63 ms → 中位 ≈1100 ms**，真实备份根 `BackupInventory.Scan`（41 张 / 350 文件 / 3.55 GB）**33.5 ms → 19.3 ms**。
+- **`ReadAllTextLimited` 的“先量再读”在文件被并发改写时会读到不一致内容**，顺带也省一次打开。
+- 保守点：批量作用域用 `using` 包住，异常路径仍会 `EndIndexBatch` 落盘（宁可多写一次，也不要丢掉整轮索引）；`.bak` 回退只在主索引解析失败时启用，不改变“损坏改名 `.bad-*`”的既有语义太多——改名仍保留，只是先尝试备份。
+- 范围克制：报告里的第八步（单实例互斥量 `Global\` 前缀，跨会话可见）涉及行为契约变化，**未做**，留待用户确认。
+
+### 门禁
+- Core + App + SelfTest 构建：**0 警告 0 错误**。
+- `SelfTest --phase all`：**483 项、失败 0 项、退出码 0**（基线 468 + `RunP4IndexBatch` 11 + 其余 4 项并入既有阶段）。
+- 未 publish、未部署：安装位仍是 **1.1.18.0**（PID 35076）。实测数字见 `PROGRESS.md` 第 7 节「PERF.md 阶段二 · 第三轮执行记录」。
+
 ## [1.1.18] — 2026-12-05
 
 **PERF 阶段二：按优化报告做完 4 条高危（空转 CPU 归零、state.json 停写、启动对账 1.85 s → 45 ms）**

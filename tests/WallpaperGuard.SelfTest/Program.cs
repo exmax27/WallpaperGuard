@@ -415,11 +415,76 @@ internal static class Program
             var recovered = new ShadowStore(corruptConfig, log);
             Check(Directory.GetFiles(corruptRoot, "index.json.bad-*").Length == 1, "损坏索引已保留");
             Equal(0, recovered.ShadowIds().Count, "损坏索引重建为空");
+
+            // 索引损坏时优先从 index.json.bak 回退，别把 1085 张全判成“没有影子”。
+            var bakRoot = Path.Combine(root, "shadow-bak");
+            var bakConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "fake-steam"),
+                ShadowRoot = bakRoot,
+                BackupRoot = backupRoot
+            };
+            var bakStore = new ShadowStore(bakConfig, log);
+            var bakSourceA = Path.Combine(root, "bak-src", "11");
+            CreateShadowSource(bakSourceA);
+            Check(bakStore.Build(11, bakSourceA, "1", CancellationToken.None).Success, "备份回退测试影子建立");
+            var bakSourceB = Path.Combine(root, "bak-src", "22");
+            CreateShadowSource(bakSourceB);
+            Check(bakStore.Build(22, bakSourceB, "2", CancellationToken.None).Success, "备份回退测试第二张影子建立");
+            Check(File.Exists(Path.Combine(bakRoot, "index.json.bak")), "落盘后留下 index.json.bak");
+            File.WriteAllText(Path.Combine(bakRoot, "index.json"), "not json");
+            var fromBak = new ShadowStore(bakConfig, log);
+            Equal(1, fromBak.IndexedCount, "损坏后从 .bak 回退（上一份只含一条）");
+            Check(fromBak.GetEntry(11) != null, "回退的条目是上一份成功落盘的");
+            Check(fromBak.GetEntry(22) == null, "回退不会凭空补上最后一条未落盘的");
+
+            RunP4IndexBatch(root, backupRoot, log);
         }
         finally
         {
             Cleanup(root);
         }
+    }
+
+    private static void RunP4IndexBatch(string root, string backupRoot, Logger log)
+    {
+        // 一次对账要增删成百上千条，批量作用域内只置脏标记，结束写一次（PERF 阶段一第三步）。
+        var batchRoot = Path.Combine(root, "shadow-batch");
+        var batchConfig = new AppConfig
+        {
+            SteamPath = Path.Combine(root, "fake-steam"),
+            ShadowRoot = batchRoot,
+            BackupRoot = backupRoot
+        };
+        var store = new ShadowStore(batchConfig, log);
+        var indexPath = Path.Combine(batchRoot, "index.json");
+        var srcA = Path.Combine(root, "batch-src", "31");
+        CreateShadowSource(srcA);
+        var srcB = Path.Combine(root, "batch-src", "32");
+        CreateShadowSource(srcB);
+
+        using (store.BeginIndexBatch())
+        {
+            Check(store.Build(31, srcA, "1", CancellationToken.None).Success, "批量作用域内建立第一张");
+            Check(store.Build(32, srcB, "2", CancellationToken.None).Success, "批量作用域内建立第二张");
+            Check(!File.Exists(indexPath), "批量作用域内不落盘");
+            Equal(2, store.IndexedCount, "批量作用域内索引已更新");
+        }
+
+        Check(File.Exists(indexPath), "批量作用域结束落盘一次");
+        Equal(2, new ShadowStore(batchConfig, log).ShadowIds().Count, "落盘内容包含作用域内全部条目");
+
+        // 作用域外仍立即落盘（事件路径依赖这条）。
+        var srcC = Path.Combine(root, "batch-src", "33");
+        CreateShadowSource(srcC);
+        Check(store.Build(33, srcC, "3", CancellationToken.None).Success, "作用域外建立第三张");
+        Equal(3, new ShadowStore(batchConfig, log).ShadowIds().Count, "作用域外立即落盘");
+
+        // 作用域内没有增删时不该白写一次。
+        using (store.BeginIndexBatch())
+        {
+        }
+        Equal(3, new ShadowStore(batchConfig, log).ShadowIds().Count, "空批量作用域不破坏索引");
     }
 
     private static void CreateShadowSource(string path)

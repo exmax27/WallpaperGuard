@@ -576,6 +576,12 @@ public sealed class GuardEngine
     private ReconcileSummary ReconcileCore(CancellationToken ct)
     {
         EnsurePrimed();
+
+        // 整轮对账的索引增删合并成一次落盘（阶段一合并计划第三步）。
+        // 冷启建 1085 张原先要全量重写 index.json 1085 次（约 270 KB / 1.5 ms 一次）；
+        // 作用域结束才写一次，途中被强杀只会丢本轮条目，下次对账按磁盘反查重建。
+        using var indexBatch = _shadows.BeginIndexBatch();
+
         var (content, acf) = RefreshIndex();
         UpdateStatus("对账中", clearError: true);
 

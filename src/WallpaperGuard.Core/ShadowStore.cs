@@ -45,8 +45,11 @@ public sealed class ShadowStore
     private readonly AppConfig _config;
     private readonly Logger _log;
     private readonly string _indexPath;
+    private readonly string _indexBackupPath;
     private readonly object _indexLock = new();
     private readonly Dictionary<uint, ShadowEntry> _index = new();
+    private bool _indexDirty;
+    private int _indexBatchDepth;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -60,6 +63,7 @@ public sealed class ShadowStore
         _log = log;
         Directory.CreateDirectory(_config.ShadowRoot);
         _indexPath = Path.Combine(_config.ShadowRoot, "index.json");
+        _indexBackupPath = _indexPath + ".bak";
         LoadIndex();
     }
 
@@ -86,6 +90,67 @@ public sealed class ShadowStore
         {
             lock (_indexLock)
                 return _index.Count;
+        }
+    }
+
+    /// <summary>
+    /// 索引落盘批量化（PERF 阶段一合并计划第三步）：一次对账可能增删几十到上千条，
+    /// 而每条都全量重写 index.json（1085 条约 270 KB / 1.5 ms）。批量作用域内只置脏标记，
+    /// 作用域结束写一次；作用域外（事件路径的单条增删）行为不变，仍立即落盘。
+    /// 代价：对账途中进程被强杀会丢掉本轮尚未落盘的条目——下次对账按磁盘反查会重建，
+    /// 只是多一次硬链接，不会丢内容。
+    /// </summary>
+    public IDisposable BeginIndexBatch() => new IndexBatchScope(this);
+
+    private void MarkIndexDirtyLocked()
+    {
+        if (_indexBatchDepth > 0)
+        {
+            _indexDirty = true;
+            return;
+        }
+
+        SaveIndexLocked();
+    }
+
+    private void EndIndexBatch()
+    {
+        bool last;
+        lock (_indexLock)
+        {
+            if (_indexBatchDepth > 0)
+                _indexBatchDepth--;
+            last = _indexBatchDepth == 0;
+        }
+
+        if (!last)
+            return;
+
+        lock (_indexLock)
+        {
+            if (!_indexDirty)
+                return;
+            _indexDirty = false;
+            SaveIndexLocked();
+        }
+    }
+
+    private sealed class IndexBatchScope : IDisposable
+    {
+        private ShadowStore? _owner;
+
+        public IndexBatchScope(ShadowStore owner)
+        {
+            _owner = owner;
+            lock (owner._indexLock)
+                owner._indexBatchDepth++;
+        }
+
+        public void Dispose()
+        {
+            var owner = _owner;
+            _owner = null;
+            owner?.EndIndexBatch();
         }
     }
 
@@ -124,21 +189,27 @@ public sealed class ShadowStore
         {
             Directory.CreateDirectory(temp);
 
+            // 同目录下的文件共用一个父目录，只在目录变化时 CreateDirectory：
+            // 以前每个文件都调一次（实测已存在目录再次创建 0.0553 ms，冷启 18,498 次白花 1 秒）。
+            string? lastParent = null;
             foreach (var file in EnumerateFilesSafe(source, ct))
             {
                 ct.ThrowIfCancellationRequested();
 
-                var relative = Path.GetRelativePath(source, file);
+                var relative = Path.GetRelativePath(source, file.FullName);
                 var target = Path.Combine(temp, relative);
                 var parent = Path.GetDirectoryName(target);
-                if (!string.IsNullOrEmpty(parent))
+                if (!string.IsNullOrEmpty(parent) && !string.Equals(parent, lastParent, StringComparison.OrdinalIgnoreCase))
+                {
                     Directory.CreateDirectory(parent);
+                    lastParent = parent;
+                }
 
-                CreateLinkWithRetry(target, file);
+                CreateLinkWithRetry(target, file.FullName);
                 files++;
                 try
                 {
-                    bytes += new FileInfo(file).Length;
+                    bytes += file.Length;
                 }
                 catch
                 {
@@ -165,7 +236,7 @@ public sealed class ShadowStore
             lock (_indexLock)
             {
                 _index[id] = entry;
-                SaveIndexLocked();
+                MarkIndexDirtyLocked();
             }
 
             _log.Info($"影子建立完成：{id}，{files} 个文件，{FormatBytes(bytes)}");
@@ -190,7 +261,7 @@ public sealed class ShadowStore
             lock (_indexLock)
             {
                 if (_index.Remove(id))
-                    SaveIndexLocked();
+                    MarkIndexDirtyLocked();
             }
 
             _log.Info($"影子已清理：{id}");
@@ -375,7 +446,7 @@ public sealed class ShadowStore
             files++;
             try
             {
-                bytes += new FileInfo(file).Length;
+                bytes += file.Length;
             }
             catch
             {
@@ -404,7 +475,12 @@ public sealed class ShadowStore
         }
     }
 
-    private static IEnumerable<string> EnumerateFilesSafe(string root, CancellationToken ct)
+    /// <summary>
+    /// 安全遍历文件，一次 stat 同时拿到“是否目录/重解析点”和文件长度。
+    /// 以前用 File.GetAttributes(entry) 判类型、再 new FileInfo(file).Length 量长度，
+    /// 每个文件打两次 stat（实测 0.0495 ms 一次，影子体检 18,498 个文件就是多花一倍）。
+    /// </summary>
+    private static IEnumerable<FileInfo> EnumerateFilesSafe(string root, CancellationToken ct)
     {
         var stack = new Stack<string>();
         stack.Push(root);
@@ -426,10 +502,11 @@ public sealed class ShadowStore
 
             foreach (var entry in entries)
             {
+                var info = new FileInfo(entry);
                 FileAttributes attributes;
                 try
                 {
-                    attributes = File.GetAttributes(entry);
+                    attributes = info.Attributes;
                 }
                 catch
                 {
@@ -443,7 +520,7 @@ public sealed class ShadowStore
                 }
                 else if ((attributes & FileAttributes.ReparsePoint) == 0)
                 {
-                    yield return entry;
+                    yield return info;
                 }
             }
         }
@@ -454,13 +531,13 @@ public sealed class ShadowStore
         Directory.CreateDirectory(dest);
         foreach (var file in EnumerateFilesSafe(source, CancellationToken.None))
         {
-            var relative = Path.GetRelativePath(source, file);
+            var relative = Path.GetRelativePath(source, file.FullName);
             var target = Path.Combine(dest, relative);
             var parent = Path.GetDirectoryName(target);
             if (!string.IsNullOrEmpty(parent))
                 Directory.CreateDirectory(parent);
 
-            File.Copy(file, target, overwrite: false);
+            File.Copy(file.FullName, target, overwrite: false);
         }
     }
 
@@ -469,7 +546,7 @@ public sealed class ShadowStore
         lock (_indexLock)
         {
             if (_index.Remove(id))
-                SaveIndexLocked();
+                MarkIndexDirtyLocked();
         }
     }
 
@@ -484,11 +561,7 @@ public sealed class ShadowStore
             if (list == null)
                 return;
 
-            foreach (var entry in list)
-            {
-                if (entry.Id != 0)
-                    _index[entry.Id] = entry;
-            }
+            LoadEntries(list);
         }
         catch (Exception ex)
         {
@@ -501,6 +574,39 @@ public sealed class ShadowStore
             {
                 // 索引只用于优化刷新判断，损坏不阻断保护。
             }
+
+            // 优先回退到最近一次成功落盘的副本：索引一坏就当“全都没影子”，
+            // 1085 张会全部重建（每张一次硬链接），代价远大于读一份 270 KB 的备份。
+            TryLoadBackupIndex();
+        }
+    }
+
+    private void TryLoadBackupIndex()
+    {
+        if (!File.Exists(_indexBackupPath))
+            return;
+
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<ShadowEntry>>(PathUtil.ReadAllTextLimited(_indexBackupPath), JsonOptions);
+            if (list == null || list.Count == 0)
+                return;
+
+            LoadEntries(list);
+            _log.Warn($"影子索引已从备份 {Path.GetFileName(_indexBackupPath)} 恢复 {_index.Count} 条。");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"影子索引备份也不可用，按空索引重建：{ex.Message}");
+        }
+    }
+
+    private void LoadEntries(List<ShadowEntry> list)
+    {
+        foreach (var entry in list)
+        {
+            if (entry.Id != 0)
+                _index[entry.Id] = entry;
         }
     }
 
@@ -512,6 +618,24 @@ public sealed class ShadowStore
             var json = JsonSerializer.Serialize(list, JsonOptions);
             var tmp = _indexPath + ".tmp";
             File.WriteAllText(tmp, json);
+            if (File.Exists(_indexPath))
+            {
+                // 顺手把上一份成功落盘的索引留成 .bak（rename，不复制内容），
+                // 供 LoadIndex 在损坏时回退。
+                try
+                {
+                    File.Replace(tmp, _indexPath, _indexBackupPath, ignoreMetadataErrors: true);
+                    return;
+                }
+                catch (IOException)
+                {
+                    // 个别文件系统不支持 File.Replace，退回普通覆盖。
+                }
+                catch (PlatformNotSupportedException)
+                {
+                }
+            }
+
             File.Move(tmp, _indexPath, true);
         }
         catch (Exception ex)

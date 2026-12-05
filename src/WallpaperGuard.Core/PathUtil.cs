@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace WallpaperGuard.Core;
 
 public static class PathUtil
@@ -61,12 +63,41 @@ public static class PathUtil
     /// </summary>
     public static string ReadAllTextLimited(string path, long maxBytes = 16L * 1024 * 1024)
     {
-        var info = new FileInfo(path);
-        if (!info.Exists)
+        // 一次开流同时拿到长度与内容：以前是 FileInfo 一次 stat + File.ReadAllText 再开一次句柄。
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (FileNotFoundException)
+        {
             return string.Empty;
-        if (info.Length > maxBytes)
-            throw new InvalidDataException($"文件过大（{info.Length} 字节，上限 {maxBytes}）：{path}");
-        return File.ReadAllText(path);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return string.Empty;
+        }
+
+        using (stream)
+        {
+            var length = stream.Length;
+            if (length > maxBytes)
+                throw new InvalidDataException($"文件过大（{length} 字节，上限 {maxBytes}）：{path}");
+
+            // 文件可能正在被写入：读到多少算多少，短读的部分由上层按“内容不完整”处理。
+            var buffer = new byte[length];
+            var read = 0;
+            while (read < buffer.Length)
+            {
+                var got = stream.Read(buffer, read, buffer.Length - read);
+                if (got <= 0)
+                    break;
+                read += got;
+            }
+
+            var text = Encoding.UTF8.GetString(buffer, 0, read);
+            return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
+        }
     }
 
     public static void EnsureDirectory(string path) => Directory.CreateDirectory(path);

@@ -65,10 +65,10 @@
 
 **Core（`src/WallpaperGuard.Core/`，17 个文件 = 16 个 .cs + csproj）**
 
-- `GuardEngine.cs`：`GuardStatus`(6，**10 个参数，末尾两个是 `Disk` / `Health`**)、`BackupDetail`(19)、`ReconcileSummary`(29)、`IsPaused`(174)、`PauseUntilUtc`(184)、`Pause`(194)、`Resume`(213)、`RemainingPause`(230)、`EndPauseAsync`(248)、`PollOnceAsync`(433)、**`ListBackups`(377)**、**`CleanupBackupsAsync`(384，抢同一个 `_reconcileGate`，403 调 `RefreshEnvironment(includeHealth:false)`)**、`ReconcileCore`(551，尾部 648 调 `RefreshEnvironment()`)、`ProcessOrphanShadowLocked`(679)、`BackupShadowLocked`(703，成功分支 746 调 `RefreshEnvironment(includeHealth: false)`，**`ShadowMissing` 分支 768-783**)、`HandleUnsubscribedRemoval`(821)、`HandleUnknownRemoval`(842)、**`RefreshEnvironment`(1078，容量 + 磁盘 + 体检)**、`UpdateStatus`(1100，下发 `_diskSpace` / `_shadowHealth`)、**`Notify`(1149，全库唯一通知出口，先判 `_config.Notify` 1151)**。
+- `GuardEngine.cs`：`GuardStatus`(6，**10 个参数，末尾两个是 `Disk` / `Health`**)、`BackupDetail`(19)、`ReconcileSummary`(29)、`IsPaused`(174)、`PauseUntilUtc`(184)、`Pause`(194)、`Resume`(213)、`RemainingPause`(230)、`EndPauseAsync`(248)、`PollOnceAsync`(433)、**`ListBackups`(377)**、**`CleanupBackupsAsync`(384，抢同一个 `_reconcileGate`，403 调 `RefreshEnvironment(includeHealth:false)`)**、`ReconcileCore`(576，尾部 680 调 `RefreshEnvironment()` 后 682 调 `ScheduleHealthScan()`)、`ProcessOrphanShadowLocked`(712)、`BackupShadowLocked`(736，成功分支 779 调 `RefreshEnvironment(includeHealth: false)`，**`ShadowMissing` 分支 814**)、`HandleUnsubscribedRemoval`(854)、`HandleUnknownRemoval`(875)、**`RefreshEnvironment`(1148，容量 + 磁盘)**、**`ScheduleHealthScan`(1106，后台单飞体检)**、`UpdateStatus`(1170，下发 `_diskSpace` / `_shadowHealth`)、**`Notify`(1219，全库唯一通知出口，先判 `_config.Notify`)**。
 - `BackupCleaner.cs`（v1.1.12 新增，v1.1.13 加保险）：`BackupItem`(7)、`CleanupResult`(13，`Empty` 23、`Ok` 27)、`RecycleResult`(31)、`IRecycler`(37)、**`ShellRecycler`(50)**（`_binProbe` 54 / `ctor(binProbe)` 62 / `Recycle` 67——**前置校验 72-93**、`SHFileOperationW` 97-127、**后置实测 129-140**）、**`VolumesWithoutGrowth`(151，纯函数可单测)**、`BackupCleaner`(172) 的 `List`(175) 与 `Recycle`(229，三重校验 + dryRun + 删后逐目录 `Directory.Exists`)。
 - `NativeMethods.cs`：`CreateHardLink`(8)、`SHFileOperation`(20)、**`SHQueryRecycleBin`(27) + `QueryRecycleBinItems`(31)**（返回 `long?`，读不到是 null）；常量 `FoDelete`/`FofSilent`/`FofNoConfirmation`/`FofAllowUndo`/`FofNoConfirmMkDir`/`FofNoErrorUi`。
-- `ShadowStore.cs`：`BackupOutcome`(19，含 `NotEnoughSpace`)、`ShadowHealth`(31)、`Build`(94，临时目录 → 原子 Move)、`Backup`(192，跨卷复制前预检 + 复制后实测)、`IsDestinationComplete`(282)、`InspectHealth`(304)、`MeasureDirectory`(349) → `MeasureTree`(352)、`FormatBytes`。
+- `ShadowStore.cs`：`BackupOutcome`(19，含 `NotEnoughSpace`)、`ShadowHealth`(31)、`BeginIndexBatch`(103，批量落盘作用域)、`ShadowIds`(157)、`Build`(173，临时目录 → 原子 Move)、`Remove`(253)、`Backup`(277，跨卷复制前预检 + 复制后实测)、`IsDestinationComplete`(367)、`InspectHealth`(389)、`MeasureDirectory`(434) → `MeasureTree`(437)、`EnumerateFilesSafe`(483)、`SaveIndexLocked`(613，`File.Replace` 留 `.bak`)、`FormatBytes`。
 - `DiskSpace.cs`（v1.1.11）：`DiskSpaceLevel`(6)、`record DiskSpace`(13)、`DiskSpaceProbe`(23)、`LowThresholdBytes`(26 = 10 GB)、`CriticalThresholdBytes`(29 = 2 GB)、`Level`(31)、`HasRoom`(46)、`RootOf`(57)、`Check`(76)。
 - `BackupInventory.cs`：`record BackupInventory`(7)、`Empty`(14)、`Scan`(21)。
 - `SetupProbe.cs`（v1.1.9，v1.1.15 扩）：`SetupIssue`(6)、`SetupInspection`(31)、**`SteamLibrary`(54，`Path`/`ItemCount`/`HasContentDir`/`CanHostShadow`)**、`DefaultAppId`、**`ListLibraries`(68，复用 SteamWorkshop.FindLibraries)**、**`NeedsRepair`(91)**、`DetectSteamPath`(94)、`SuggestShadowRoot`/`SuggestBackupRoot`、`Inspect`(140)。**只读、不建目录**。
@@ -86,7 +86,7 @@
 - `UiControls.cs`：`UiTheme`(68)、`Font`(85)、`RoundedRect`(88)、**`BackdropOf`(111) / `FillBackdrop`(121，v1.1.14 黑底修复)**、`RoundedPanel`(147)、`RoundedButton`(195)、`StatusPill`(326)、`Glyph`/`GlyphBadge`(412)、**`PathRow`(524)**——`ctor(caption,value,last,actionText=null)`(534)、`Caption`(580)、`ActionRequested`(599)、`SetHint`(602)、**`TrailingWidth`(607，文本宽度与分隔线终点都按它算)**。**任何新圆角控件都必须在这两处调 `FillBackdrop`，否则会重现 v1.1.14 的黑角。**
 - 其余：`AppIcon.cs`、`ShellLauncher.cs`、**`StartupManager.cs`（`BuildCommand()`(42) → `BuildCommand(string? dataDir)`(48)，第 64 行追加 `--data-dir`）**、**`CommandLineOptions.cs`（record 末位 `DataDir`(19)、`PortableDataFolderName`(22)、`ShouldRunSetup`、`--portable`(49)/`--data-dir`(52)、收尾 `AppConfig.UseDataDir`(90)）**、`ShowDashboardSignal.cs`、`WinNotifier.cs`。
 
-**自检（`tests/WallpaperGuard.SelfTest/Program.cs`，单文件 468 项；另有 `WallpaperGuard.SelfTest.csproj` 第 18 行以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs`——App 是 WinExe 不能被引用，该文件只依赖 Core）**
+**自检（`tests/WallpaperGuard.SelfTest/Program.cs`，单文件 483 项；另有 `WallpaperGuard.SelfTest.csproj` 第 18 行以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs`——App 是 WinExe 不能被引用，该文件只依赖 Core）**
 
 `RunP0`(157，含 `Clone` 深拷贝 4 项 + v1.1.15 数据目录切换/复位 5 项) / `RunP1`(223) / `RunP2`(271) / `RunP3`(387) / `RunP4`(450，含备份容量 7 项 + **v1.1.16 的「影子缺失（TOCTOU 兜底）」子场景 6 项**) / `RunP4Events`(604) / `RunP5`(681) / `RunP10`(728，暂停监控 21 项) / `RunP8`(819，纯文案，含 v1.1.13 的"说明里讲清删除前后都会实测回收站") / `RunP9`(906) / `RunP11`(965，引导探测 + 路径设置文案 + v1.1.15 的 `NeedsRepair`/`RepairReason`/三种窗口标题互不相同/`ListLibraries` 双库与 `CanHostShadow`/`LibrarySummary` 三说法/`DataDirSummary` 共 24 项) / `RunP12`(1154，磁盘余量 + 影子体检 53 项) / **`RunP13`(1270，清理旧备份 52 项：文案 9、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端、v1.1.13 的"读不到回收站一张不删" + `VolumesWithoutGrowth` 四条纯函数断言)** / **`RunP14`(1564，命令行解析 29 项：`--config/--log-dir/--state` 归一化、只给 `--log-dir` 时 state 落日志目录、11 组错误参数（含「值本身是另一个参数」）、未知参数只警告、负数冒烟归零、`PathUtil.QuotedArgument` 剥引号四条)**；夹具 `FakeRecycler`(1418)。
 
@@ -100,7 +100,7 @@
     dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
 
 - Core / App / SelfTest 三份构建：**0 警告、0 错误**（v1.1.18 实测，2026-12-05 18:12 逐个 build）。
-- 自检 `--phase all`：**468 项、失败 0 项、退出码 0**（v1.1.18 实测，与 v1.1.17 同基线——4 条高危都是等价改造，未新增断言）。
+- 自检 `--phase all`：**468 项、失败 0 项、退出码 0**（v1.1.18 实测，与 v1.1.17 同基线——4 条高危都是等价改造，未新增断言）；**PERF 第三轮后为 483 项 / 0 失败 / 退出码 0**（新增 `.bak` 回退 4 项 + `RunP4IndexBatch` 11 项）。
 - **部署（2026-12-05 18:13，用户 m01104 授权，脚本 `.test-temp/deploy-v1118.ps1` → `.test-temp/deploy-v1118.log`）**：停 **PID 12624** → 1.1.17.0 整份备份为 `app.bak-v1117`（7 文件，版本 1.1.17.0）→ 覆盖 7 文件 → `FILEVERSION=1.1.18.0`、`PRODUCTVERSION=1.1.18+01bce51e5e07e136…`、dll `A9E5494D3037C32B` / Core `04FCEDF86DD3C48D`（与 dist 逐位相同）、图标 32x32 → 以 `--minimized` 重启 **PID 35076**；当日日志 22 行、`WARNERR_ALL=0`，配置哈希前后同为 `22B4BDD7D5E0996B`。
 - **部署后空转实测（60 秒，脚本 `.test-temp/probe-v1118.ps1`）**：CPU 增量 **0 秒**（优化前 0.0469 秒/60 秒）、`state.json` mtime **未变化**（优化前每 ~2.0 秒重写）、句柄 327→**320**、工作集 **87.2 MB** / 私有 **43 MB**。
 - **v1.1.18 未跑 UI 截图**：只改 Core 三个文件的 IO 路径，没动布局或文案，96/144 两档不需要重截。
@@ -147,7 +147,7 @@
 - **路径设置改完要重启才生效**（v1.1.10）：不热重载 `GuardEngine`，因为影子根/备份根一换，旧 `index.json` 与新目录就是两套状态。
 - **首次运行引导只覆盖三项**（v1.1.9）：Steam / 影子 / 备份。`AppId`、`PollSeconds`、`AutoStart`、`Notify`、`DryRun`、`IgnoreItemIds` 仍只走 `config.json`。
 - **磁盘余量只看备份卷、且只挡复制**（v1.1.11）：阈值固定 10 GB（偏低）/ 2 GB（危险），不做配置项；读不到按"未知"处理并**不阻断备份**。
-- **影子体检不在对账主路径上**（v1.1.11 引入，2026-12-05 PERF 高危 4 改为后台）：逐目录实测文件数，1,085 张影子实测 1.3–1.8 s；现在对账切「监控中」之后由 `GuardEngine.ScheduleHealthScan`(1100) 后台单飞跑一次，`RefreshEnvironment`(1142) 的三个调用点全部 `includeHealth: false`。每次备份成功后只刷容量与磁盘余量。体检只用于展示与 WARN 日志，**不自动修复**。
+- **影子体检不在对账主路径上**（v1.1.11 引入，2026-12-05 PERF 高危 4 改为后台）：逐目录实测文件数，1,085 张影子实测 1.3–1.8 s；现在对账切「监控中」之后由 `GuardEngine.ScheduleHealthScan`(1106) 后台单飞跑一次，`RefreshEnvironment`(1148) 的三个调用点全部 `includeHealth: false`。每次备份成功后只刷容量与磁盘余量。体检只用于展示与 WARN 日志，**不自动修复**。
 - **暂停不落盘**：只在内存生效，退出即恢复监控（有意的数据安全取舍）。
 - **备份容量是按需全量扫描**：每次对账结束与每次备份成功后各遍历一次备份根，不做缓存/增量。
 - **备份详情只占一行**：`AutoEllipsis` 省略，完整文案在 ToolTip / 气泡。
