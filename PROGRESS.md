@@ -1,9 +1,11 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-05 19:33（**v1.1.21 单实例 Global\ 已过门禁、已 publish、已部署**：单实例互斥量与唤醒事件从 `Local\` 改为 `Global\`，拿不到全局锁时自动退回 `Local\` 并写 WARN；构建 0 警告 0 错误、自检 **520 项 / 0 失败**、单实例冒烟第二个实例退出码 0 且不建日志；安装位 19:31 已覆盖为 1.1.21.0（旧版备份 `app.bak-v1119`，新 PID 14728），真实安装位再起第二个实例退出码 0、进程数仍 1，启动日志无 `Global\` 回退 WARN。上一版 2026-12-05 19:20（**v1.1.20 PERF 中危收口已提交 `afe420b`、已 publish、未部署**：备份容量改增量累加、备份存在性判定改 first-file-wins、清理窗口列表移到线程池、主界面状态刷新全部走脏检查、`Logger` 实现 `IDisposable`；构建 0 警告 0 错误、自检 **502 项 / 0 失败**；安装位仍是 1.1.19.0（等「部署」授权）。上一版 2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
+> 最后更新：2026-12-05 20:00（**PERF 资源占用 / backend 复核完成：上一轮 4 条高危全部确认消除**，只读复跑，未改代码；证据 = 真实安装位 v1.1.21.0 空转 600 s `CPU_DELTA_SEC=0.0156`（0.0026 % 单核）/ `state.json` 零写入 / 句柄 464→464，Release 探针 `tail` 关键路径 32.95 ms，`SelfTest --phase all` 520 项全绿；详见第 7 节「PERF 复核 · 第六轮执行记录」。上一版 2026-12-05 19:33（**v1.1.21 单实例 Global\ 已过门禁、已 publish、已部署**：单实例互斥量与唤醒事件从 `Local\` 改为 `Global\`，拿不到全局锁时自动退回 `Local\` 并写 WARN；构建 0 警告 0 错误、自检 **520 项 / 0 失败**、单实例冒烟第二个实例退出码 0 且不建日志；安装位 19:31 已覆盖为 1.1.21.0（旧版备份 `app.bak-v1119`，新 PID 14728），真实安装位再起第二个实例退出码 0、进程数仍 1，启动日志无 `Global\` 回退 WARN。上一版 2026-12-05 19:20（**v1.1.20 PERF 中危收口已提交 `afe420b`、已 publish、未部署**：备份容量改增量累加、备份存在性判定改 first-file-wins、清理窗口列表移到线程池、主界面状态刷新全部走脏检查、`Logger` 实现 `IDisposable`；构建 0 警告 0 错误、自检 **502 项 / 0 失败**；安装位仍是 1.1.19.0（等「部署」授权）。上一版 2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
+
+**PERF 复核（2026-12-05 20:00）：资源占用 / backend 维度上一轮 4 条高危已全部消除**——只读复跑，未改任何产品代码。真实安装位 v1.1.21.0 空转 600 s CPU 增量 **0.0156 s（0.0026 % 单核，上一轮基线 0.078 %）**、`state.json` **零写入**、句柄 464→464 / 线程 11→11；对账尾关键路径 **32.95 ms**（上一轮含体检 1852.53 ms）；`SelfTest --phase all` **520 项 / 0 失败**。逐条证据与口径修正见第 7 节「PERF 复核 · 第六轮执行记录」。
 
 **v1.1.21（PERF 第八步：单实例 `Global\`）已过门禁、已 publish、已提交、已部署（2026-12-05 19:31，HEAD `3887723`）**：把第 7 节合并计划最后一条——单实例互斥量从 `Local\` 改为 `Global\`——按用户 m00753 的明确授权做完。新增 `src/WallpaperGuard.App/SingleInstanceGuard.cs`（作用域常量 + `MutexName`/`EventName` 纯函数 + `Acquire` 带回退），`Program.cs` 不再硬编码 `Local\`、早退分支与监听事件都从同一个 `scope` 派生；**拿不到 `Global\` 时退回 `Local\` 并写 WARN**，行为与 v1.1.20 一致（宁可只覆盖单会话，也不要「双击没反应」）。构建 0 警告 0 错误，**520 项自检全绿**（v1.1.20 基线 502 + 新增 `RunP15` 18 项），单实例端到端冒烟：第二个实例退出码 0、不建日志文件。
 
@@ -248,27 +250,29 @@
 
 结论：**确认 11 项 / 疑似 2 项 / 未知 1 项**。空闲占用几乎全部来自“每 2 s 一次的轮询开销”，启动峰值几乎全部来自影子体检；**没有发现泄漏**。
 
+> **复核状态（2026-12-05 第六轮）**：本维度 4 条高危**已全部消除**，逐条证据与前后数值见本节末尾「PERF 复核 · 第六轮执行记录（2026-12-05）」。中危 5 条里 4 条已完成、1 条（Logger 常驻句柄）评估后回退；低危 2 条与疑似 2 条按计划不动。
+
 ##### 高危（必做）
 
-1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:450-451` + `:1067-1089` + `src/WallpaperGuard.Core/WorkshopLog.cs:97-111` — 每 tick 3 次 stat + 1 次开句柄
+1. **[x] 已消除（v1.1.21 复核，2026-12-05）** [确认] `src/WallpaperGuard.Core/GuardEngine.cs:450-451` + `:1067-1089` + `src/WallpaperGuard.Core/WorkshopLog.cs:97-111` — 每 tick 3 次 stat + 1 次开句柄
    原因：`GetLogLength()` 与 `GetLogCreationTicks()` 各自 `new FileInfo(_logPath)`（2 次独立 stat），`ReadFrom` 再 `new FileStream(...)` + `stream.Length`（第 3 次），且 **`if (offset == length) return`（`WorkshopLog.cs:110-111`）在开流之后**——空转也要开一次句柄。实测 1.242 ms/轮。
    建议：一次 `FileInfo` 同时取 `Length` 与 `CreationTimeUtcTicks`；`ReadFrom` 先比 size、相等直接返回，不进 `FileStream`。
    预期收益：1.44 ms / 2 s ≈ **0.072 % 单核**，几乎就是实测空转 0.078 % 的全部；改完空转 CPU 基本归零。
    验证方式：同一探针复测 2 分钟 CPU 差值 + 句柄数。
 
-2. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:501-503` + `:82-98` — 轮询每 2 s **无条件** `SaveState()`
+2. **[x] 已消除（v1.1.21 复核，2026-12-05）** [确认] `src/WallpaperGuard.Core/GuardEngine.cs:501-503` + `:82-98` — 轮询每 2 s **无条件** `SaveState()`
    原因：`PollOnceAsync` 尾部不看有无事件、不看 offset 是否变化，直接 `_offset = result.NextOffset; SaveState();`；`StateStore.Save` 是 `File.WriteAllText(tmp)` + `File.Move(tmp, _path, true)`，无脏检查、无节流。
    建议：只有 `_offset`/`_logCreationTicks` 真的变了才写，再加 5–10 s 最小间隔兜底。
    预期收益：**43,200 次写/天 → 0 次**；省 43,200 × 0.833 ms ≈ **36 s CPU/天**，并消掉等量 SSD 小写。
    验证方式：连续 60 s 采 `%APPDATA%\WallpaperGuard\state.json` 的 mtime，期望无事件时 0 次变化。
 
-3. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:1145`（`UpdateStatus` 内）+ `src/WallpaperGuard.Core/ShadowStore.cs:78-92` — 持 `_statusGate` 全量枚举影子根，共 **22 个调用点**
+3. **[x] 已消除（v1.1.21 复核，2026-12-05；调用点实测 24 个，非 22）** [确认] `src/WallpaperGuard.Core/GuardEngine.cs:1145`（`UpdateStatus` 内）+ `src/WallpaperGuard.Core/ShadowStore.cs:78-92` — 持 `_statusGate` 全量枚举影子根
    原因：每次构造 `GuardStatus` 都 `_shadows.ShadowIds().Count`，而 `ShadowIds()` 是 `Directory.EnumerateDirectories` + `uint.TryParse` + `Sort`（实测 1.04 ms 热 / 14.08 ms 冷）。**锁内做 IO**，而 `Pause`(`:197`)/`Resume`(`:216`)/`RemainingPause`(`:233`)/每 2 s 的 `IsPaused`(`:177`) 共用这把锁；对账循环 `:660` 每张失败都会触发一次。
    建议：`ProtectedCount` 取 `ShadowStore` 维护的 `_index.Count`（`ShadowStore.cs:49` 已有字典），`ShadowIds()` 移出锁；对账批量失败合并成一次刷新。
    预期收益：每次 1.04–14.08 ms 的枚举+排序消失；100 张失败省 0.1–1.4 s，并降低 UI 线程与引擎线程的锁争用。
    验证方式：隔离配置注入 100 张失败，临时计数 `ShadowIds` 调用次数与对账总时长。
 
-4. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:304-347` + `:352-373` + `src/WallpaperGuard.Core/GuardEngine.cs:1106`（触发点 `:667`）— 影子体检全量逐文件 stat，占启动对账 **76 %**
+4. **[x] 已消除（v1.1.21 复核，2026-12-05）** [确认] `src/WallpaperGuard.Core/ShadowStore.cs:304-347` + `:352-373` + `src/WallpaperGuard.Core/GuardEngine.cs:1106`（触发点 `:667`）— 影子体检全量逐文件 stat，占启动对账 **76 %**
    原因：`InspectHealth` 对索引里每张影子调 `MeasureTree`，后者对每个文件 `new FileInfo(file).Length`（18,498 次 stat / 54 GB）。它跑在 `RefreshEnvironment` 内、属于 `Start()→ReconcileAsync` 关键路径，期间主窗显示“对账中”、`_reconcileGate` 被占。`GuardEngine.cs:1093-1096` 的注释自认“影子多时开销明显”。
    建议：体检**退出启动关键路径**——对账结束先切“监控中”，再后台跑一次体检并单独刷状态；或分批 + 可取消、批间让出线程。
    预期收益：启动感知延迟 2.29 s → **约 0.55 s**；代价是体检结论晚几百毫秒出现（它只用于展示与 WARN，见第 6 节“不会自动修复”）。
@@ -592,6 +596,48 @@
 
 - **跨用户会话的真实验证没做**：本机只有一个登录会话，无法目视「换用户后第二个实例被挡住」。等价证据是 `RunP15` 里对 `MutexName` 前缀的断言 + 同机单实例冒烟；`Global\` 跨会话可见性是 Windows 命名对象的内核语义，不需要程序侧额外证明。
 - 二-中危 1、低危与 3 条未知项**仍未动**。
+
+### PERF 复核 · 第六轮执行记录（2026-12-05，v1.1.21 部署位实测）
+
+> 范围：用户 m01015「重新执行 PERF.md，**类型=资源占用，目标=backend**，只核对上一轮报告中的高危项是否已全部消除，输出对比结论」。本轮**只读**，未改任何产品代码。
+> 结论：上一轮「一、资源占用（backend）」的 4 条高危 **全部消除** —— **确认 4 项已消除 / 疑似 0 / 未知 0**。
+> 证据分三类：改动后源码行号（`git show 563aa98` 对照改前实现）+ 真实安装位空转采样（`D:\WallpaperGuard\app` v1.1.21.0）+ Release 探针（`.test-temp/perf-after/probe`，结论取自热缓存）。
+
+#### 逐条对比
+
+| # | 上一轮高危项 | 现状取证 | 前后实测 | 结论 |
+|---|---|---|---|---|
+| 1 | 每 tick 3 次 stat + 1 次开句柄 | `src/WallpaperGuard.Core/GuardEngine.cs:1087` `ProbeLog()` 单次 `FileInfo` 同取 Length+Ticks（旧 `GetLogLength`/`GetLogCreationTicks` 已删，`:451` 改调 `ProbeLog`）；`src/WallpaperGuard.Core/WorkshopLog.cs:119` `offset == length` 提前返回，**在 `:122` 的 `new FileStream` 之前**（旧版是开流后才判，见 `git show 563aa98:src/WallpaperGuard.Core/WorkshopLog.cs`） | 探针逐项分解（2000 次）：`FileExists 0.02679` / `FileInfoLen 0.02856` / `FileInfoTicks 0.02895` / `OpenStream 0.06885` ms；整 tick `0.12636 → 0.11285` ms（**−10.7 %**）；空转 `ReadFrom` 不再开流 | 已消除 |
+| 2 | 轮询每 2 s 无条件 `SaveState()` | `GuardEngine.cs:501-508` 改为 `offsetChanged \|\| ticksChanged` 才写；`SaveState`(:1072) 本体不含脏检查，门在调用方；`EnsurePrimed`(:1068) 仍写一次（正确） | 空转 600 s：`state.json` mtime 恒为 `2026-12-05T11:32:08.9237439Z`；文件系统观察 60 s 内 0 次写入 → **43,200 次/天 → 0** | 已消除 |
+| 3 | `UpdateStatus` 持 `_statusGate` 调 `ShadowIds().Count` | `GuardEngine.cs:1212` 改 `_shadows.IndexedCount`；`ShadowStore.cs:82` `lock (_indexLock) return _index.Count`（O(1)）。`ShadowIds()` 仅剩 3 处调用（`GuardEngine.cs:160` 构造、`:591` 对账、`ShadowStore.cs:424` 体检），**均不在 `_statusGate` 内** | 真实影子根 1085 张：`0.4139 → 0.00005` ms（**8252×**） | 已消除 |
+| 4 | 体检全量逐文件 stat 占启动对账 76 % | 三个生产调用点全 `includeHealth: false`（`GuardEngine.cs:407`/`:682`/`:782`）；体检移到 `:1109` `ScheduleHealthScan()`（`Interlocked` 单飞 + `Task.Run` 不传 token） | 对账尾关键路径 `1171.42 → 32.95` ms（省 1138.46 ms）；体检自身 1138.46 ms 转后台；真实安装位「启动 → 监控中」**295 ms** | 已消除 |
+
+#### 总账（真实安装位空转）
+
+| 指标 | 上一轮基线 | 本轮（v1.1.21 部署位） |
+|---|---|---|
+| 空转 CPU（单核） | 60 s 增量 0.046875 s ≈ **0.078 %** | 600 s 增量 **0.0156 s ≈ 0.0026 %**；300 s 采样为 **0**（低于 `TotalProcessorTime` 15.6 ms 粒度） |
+| `state.json` 写入 | 20 s 内 10 次（~2.0 s 一次） | **0 次**（600 s mtime 未变） |
+| 句柄 / 线程 / 工作集 | 315–324 / 11–14 抖动，无增长 | 600 s：**464→464 / 11→11 / 101.88→98.8 MB**，无增长 |
+| 启动对账关键路径 | 1852.53 ms（含体检） | **45.27 ms**（探针 `tail` 32.95 ms 量级一致） |
+
+门禁复跑：`SelfTest --phase all` → **520 项 / 0 失败 / 退出码 0**（`.test-temp/perf-recheck-selftest.log`）。
+
+#### 口径修正（两处，不掩盖差异）
+
+- 上一轮写「`UpdateStatus` 共 **22** 个调用点」，实测 **24** 个。
+- 上一轮「**1.242 ms/轮**」与热态探针 `0.126` ms 不同量级——那一次含首轮 JIT 与冷缓存。因此**高危 1 单独只贡献约 11 %**，空转 CPU 从 0.078 % 归零主要是**高危 2**（不再每 2 s 落盘 + rename）的功劳；两条合流才解释整段降幅。按项拆账时别把收益全记在 #1 上。
+
+#### 复跑方式（只读）
+
+```bash
+# 真实安装位空转采样（600 s）
+powershell -NoProfile -ExecutionPolicy Bypass -File .test-temp/perf-recheck4.ps1
+# 探针逐项分解
+TEMP='.test-temp/perf-tmp' .test-temp/perf-after/probe/bin/Release/net8.0-windows/WgPerfProbe.exe decomp
+# 探针关键路径
+TEMP='.test-temp/perf-tmp' .test-temp/perf-after/probe/bin/Release/net8.0-windows/WgPerfProbe.exe tail
+```
 
 ---
 
