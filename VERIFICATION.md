@@ -1119,7 +1119,7 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 
 测试工程链入 App 源码：`WallpaperGuard.App` 是 `WinExe` 不能被引用，故 `tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj:18` 用 `<Compile Include="..\..\src\WallpaperGuard.App\CommandLineOptions.cs" Link="Linked\CommandLineOptions.cs" />` 单文件链入（该文件只依赖 Core，不碰 WinForms）。
 
-### 25.3 提交（8 个）
+### 25.3 提交（前 8 个在发布前，第 9 个是部署后的文档收尾）
 
 | commit | 内容 |
 |---|---|
@@ -1131,6 +1131,7 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 | `3293a46` | docs: 记录 v1.1.17 审计阶段二修复与两条技术债 |
 | `6f93650` | docs: 回填 v1.1.17 的实测门禁与提交号 |
 | `cddfbdf` | docs: AGENTS.md 同步 468 项自检与 p14 阶段 |
+| `e37d6c4` | docs: 部署后补本节（VERIFICATION 第 25 节）+ CHANGELOG 门禁段回填发布部署数据 |
 
 与「一个编号一个 commit」的偏离（当时已向用户说明）：#2 与 #3 是同一处 `switch` 重写，硬拆编译不过，合并为一个提交；`RunP14` 是单个方法同时断言 #2/#3/#6，故测试单独成一个提交。因此**中间 4 个 fix 提交单独 checkout 不可构建**，门禁在最终树 `cddfbdf` 上跑通。
 

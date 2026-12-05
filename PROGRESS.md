@@ -1,7 +1,7 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-05 12:20（**v1.1.17 审计修复已提交（8 个 commit，最新 `cddfbdf`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
+> 最后更新：2026-12-05 12:26（**v1.1.17 审计修复已提交（9 个 commit，最新 `e37d6c4`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
 
@@ -28,7 +28,7 @@
 | 版本 | **v1.1.17**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**（2026-12-05 12:20）） |
 | exe | `dist\WallpaperGuard.exe` = **v1.1.17.0**（533,504 B，2026-12-05 12:19 publish；ProductVersion `1.1.17+cddfbdfc46cc862d…`） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`83DFDD426DDE8C3A`**、`WallpaperGuard.Core.dll` **`58829663F26BF736`**（v1.1.17 产物）；v1.1.16 为 `EBFAFE337EC7A92C` / `5AD509415220924E`，v1.1.15 为 `B512C0C66D123052` / `4A3DDA769E83E92C` |
-| 提交 | **v1.1.17 审计修复：`4b65bc4`(#1) → `563aa98`(#4) → `03a595a`(#6) → `1520f37`(#2/#3) → `5acb16a`(断言+版本) → `3293a46`(文档)**；v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
+| 提交 | **v1.1.17 审计修复：`4b65bc4`(#1) → `563aa98`(#4) → `03a595a`(#6) → `1520f37`(#2/#3) → `5acb16a`(断言+版本) → `3293a46`(文档) → `6f93650`(回填门禁) → `cddfbdf`(AGENTS 同步) → `e37d6c4`(VERIFICATION 第 25 节 + 发布部署记录)**；v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
 | **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.17.0**，2026-12-05 12:20 部署，部署后 PID **12624**；旧版 1.1.16.0 整份备份为 `app.bak-v1116`，再前的 1.1.15.0 为 `app.bak-v1115`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
@@ -233,5 +233,5 @@
 1. 有无残留 `WallpaperGuard.exe`？（占用互斥量与 dist 文件，会让新进程“退出码 0 但没日志”、publish 报 MSB3027）
 2. 命令是否带了 `sandbox_permissions:"danger-full-access"`？（workspace-write 下 Bash 起不来）
 3. 是否要动 `D:\WallpaperGuard\app`？—— 必须先有用户在聊天里的明确授权。
-3.1 v1.1.17 已完成全链路：编译（三个 csproj 0 警告 0 错误）→ 门禁（`SelfTest --phase all` 468 项 / 0 失败）→ 按阶段二规则拆 8 个 commit（`4b65bc4` → `563aa98` → `03a595a` → `1520f37` → `5acb16a` → `3293a46` → `6f93650` → `cddfbdf`）→ publish（12:19）→ 部署（12:20，PID 12624，WARN/ERROR 0）。下一个动作只剩「跑一段时间看真实库表现」；下一版候选见第 7 节。
+3.1 v1.1.17 已完成全链路：编译（三个 csproj 0 警告 0 错误）→ 门禁（`SelfTest --phase all` 468 项 / 0 失败）→ 按阶段二规则拆 9 个 commit（`4b65bc4` → `563aa98` → `03a595a` → `1520f37` → `5acb16a` → `3293a46` → `6f93650` → `cddfbdf` → `e37d6c4`）→ publish（12:19）→ 部署（12:20，PID 12624，WARN/ERROR 0）→ 部署后用 `check-installed.ps1` 复核：`FileVersion 1.1.17.0`、`PROC_COUNT=1`、当日日志 14 行 WARN/ERROR 0。下一个动作只剩「跑一段时间看真实库表现」；下一版候选见第 7 节。
 4. 改完是否同步了 `PROGRESS.md`（版本+门禁）与 `CHANGELOG.md`（新条目）？

@@ -50,7 +50,7 @@
 | 1.1.14 | 按钮黑底修复（`UiTheme.BackdropOf`/`FillBackdrop` + `RepaintAll`）+ 托盘图标放大（`Crop(tray,0)`、`fill=1.0`、小尺寸补 alpha），仍 386 项；已部署（12-04 18:30） |
 | 1.1.15 | 换机自愈（`Program.RunRepairIfNeeded` + `WizardMode.Repair` + `SetupProbe.NeedsRepair`）+ 便携数据目录（`AppConfig.UseDataDir` + `--data-dir`/`--portable` + `StartupManager.BuildCommand(string?)`）+ 向导多库展示（`SteamLibrary`/`ListLibraries`/`LibrarySummary`），386 → **415 项**；已部署（12-04 20:36） |
 | 1.1.16 | 补「影子缺失」气泡（`GuardEngine.BackupShadowLocked` 的 `BackupOutcome.ShadowMissing` 分支 + `Notify(Warning, "影子缺失，无法备份", …)` 781-782），415 → **421 项**（`RunP4` +6）；已 publish（21:15）、已提交 `447f31c`、已部署（21:22） |
-| 1.1.17 | 审计阶段二 5 条 Medium 修复（配置路径不判损坏 / 命令行错误退出 / 日志 8 MB 上限 / 命令行引号转义 + 读写上限同类点），421 → **468 项**（`RunP14` 29 + `RunP0` 8 + `RunP3` 9 + `RunP1` 1）；提交 `4b65bc4`→`563aa98`→`03a595a`→`1520f37`→`5acb16a`→`3293a46`；**已 publish（12:19）、已部署（12:20）** |
+| 1.1.17 | 审计阶段二 5 条 Medium 修复（配置路径不判损坏 / 命令行错误退出 / 日志 8 MB 上限 / 命令行引号转义 + 读写上限同类点），421 → **468 项**（`RunP14` 29 + `RunP0` 8 + `RunP3` 9 + `RunP1` 1）；提交 `4b65bc4`→`563aa98`→`03a595a`→`1520f37`→`5acb16a`→`3293a46`→`6f93650`→`cddfbdf`→`e37d6c4`；**已 publish（12:19）、已部署（12:20）** |
 
 ## 3. 运行方式
 
