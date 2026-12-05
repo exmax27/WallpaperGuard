@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -296,33 +297,35 @@ namespace WallpaperGuard.Setup
     /// <summary>判断本机有没有 .NET 8 桌面运行时（framework-dependent 部署的前提）。</summary>
     internal static class RuntimeProbe
     {
-        public const string DownloadUrl = "https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0";
+        public const string DownloadUrl = "https://dotnet.microsoft.com/download/dotnet/8.0";
 
-        /// <summary>读注册表里 sharedfx\Microsoft.WindowsDesktop.App 的版本列表，看有没有 8.x。</summary>
+        /// <summary>
+        /// 以磁盘上的 sharedfx 目录为准：只看注册表会误判 —— 注册表项在卸载后可能残留，
+        /// 而 RuntimeInformation.FrameworkDescription 之类又只能在 .NET 里读。
+        /// 先扫标准安装根（含 DOTNET_ROOT），找不到再问 dotnet --list-runtimes。
+        /// </summary>
         public static bool HasDesktopRuntime(out string version)
         {
             version = "";
 
-            var hives = new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser };
-            foreach (var hive in hives)
+            var best = "";
+            foreach (var root in SharedFxRoots())
             {
                 try
                 {
-                    using (var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
-                    using (var key = baseKey.OpenSubKey(
-                        @"SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App"))
+                    if (!Directory.Exists(root))
+                        continue;
+
+                    foreach (var dir in Directory.GetDirectories(root))
                     {
-                        if (key == null)
+                        var name = Path.GetFileName(dir);
+                        if (!name.StartsWith("8.", StringComparison.Ordinal))
+                            continue;
+                        if (!File.Exists(Path.Combine(dir, "System.Windows.Forms.dll")))
                             continue;
 
-                        foreach (var name in key.GetValueNames())
-                        {
-                            if (name.StartsWith("8.", StringComparison.Ordinal))
-                            {
-                                version = name;
-                                return true;
-                            }
-                        }
+                        if (CompareVersion(name, best) > 0)
+                            best = name;
                     }
                 }
                 catch
@@ -331,7 +334,92 @@ namespace WallpaperGuard.Setup
                 }
             }
 
-            return false;
+            if (best.Length > 0)
+            {
+                version = best;
+                return true;
+            }
+
+            return ProbeByListRuntimes(out version);
+        }
+
+        /// <summary>
+        /// 只认 64 位运行时根：发布产物是 win-x64 自包含 apphost，装个 x86 运行时也跑不起来。
+        /// </summary>
+        private static string[] SharedFxRoots()
+        {
+            var roots = new List<string>();
+            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(pf))
+                roots.Add(Path.Combine(pf, @"dotnet\shared\Microsoft.WindowsDesktop.App"));
+
+            var dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+            if (!string.IsNullOrEmpty(dotnetRoot))
+                roots.Add(Path.Combine(dotnetRoot, @"shared\Microsoft.WindowsDesktop.App"));
+
+            return roots.ToArray();
+        }
+
+        /// <summary>兜底：问 dotnet 自己。非标准安装位置（自定义 DOTNET_ROOT）也能覆盖到。</summary>
+        private static bool ProbeByListRuntimes(out string version)
+        {
+            version = "";
+
+            try
+            {
+                var psi = new ProcessStartInfo("dotnet", "--list-runtimes")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                };
+
+                using (var proc = Process.Start(psi))
+                {
+                    if (proc == null)
+                        return false;
+
+                    var text = proc.StandardOutput.ReadToEnd();
+                    if (!proc.WaitForExit(5000))
+                    {
+                        try { proc.Kill(); } catch { }
+                        return false;
+                    }
+
+                    foreach (var line in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        // 形如：Microsoft.WindowsDesktop.App 8.0.23 [C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App]
+                        if (!line.StartsWith("Microsoft.WindowsDesktop.App ", StringComparison.Ordinal))
+                            continue;
+
+                        var rest = line.Substring("Microsoft.WindowsDesktop.App ".Length).Trim();
+                        var space = rest.IndexOf(' ');
+                        var ver = space > 0 ? rest.Substring(0, space) : rest;
+                        if (!ver.StartsWith("8.", StringComparison.Ordinal))
+                            continue;
+
+                        if (CompareVersion(ver, version) > 0)
+                            version = ver;
+                    }
+                }
+            }
+            catch
+            {
+                return false;
+            }
+
+            return version.Length > 0;
+        }
+
+        private static int CompareVersion(string a, string b)
+        {
+            Version va;
+            Version vb;
+            if (Version.TryParse(a, out va) && Version.TryParse(b, out vb))
+                return va.CompareTo(vb);
+
+            return string.Compare(a, b, StringComparison.Ordinal);
         }
     }
 

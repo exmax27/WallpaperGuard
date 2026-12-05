@@ -9,7 +9,7 @@
 
 ### 修改
 - 新增 `tools/Setup/`：`Program.cs` / `Installer.cs` / `InstallerForm.cs` / `AssemblyInfo.cs` / `app.manifest` / `build-installer.ps1`。
-- 新增产物 `installer/WallpaperGuard-Setup-1.1.21.exe`（4,234,240 B = 4.04 MB，FileVersion 1.1.21.0，图标 32x32），由 `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1` 一键重建。
+- 新增产物 `installer/WallpaperGuard-Setup-1.1.21.exe`（**4,235,264 B** = 4.04 MB，FileVersion 1.1.21.0，图标 32x32），由 `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1` 一键重建。
 - `.gitignore` 增加 `installer/`（4 MB 二进制，可由脚本重建）。
 - `README.md` 第 4 节加「方式 A：双击安装包」、第 10 节加「用安装包装的」卸载步骤；`使用说明.md` 第 2 步与第九节同步。
 
@@ -19,6 +19,7 @@
 - **payload 内嵌而非外挂**：`/resource:"<file>",payload.<name>` 把 dist 的 5 个文件与使用说明嵌进 exe，运行时 `GetManifestResourceNames()` 解出写盘 —— 单文件分发、无解压目录残留。
 - **中文资源名不可靠**：使用说明先复制成 `installer/manual.md` 再以固定资源名 `payload.manual` 嵌入，运行时映射回 `使用说明.md`。（第一版把它嵌成 `payload.使用说明.md`，解出来是个没有扩展名的 `manual`，已修：判等必须排在通用前缀剥离之前。）
 - **不需要管理员**：装到 `D:\WallpaperGuard\app`（无 D: 盘退 `%LOCALAPPDATA%\Programs\WallpaperGuard`）、只写 HKCU，manifest 用 `asInvoker`。
+- **运行时检测以磁盘为准，不查注册表**（用户截图实测后改）：初版读 `HKLM\SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App` 下的版本值，在本机（已装 8.0.4 / 8.0.11 / 8.0.23）却误报「未检测到 .NET 8 桌面运行时」，用户一打开安装器就看到橙色警告。改为扫 `%ProgramFiles%\dotnet\shared\Microsoft.WindowsDesktop.App\8.*`，并要求目录里真有 `System.Windows.Forms.dll`；**只认 64 位根**（产物是 win-x64 apphost，`ProgramFiles(x86)` 下的运行时救不了它），另加 `DOTNET_ROOT`；两处都扫不到再兜底跑 `dotnet --list-runtimes` 解析。理由：注册表项在卸载后可能残留，磁盘目录才是「真能加载」的证据。
 - **卸载的破坏面收到最小**：只删程序文件、**指向本安装目录的**快捷方式（用 `WScript.Shell` 读 `TargetPath` 比对）、**确实指向本安装目录的**自启动项；影子目录 / 备份目录 / `%APPDATA%\WallpaperGuard` 一律不碰；卸载器自身正在运行删不掉，用 `MoveFileEx(..., MOVEFILE_DELAY_UNTIL_REBOOT)` 登记重启后删除。
 
 ### 坑（写脚本时会重复踩）
@@ -30,9 +31,10 @@
 - **静默模式中文输出是问号**：`AttachConsole(-1)` 后控制台仍是 GBK，需 `Console.OutputEncoding = new UTF8Encoding(false)`。
 
 ### 门禁
-- `build-installer.ps1` 退出码 0，产物 4,234,240 B / FileVersion 1.1.21.0 / 图标 32x32（`ExtractAssociatedIcon`）；脚本重跑一次得到同尺寸产物，说明可复现。
-- 纯解压自测（`--silent --no-register --no-desktop --no-startmenu --no-launch --dir .test-temp\instprobe\app`）：解出 7 个文件，`WallpaperGuard.exe` 533,504 / `WallpaperGuard.dll` 3,150,848 / `WallpaperGuard.Core.dll` 124,928 / `deps.json` 902 / `runtimeconfig.json` 458 / `使用说明.md` 16,362 / `WallpaperGuard-Uninstall.exe` 4,234,240 = 安装包自身大小，**dist 的 5 个文件与 `dist/` 逐一字节相等**（第二次用重建后的安装包复测，`WallpaperGuard.dll` SHA256 前 16 位 `34EB37BD74F40438`、Core `1277AB7C04FC6689`，与 `dist/` 一致）。
+- `build-installer.ps1` 退出码 0，产物 **4,235,264 B** / FileVersion 1.1.21.0 / 图标 32x32（`ExtractAssociatedIcon`）；脚本多次重跑可复现。
+- 纯解压自测（`--silent --no-register --no-desktop --no-startmenu --no-launch --dir .test-temp\instprobe\app`）：解出 7 个文件，`WallpaperGuard.exe` 533,504 / `WallpaperGuard.dll` 3,150,848 / `WallpaperGuard.Core.dll` 124,928 / `deps.json` 902 / `runtimeconfig.json` 458 / `使用说明.md` 16,362 / `WallpaperGuard-Uninstall.exe` 4,234,240 = 当时安装包自身大小（重建后该数字随安装包变化），**dist 的 5 个文件与 `dist/` 逐一字节相等**（第二次用重建后的安装包复测，`WallpaperGuard.dll` SHA256 前 16 位 `34EB37BD74F40438`、Core `1277AB7C04FC6689`，与 `dist/` 一致）。
 - 静默卸载自测（**加自删除逻辑之前的那一版**）：删掉 6 个程序文件，保留卸载器自身，并打印「影子目录/备份目录/%APPDATA% 保留未动」清单。
+- 运行时检测改版后**未能在本机跑运行期回归**：想用反射加载安装器 exe 直接调 `RuntimeProbe.HasDesktopRuntime`，但 `Assembly.LoadFrom` 对来自工作区的程序集抛 `System.NotSupportedException`（`HRESULT 0x80131515`，「从网络位置加载程序集」，加 `loadFromRemoteSources` 配置也没绕过），而直接跑 GUI 需要提权、auto-mode 审核拒绝。**结论靠代码走查 + 磁盘实测**：本机 4 个 8.x 桌面运行时目录（8.0.4 / 8.0.11 / 8.0.23 / 6.0.26 除外）均存在 `System.Windows.Forms.dll`，最高 8.0.23，逻辑必然返回 true；需要用户点一次安装器确认橙色警告消失。
 - **未做**：①写入真实注册表项 / 创建快捷方式 / 覆盖 `D:\WallpaperGuard\app` 的完整安装（需要系统级写入，auto-mode 审核要求用户本人确认）；②`MoveFileEx(..., MOVEFILE_DELAY_UNTIL_REBOOT)` 自删除只编译通过、未实跑。
 
 > 注：安装包内嵌的是**当前 `dist/`**（`ProductVersion 1.1.21+e78f4035…`），与安装位 `1.1.21+f7d778aa…` 属同一版本、仅提交号不同（源码在两版之间只改了文档）。
