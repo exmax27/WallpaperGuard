@@ -3,6 +3,40 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [打包] — 2026-12-05（单文件安装包 WallpaperGuard-Setup-1.1.21.exe）
+
+**新增分发形态：双击即装的单文件 exe。未改任何 WPF/WinForms 业务代码，主程序版本仍 1.1.21，不需要重新部署安装位。**
+
+### 修改
+- 新增 `tools/Setup/`：`Program.cs` / `Installer.cs` / `InstallerForm.cs` / `AssemblyInfo.cs` / `app.manifest` / `build-installer.ps1`。
+- 新增产物 `installer/WallpaperGuard-Setup-1.1.21.exe`（4,234,240 B = 4.04 MB，FileVersion 1.1.21.0，图标 32x32），由 `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1` 一键重建。
+- `.gitignore` 增加 `installer/`（4 MB 二进制，可由脚本重建）。
+- `README.md` 第 4 节加「方式 A：双击安装包」、第 10 节加「用安装包装的」卸载步骤；`使用说明.md` 第 2 步与第九节同步。
+
+### 为什么这样做
+- **离线环境否决了常规方案**：本机 `C:\Program Files\dotnet\packs` 没有 `Microsoft.NETCore.App.Runtime.win-x64` 与 `Microsoft.WindowsDesktop.App.Runtime.win-x64`，`C:\Users\31158\.nuget\packages` 不存在，`api.nuget.org` 又被网络白名单拦截 —— 所以 `dotnet publish -p:PublishSingleFile=true` 直接报 `NU1301`，self-contained / 单文件发布在本机构建不出来；Inno Setup / NSIS / WiX 也都没装。
+- **改用 net48 + Roslyn 直编**：`.NET Framework 4.8` 是 Win10 1809+ / Win11 的系统组件，引用程序集在本机 `%ProgramFiles(x86)%\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8` 齐全（137 个）。用 SDK 自带的 `csc.dll` 直接编译，**不经过 NuGet 还原**，因此离线可复现。代价是安装器本身不能用 C# 8+ 的 file-scoped namespace / `init` / 模式匹配，代码写成 net48 风格。
+- **payload 内嵌而非外挂**：`/resource:"<file>",payload.<name>` 把 dist 的 5 个文件与使用说明嵌进 exe，运行时 `GetManifestResourceNames()` 解出写盘 —— 单文件分发、无解压目录残留。
+- **中文资源名不可靠**：使用说明先复制成 `installer/manual.md` 再以固定资源名 `payload.manual` 嵌入，运行时映射回 `使用说明.md`。（第一版把它嵌成 `payload.使用说明.md`，解出来是个没有扩展名的 `manual`，已修：判等必须排在通用前缀剥离之前。）
+- **不需要管理员**：装到 `D:\WallpaperGuard\app`（无 D: 盘退 `%LOCALAPPDATA%\Programs\WallpaperGuard`）、只写 HKCU，manifest 用 `asInvoker`。
+- **卸载的破坏面收到最小**：只删程序文件、**指向本安装目录的**快捷方式（用 `WScript.Shell` 读 `TargetPath` 比对）、**确实指向本安装目录的**自启动项；影子目录 / 备份目录 / `%APPDATA%\WallpaperGuard` 一律不碰；卸载器自身正在运行删不掉，用 `MoveFileEx(..., MOVEFILE_DELAY_UNTIL_REBOOT)` 登记重启后删除。
+
+### 坑（写脚本时会重复踩）
+- **PowerShell 5.1 按 GBK 读 `.ps1`**：脚本里只要有中文字符串，就必须存成 **UTF-8 with BOM**，否则报 `字符串缺少终止符` / `意外的标记`。第一次构建就是这么挂的。
+- **`Start-Process -ArgumentList` 不会给含空格的路径加引号**：`--dir D:\Work place\...` 会被拆成两个参数，安装器只看到 `D:\Work`，随后 `Path.GetFullPath` 抛异常、退出码 2。脚本里要自己拼 `[char]34 + $path + [char]34`。
+- **`/noconfig` 在响应文件里会被忽略**（`warning CS2023`）：无害，`/r:` 已经完整列了对 net48 的引用。
+- **`using System.IO;` 漏了会报 `CS0103: 当前上下文中不存在名称"Path"`**：net48 项目没有 ImplicitUsings。
+- **`foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })` 会推断成 `RegistryKey`**，`OpenBaseKey` 要 `RegistryHive` 枚举；写显式 `RegistryHive.LocalMachine`。
+- **静默模式中文输出是问号**：`AttachConsole(-1)` 后控制台仍是 GBK，需 `Console.OutputEncoding = new UTF8Encoding(false)`。
+
+### 门禁
+- `build-installer.ps1` 退出码 0，产物 4,234,240 B / FileVersion 1.1.21.0 / 图标 32x32（`ExtractAssociatedIcon`）；脚本重跑一次得到同尺寸产物，说明可复现。
+- 纯解压自测（`--silent --no-register --no-desktop --no-startmenu --no-launch --dir .test-temp\instprobe\app`）：解出 7 个文件，`WallpaperGuard.exe` 533,504 / `WallpaperGuard.dll` 3,150,848 / `WallpaperGuard.Core.dll` 124,928 / `deps.json` 902 / `runtimeconfig.json` 458 / `使用说明.md` 16,362 / `WallpaperGuard-Uninstall.exe` 4,234,240 = 安装包自身大小，**dist 的 5 个文件与 `dist/` 逐一字节相等**（第二次用重建后的安装包复测，`WallpaperGuard.dll` SHA256 前 16 位 `34EB37BD74F40438`、Core `1277AB7C04FC6689`，与 `dist/` 一致）。
+- 静默卸载自测（**加自删除逻辑之前的那一版**）：删掉 6 个程序文件，保留卸载器自身，并打印「影子目录/备份目录/%APPDATA% 保留未动」清单。
+- **未做**：①写入真实注册表项 / 创建快捷方式 / 覆盖 `D:\WallpaperGuard\app` 的完整安装（需要系统级写入，auto-mode 审核要求用户本人确认）；②`MoveFileEx(..., MOVEFILE_DELAY_UNTIL_REBOOT)` 自删除只编译通过、未实跑。
+
+> 注：安装包内嵌的是**当前 `dist/`**（`ProductVersion 1.1.21+e78f4035…`），与安装位 `1.1.21+f7d778aa…` 属同一版本、仅提交号不同（源码在两版之间只改了文档）。
+
 ## [复核] — 2026-12-05（PERF 资源占用 / backend 复跑）
 
 **只读复核：上一轮 4 条高危全部消除，未改任何代码，不发版**

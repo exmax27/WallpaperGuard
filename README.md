@@ -62,6 +62,28 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 ## 4. 安装
 
+### 方式 A：双击安装包（推荐）
+
+`installer\WallpaperGuard-Setup-1.1.21.exe`（约 4 MB，单文件，已内嵌主程序与《使用说明.md》）。
+
+1. 双击运行。窗口顶部会检测本机的 .NET 8 桌面运行时；**没装会显示橙色警告**（程序本身不捆绑运行时，装完也打不开），点警告文字可复制下载地址。
+2. 确认安装目录。默认 `D:\WallpaperGuard\app`（没有 D: 盘时退回 `%LOCALAPPDATA%\Programs\WallpaperGuard`），可点「浏览…」换。
+3. 按需勾选「创建桌面快捷方式」「创建开始菜单快捷方式」「安装完成后立即启动」，点「开始安装」。
+4. 装完会在「应用和功能」里出现 WallpaperGuard 条目，卸载走同一条目（见第 10 节）。
+
+安装器**不需要管理员权限**（`asInvoker`，只写当前用户目录与 HKCU）。它只写程序文件、快捷方式和卸载登记，**不碰**影子目录、备份目录和 `%APPDATA%\WallpaperGuard`。
+
+静默安装 / 卸载（给脚本用）：
+
+```bat
+WallpaperGuard-Setup-1.1.21.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
+```
+
+参数：`--silent`（无界面）、`--dir <路径>`、`--uninstall`、`--no-launch`、`--no-desktop`、`--no-startmenu`、`--no-register`（只解压文件，不写注册表）。路径含空格时**必须自己加引号**。
+
+### 方式 B：复制 dist 目录（xcopy）
+
 1. 取得发布目录 dist（至少包含 WallpaperGuard.exe、WallpaperGuard.dll、WallpaperGuard.Core.dll、.deps.json、.runtimeconfig.json 等文件）。
 2. 把**整个 dist 目录**复制到固定位置，例如 D:\Apps\WallpaperGuard。不要只复制 exe。
 3. 双击 WallpaperGuard.exe。首次运行先弹出“首次运行设置”向导：程序从注册表读出 Steam 安装位置并预填 Steam 根目录、影子目录、备份目录，确认无误点“保存并启动”即可。
@@ -204,6 +226,15 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 ---
 
 ## 10. 卸载
+
+### 用安装包装的
+
+1. 托盘右键 → **退出**。
+2. 「设置 → 应用 → 已安装的应用」里找 WallpaperGuard → 卸载（或运行安装目录里的 `WallpaperGuard-Uninstall.exe`）。
+3. 卸载器只删**程序文件、指向本安装目录的快捷方式、卸载登记项、以及确实指向本安装目录的自启动项**；影子目录、备份目录、`%APPDATA%\WallpaperGuard` 全部保留（卸载窗口里会再提醒一次）。
+4. 卸载器自身正在运行，删不掉：会登记为「重启后自动删除」，也可以手动删。
+
+### 用 dist 目录手动装的
 
 1. 托盘右键 → **退出**。
 2. 把配置里的 AutoStart 改为 false，重启一次让程序删除启动项；或手动删除注册表值 HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WallpaperGuard。

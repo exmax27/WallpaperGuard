@@ -8,6 +8,9 @@ dist/
 # 本地临时区：截图、冒烟配置、探针脚本、自绘实验（体积大且可重建）
 .test-temp/
 
+# 安装包产物（4 MB 二进制，由 tools/Setup/build-installer.ps1 重建）
+installer/
+
 # 代理工具索引缓存（16 MB 生成物，非源码）
 .dsh-super-code/
 

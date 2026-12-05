@@ -1,0 +1,468 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32;
+
+namespace WallpaperGuard.Setup
+{
+    internal static class Installer
+    {
+        /// <summary>默认装到 D:\WallpaperGuard\app（与现有安装位一致）；没有 D: 盘就用用户的 Programs 目录。</summary>
+        public static string DefaultTargetDir
+        {
+            get
+            {
+                return Directory.Exists(@"D:\")
+                    ? @"D:\WallpaperGuard\app"
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        @"Programs\WallpaperGuard");
+            }
+        }
+
+        internal static string StartMenuDir
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "WallpaperGuard");
+            }
+        }
+
+        /// <summary>读内嵌 payload：资源名 payload.&lt;文件名&gt; → 原始字节。</summary>
+        public static List<KeyValuePair<string, byte[]>> ReadPayload()
+        {
+            var list = new List<KeyValuePair<string, byte[]>>();
+            var assembly = Assembly.GetExecutingAssembly();
+
+            foreach (var name in assembly.GetManifestResourceNames())
+            {
+                // 注意顺序：payload.manual 也以 payload. 开头，必须先判等再走通用前缀剥离，
+                // 否则使用说明会被解成没有扩展名的 "manual"。
+                string fileName;
+                if (name == Program.ManualResource)
+                    fileName = Program.ManualFile;
+                else if (name.StartsWith(Program.PayloadPrefix, StringComparison.Ordinal))
+                    fileName = name.Substring(Program.PayloadPrefix.Length);
+                else
+                    continue;
+
+                using (var stream = assembly.GetManifestResourceStream(name))
+                {
+                    if (stream == null)
+                        continue;
+
+                    using (var buffer = new MemoryStream())
+                    {
+                        stream.CopyTo(buffer);
+                        list.Add(new KeyValuePair<string, byte[]>(fileName, buffer.ToArray()));
+                    }
+                }
+            }
+
+            return list;
+        }
+
+        public static string Install(string targetDir, bool desktop, bool startMenu, bool launch, bool register,
+            out string exePath)
+        {
+            var log = new StringBuilder();
+            var target = Path.GetFullPath(targetDir);
+            exePath = Path.Combine(target, Program.AppExe);
+
+            Directory.CreateDirectory(target);
+            log.AppendLine("安装目录：" + target);
+
+            var stopped = StopRunning(target);
+            if (stopped > 0)
+                log.AppendLine("已结束正在运行的实例：" + stopped + " 个");
+
+            var files = ReadPayload();
+            if (files.Count == 0)
+                throw new InvalidOperationException("安装包内没有可安装的文件（payload 资源为空）。");
+
+            // Windows 的 .exe 正在被自己执行时无法覆盖：先把自己拷贝成临时名再写。
+            var self = Assembly.GetExecutingAssembly().Location;
+            foreach (var file in files)
+            {
+                var dest = Path.Combine(target, file.Key);
+                if (string.Equals(Path.GetFullPath(dest), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                File.WriteAllBytes(dest, file.Value);
+                log.AppendLine("  已写入 " + file.Key + "（" + file.Value.Length.ToString("N0") + " 字节）");
+            }
+
+            // 卸载程序 = 本 exe 的一份拷贝，靠 --uninstall 走卸载分支。
+            var uninstallPath = Path.Combine(target, Program.UninstallExe);
+            if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(uninstallPath), StringComparison.OrdinalIgnoreCase)
+                && File.Exists(self))
+            {
+                File.Copy(self, uninstallPath, true);
+                log.AppendLine("  已写入 " + Program.UninstallExe);
+            }
+
+            if (startMenu)
+            {
+                Shortcut.Create(Path.Combine(StartMenuDir, "WallpaperGuard.lnk"), exePath, target, exePath);
+                log.AppendLine("  已创建开始菜单快捷方式");
+            }
+
+            if (desktop)
+            {
+                var desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                Shortcut.Create(Path.Combine(desktopDir, "WallpaperGuard.lnk"), exePath, target, exePath);
+                log.AppendLine("  已创建桌面快捷方式");
+            }
+
+            if (register)
+            {
+                WriteUninstallEntry(target);
+                log.AppendLine("  已在「应用和功能」登记（当前用户）");
+            }
+            else
+            {
+                log.AppendLine("  跳过「应用和功能」登记（--no-register）");
+            }
+
+            if (launch && File.Exists(exePath))
+            {
+                Process.Start(new ProcessStartInfo(exePath) { WorkingDirectory = target, UseShellExecute = true });
+                log.AppendLine("已启动 WallpaperGuard（首次运行会弹路径引导）。");
+            }
+
+            return log.ToString();
+        }
+
+        public static string Uninstall(string targetDir)
+        {
+            var log = new StringBuilder();
+            var target = Path.GetFullPath(targetDir);
+
+            var stopped = StopRunning(target);
+            if (stopped > 0)
+                log.AppendLine("已结束正在运行的实例：" + stopped + " 个");
+
+            DeleteShortcuts(target, log);
+            DeleteUninstallEntry(log);
+
+            if (!Directory.Exists(target))
+            {
+                log.AppendLine("安装目录已不存在，无需删除。");
+                return log.ToString();
+            }
+
+            // 先去掉开机自启动，否则删完文件下次开机还会尝试拉起。
+            TryRemoveAutoStart(target, log);
+
+            var self = Assembly.GetExecutingAssembly().Location;
+            foreach (var file in Directory.EnumerateFiles(target))
+            {
+                var name = Path.GetFileName(file);
+                if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+                {
+                    log.AppendLine("  保留 " + name + "（正在运行，重启后可删）");
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(file);
+                    log.AppendLine("  已删除 " + name);
+                }
+                catch (Exception ex)
+                {
+                    log.AppendLine("  跳过 " + name + "（" + ex.Message + "）");
+                }
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(target))
+            {
+                try
+                {
+                    Directory.Delete(dir, true);
+                    log.AppendLine("  已删除目录 " + Path.GetFileName(dir));
+                }
+                catch (Exception ex)
+                {
+                    log.AppendLine("  跳过目录 " + Path.GetFileName(dir) + "（" + ex.Message + "）");
+                }
+            }
+
+            // 正在运行的 exe 删不掉：登记成"下次重启时删除"，别把一个 4 MB 的卸载程序永远留在盘上。
+            var selfPath = Assembly.GetExecutingAssembly().Location;
+            if (File.Exists(selfPath) && MoveFileEx(selfPath, null, MoveFileDelayUntilReboot))
+                log.AppendLine("  卸载程序本身会在下次重启后自动删除");
+            else
+                log.AppendLine("  卸载程序本身仍在：" + selfPath + "（可手动删除）");
+
+            log.AppendLine();
+            log.AppendLine("程序文件已移除。以下内容保留未动，请自行确认后再处理：");
+            log.AppendLine("  · 上一步里跳过的文件（通常正被占用）");
+            log.AppendLine("  · 配置与日志：%APPDATA%\\WallpaperGuard");
+            log.AppendLine("  · 影子目录、备份目录（可能在别的盘，里面是你的壁纸副本）");
+            return log.ToString();
+        }
+
+        /// <summary>只在自启动项确实指向本安装目录时才删；指向别处的同名项留给它自己。</summary>
+        private static void TryRemoveAutoStart(string target, StringBuilder log)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (key == null)
+                        return;
+
+                    var command = key.GetValue("WallpaperGuard") as string;
+                    if (command == null)
+                        return;
+
+                    if (command.IndexOf(target, StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        log.AppendLine("  跳开机自启动清理（该项指向别处：" + command + "）");
+                        return;
+                    }
+
+                    key.DeleteValue("WallpaperGuard", false);
+                    log.AppendLine("  已移除开机自启动");
+                }
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  跳过自启动清理（" + ex.Message + "）");
+            }
+        }
+
+        /// <summary>只结束时从目标目录启动的实例，避免误杀别处的 WallpaperGuard。</summary>
+        private static int StopRunning(string target)
+        {
+            var count = 0;
+
+            foreach (var process in Process.GetProcessesByName("WallpaperGuard"))
+            {
+                try
+                {
+                    var path = process.MainModule == null ? null : process.MainModule.FileName;
+                    if (path == null || !path.StartsWith(target, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    process.Kill();
+                    process.WaitForExit(8000);
+                    count++;
+                }
+                catch
+                {
+                    // 读不到主模块（权限/已退出）时跳过，交给后面的文件写入报错。
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>只删指向本安装目录的快捷方式——别人手工指向别处的同名 .lnk 不碰。</summary>
+        private static void DeleteShortcuts(string target, StringBuilder log)
+        {
+            var paths = new[]
+            {
+                Path.Combine(StartMenuDir, "WallpaperGuard.lnk"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    "WallpaperGuard.lnk")
+            };
+
+            foreach (var path in paths)
+            {
+                try
+                {
+                    if (!File.Exists(path))
+                        continue;
+
+                    var linked = Shortcut.ReadTarget(path);
+                    if (!string.IsNullOrEmpty(linked) &&
+                        !linked.StartsWith(target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        log.AppendLine("  跳过快捷方式 " + path + "（指向 " + linked + "）");
+                        continue;
+                    }
+
+                    File.Delete(path);
+                    log.AppendLine("  已删除快捷方式 " + path);
+                }
+                catch (Exception ex)
+                {
+                    log.AppendLine("  跳过快捷方式 " + path + "（" + ex.Message + "）");
+                }
+            }
+
+            try
+            {
+                if (Directory.Exists(StartMenuDir) && !Directory.EnumerateFileSystemEntries(StartMenuDir).Any())
+                    Directory.Delete(StartMenuDir);
+            }
+            catch
+            {
+                // 目录删不掉不影响卸载结果。
+            }
+        }
+
+        private static void WriteUninstallEntry(string target)
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(Program.UninstallKey))
+            {
+                if (key == null)
+                    return;
+
+                key.SetValue("DisplayName", "WallpaperGuard");
+                key.SetValue("DisplayVersion", AppVersion);
+                key.SetValue("Publisher", "WallpaperGuard");
+                key.SetValue("InstallLocation", target);
+                key.SetValue("DisplayIcon", Path.Combine(target, Program.AppExe));
+                key.SetValue("UninstallString", "\"" + Path.Combine(target, Program.UninstallExe) + "\" --uninstall");
+                key.SetValue("QuietUninstallString",
+                    "\"" + Path.Combine(target, Program.UninstallExe) + "\" --uninstall --silent");
+                key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                key.SetValue("EstimatedSize", EstimateKilobytes(target), RegistryValueKind.DWord);
+            }
+        }
+
+        private static void DeleteUninstallEntry(StringBuilder log)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(Program.UninstallKey))
+                {
+                    if (key == null)
+                        return;
+                }
+
+                Registry.CurrentUser.DeleteSubKeyTree(Program.UninstallKey, false);
+                log.AppendLine("  已移除「应用和功能」登记");
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  跳过注册表清理（" + ex.Message + "）");
+            }
+        }
+
+        private const int MoveFileDelayUntilReboot = 0x4;
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool MoveFileEx(string existingFileName, string newFileName, int flags);
+
+        private static int EstimateKilobytes(string target)
+        {
+            try
+            {
+                var bytes = Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories)
+                    .Select(f => new FileInfo(f).Length)
+                    .Sum();
+                return (int)Math.Min(int.MaxValue, bytes / 1024);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        public static string AppVersion
+        {
+            get
+            {
+                var version = Assembly.GetExecutingAssembly().GetName().Version;
+                return version == null
+                    ? "1.1.21"
+                    : version.Major + "." + version.Minor + "." + version.Build;
+            }
+        }
+    }
+
+    /// <summary>用 WScript.Shell 建 .lnk，避免为 COM 定义一整套 interop 接口。</summary>
+    internal static class Shortcut
+    {
+        private const BindingFlags Get = BindingFlags.GetProperty;
+        private const BindingFlags Set = BindingFlags.SetProperty;
+        private const BindingFlags Invoke = BindingFlags.InvokeMethod;
+
+        public static void Create(string linkPath, string targetPath, string workingDir, string iconPath)
+        {
+            var type = Type.GetTypeFromProgID("WScript.Shell");
+            if (type == null)
+                throw new InvalidOperationException("系统没有 WScript.Shell，无法创建快捷方式。");
+
+            object shell = null;
+            object link = null;
+            try
+            {
+                shell = Activator.CreateInstance(type);
+                if (shell == null)
+                    throw new InvalidOperationException("无法创建 WScript.Shell 实例。");
+
+                var parent = Path.GetDirectoryName(linkPath);
+                if (!string.IsNullOrEmpty(parent))
+                    Directory.CreateDirectory(parent);
+
+                link = type.InvokeMember("CreateShortcut", Invoke, null, shell, new object[] { linkPath });
+                if (link == null)
+                    throw new InvalidOperationException("无法创建快捷方式对象。");
+
+                var linkType = link.GetType();
+                linkType.InvokeMember("TargetPath", Set, null, link, new object[] { targetPath });
+                linkType.InvokeMember("WorkingDirectory", Set, null, link, new object[] { workingDir });
+                linkType.InvokeMember("IconLocation", Set, null, link, new object[] { iconPath + ",0" });
+                linkType.InvokeMember("Description", Set, null, link, new object[] { "WallpaperGuard 壁纸保护" });
+                linkType.InvokeMember("Save", Invoke, null, link, null);
+
+                _ = linkType.InvokeMember("TargetPath", Get, null, link, null);
+            }
+            finally
+            {
+                if (link != null && Marshal.IsComObject(link))
+                    Marshal.ReleaseComObject(link);
+                if (shell != null && Marshal.IsComObject(shell))
+                    Marshal.ReleaseComObject(shell);
+            }
+        }
+
+        /// <summary>读 .lnk 的 TargetPath；读不到返回 null。</summary>
+        public static string ReadTarget(string linkPath)
+        {
+            var type = Type.GetTypeFromProgID("WScript.Shell");
+            if (type == null)
+                return null;
+
+            object shell = null;
+            object link = null;
+            try
+            {
+                shell = Activator.CreateInstance(type);
+                if (shell == null)
+                    return null;
+
+                link = type.InvokeMember("CreateShortcut", Invoke, null, shell, new object[] { linkPath });
+                if (link == null)
+                    return null;
+
+                return link.GetType().InvokeMember("TargetPath", Get, null, link, null) as string;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (link != null && Marshal.IsComObject(link))
+                    Marshal.ReleaseComObject(link);
+                if (shell != null && Marshal.IsComObject(shell))
+                    Marshal.ReleaseComObject(shell);
+            }
+        }
+    }
+}
