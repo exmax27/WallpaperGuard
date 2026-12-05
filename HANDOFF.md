@@ -1,8 +1,8 @@
-# WallpaperGuard 交接说明（v1.1.17）
+# WallpaperGuard 交接说明（v1.1.18）
 
-日期：2026-12-05 12:20（**v1.1.17 已构建、自检 468 项 / 0 失败、publish 为 1.1.17.0，12:20 已部署到安装位**。v1.1.17 是 `AUDIT.md` 阶段二的 5 条 Medium 修复：配置不再被误判损坏、命令行写错直接退出、工坊日志单次读取加 8 MB 上限、explorer 与自启动命令行不再裸拼路径；#5/#7 两条 Low 登记为技术债。v1.1.16 的「影子缺失气泡」、v1.1.15 的自愈/便携/多库、v1.1.14 的黑底与托盘见第 1 节与 `VERIFICATION.md` 第 21-24 节）
-工作区：`D:\Work place\DSH\wallpaper`（分支 `master`，工作区干净）
-状态：**`dist` 与安装位 `D:\WallpaperGuard\app` 都是 v1.1.17.0**（dist 12:19 publish / 安装位 12:20 覆盖，533,504 B，dll `83DFDD426DDE8C3A` / Core `58829663F26BF736`，图标 32x32；旧版 1.1.16.0 已整份备份为 `D:\WallpaperGuard\app.bak-v1116`）。安装位**当前正在运行 v1.1.17.0**（托盘常驻，日志 WARN/ERROR 0；PID 每次重启都变，以进程 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准——部署后为 **12624**）。**覆盖安装位需要用户在聊天里说「部署」**（选项卡片不算授权）。
+日期：2026-12-05 18:13（**v1.1.18 已构建、自检 468 项 / 0 失败、publish 为 1.1.18.0，18:13 已部署到安装位**。v1.1.18 是 `PERF.md` 阶段二的高危优化 4 条：空转不写 state.json、日志无变化不开句柄、`UpdateStatus` 不再枚举影子根、影子体检移到对账之后后台跑——功能语义零变化，实测空转 CPU 归零、启动对账关键路径 1852.53 ms → 45.27 ms。**上一版 v1.1.17 已构建、自检 468 项 / 0 失败、publish 为 1.1.17.0，12:20 已部署到安装位**。v1.1.17 是 `AUDIT.md` 阶段二的 5 条 Medium 修复：配置不再被误判损坏、命令行写错直接退出、工坊日志单次读取加 8 MB 上限、explorer 与自启动命令行不再裸拼路径；#5/#7 两条 Low 登记为技术债。v1.1.16 的「影子缺失气泡」、v1.1.15 的自愈/便携/多库、v1.1.14 的黑底与托盘见第 1 节与 `VERIFICATION.md` 第 21-24 节）
+工作区：`D:\Work place\DSH\wallpaper`（分支 `master`，v1.1.18 的 publish/部署记录尚未提交）
+状态：**`dist` 与安装位 `D:\WallpaperGuard\app` 都是 v1.1.18.0**（dist 18:13 publish / 安装位 18:13 覆盖，533,504 B，dll `A9E5494D3037C32B` / Core `04FCEDF86DD3C48D`，图标 32x32；旧版 1.1.17.0 已整份备份为 `D:\WallpaperGuard\app.bak-v1117`，再前的 1.1.16.0 为 `app.bak-v1116`）。安装位**当前正在运行 v1.1.18.0**（托盘常驻，日志 WARN/ERROR 0，60 秒空转 CPU 增量 0 秒、state.json 零写入；PID 每次重启都变，以进程 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准——部署后为 **35076**）。**覆盖安装位需要用户在聊天里说「部署」**（选项卡片不算授权）。
 
 > 本文件是**当前状态快照 + 历史部署记录**。接手规矩以 `AGENTS.md` 为准、实时进度以 `PROGRESS.md` 为准；本文件回答"这东西现在是什么样、以前怎么演进、下次升级怎么走"。
 
@@ -99,6 +99,11 @@
     dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
     dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
 
+- Core / App / SelfTest 三份构建：**0 警告、0 错误**（v1.1.18 实测，2026-12-05 18:12 逐个 build）。
+- 自检 `--phase all`：**468 项、失败 0 项、退出码 0**（v1.1.18 实测，与 v1.1.17 同基线——4 条高危都是等价改造，未新增断言）。
+- **部署（2026-12-05 18:13，用户 m01104 授权，脚本 `.test-temp/deploy-v1118.ps1` → `.test-temp/deploy-v1118.log`）**：停 **PID 12624** → 1.1.17.0 整份备份为 `app.bak-v1117`（7 文件，版本 1.1.17.0）→ 覆盖 7 文件 → `FILEVERSION=1.1.18.0`、`PRODUCTVERSION=1.1.18+01bce51e5e07e136…`、dll `A9E5494D3037C32B` / Core `04FCEDF86DD3C48D`（与 dist 逐位相同）、图标 32x32 → 以 `--minimized` 重启 **PID 35076**；当日日志 22 行、`WARNERR_ALL=0`，配置哈希前后同为 `22B4BDD7D5E0996B`。
+- **部署后空转实测（60 秒，脚本 `.test-temp/probe-v1118.ps1`）**：CPU 增量 **0 秒**（优化前 0.0469 秒/60 秒）、`state.json` mtime **未变化**（优化前每 ~2.0 秒重写）、句柄 327→**320**、工作集 **87.2 MB** / 私有 **43 MB**。
+- **v1.1.18 未跑 UI 截图**：只改 Core 三个文件的 IO 路径，没动布局或文案，96/144 两档不需要重截。
 - Core / App / SelfTest 三份构建：**0 警告、0 错误**（v1.1.17 实测，三个 csproj 逐个 build；编译前曾误把 `cd "/d/Work place/..."` 写进命令导致一次 `APP_EXIT=1`，重跑无 cd 后通过——路径要用 `D:/...` 或直接以仓库为 cwd）。
 - 自检 `--phase all`：**468 项、失败 0 项、退出码 0**（v1.1.17 实测，日志 `.test-temp/selftest-468.log` / 复跑 `.test-temp/selftest-final.log`，grep '  OK' 计数 468、末行「检查 468 项，失败 0 项。」；基线 v1.1.16 421、v1.1.15 415）。
 - publish（2026-12-05 12:19，v1.1.17，脚本 `.test-temp/publish-v1117.ps1` → `.test-temp/publish-v1117.log`）：`PUBLISH_EXIT=0`，`dist\WallpaperGuard.exe` **533,504 B**、FileVersion **1.1.17.0**、ProductVersion `1.1.17+cddfbdfc46cc862d…`，`ExtractAssociatedIcon` **32x32**；`WallpaperGuard.dll` SHA256 前 16 位 **`83DFDD426DDE8C3A`**、`WallpaperGuard.Core.dll` **`58829663F26BF736`**。
