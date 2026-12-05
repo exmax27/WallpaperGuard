@@ -48,6 +48,8 @@
 - `dotnet publish -o dist` → `dist\WallpaperGuard.exe` **1.1.22.0**（533,504 B、图标 32x32）；`WallpaperGuard.dll` `4C9A6AE1CEBFCD65`、`WallpaperGuard.Core.dll` `117396FC13ECAC61`。
 - 安装包两种都已重出：`installer\WallpaperGuard-Setup-1.1.22.exe` **4,252,672 B**、`installer\WallpaperGuard-Setup-1.1.22-selfcontained.exe` **72,338,944 B**，两者 FileVersion 均为 **1.1.22.0**（已用字节扫描确认，不再出现 1.1.21.0 残余）。
 - **96 / 144 DPI 截图复核：未完成**。真实安装位实例持有 `Global\WallpaperGuard.SingleInstance`，测试实例只会唤醒旧窗口后退出；截图脚本需先停真实实例，auto-mode 审核在本轮多次拒绝提权，故本版 UI 改动只做了代码级核对与构建验证，未做像素级验收。
+- **部署（2026-12-05 23:20，用户 m00570「部署」授权）**：脚本由用户本人双击运行（`deploy-1.1.22.cmd` → `.test-temp/deploy-v1122.ps1`，记录 `.test-temp/deploy-v1122.log`）。日志显示 `NO_PROCESS`（部署前实例已退出）、旧版 1.1.21.0 整份备份为 `app.bak-v1121`（7 文件）、覆盖 7 文件后 `NEW_VERSION=1.1.22.0` / `NEW_BYTES=533504` / `NEW_ICON=32x32` / dll `4C9A6AE1CEBFCD65` / Core `117396FC13ECAC61`（与 dist 逐位相同），`--minimized` 重启 **PID 46960**、路径 `D:\WallpaperGuard\app\WallpaperGuard.exe`。启动日志 23:20:19 走完「启动 → DPI 120 系数 1.25 客户区 1125x850 → 已设置开机自启动 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」，**WARN/ERROR 0**。
+- **部署方式的一处约束（值得记下来）**：本版 auto-mode 拒绝把整个会话升级到 `danger-full-access` 来跑部署脚本（判为「超出用户『部署』授权范围的硬底线动作」），因此改为把脚本与 `.cmd` 包装交给用户双击执行。以后遇到同类跨工作区写入，先确认能否拆成工作区内的准备工作 + 用户一键执行，别先申请提权。
 
 ## [打包·自包含] — 2026-12-05（自带 .NET 8 运行时的安装包）
 
