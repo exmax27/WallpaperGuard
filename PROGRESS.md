@@ -25,10 +25,10 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.16**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**） |
+| 版本 | **v1.1.17**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、**未 publish、未部署**）；安装位仍是 v1.1.16.0 |
 | exe | `dist\WallpaperGuard.exe` = **v1.1.16.0**（533,504 B，2026-12-04 21:15 publish；ProductVersion `1.1.16+547447fde8d59c9e…`） |
 | 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`EBFAFE337EC7A92C`**、`WallpaperGuard.Core.dll` **`5AD509415220924E`**（v1.1.16 产物）；v1.1.15 为 `B512C0C66D123052` / `4A3DDA769E83E92C` |
-| 提交 | v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
+| 提交 | **v1.1.17 审计修复：`4b65bc4`(#1) → `563aa98`(#4) → `03a595a`(#6) → `1520f37`(#2/#3) → `5acb16a`(断言+版本) → `3293a46`(文档)**；v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
 | **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.16.0**，2026-12-04 21:22 部署，部署后 PID **38288**；旧版 1.1.15.0 整份备份为 `app.bak-v1115`，再前的 1.1.14.0 为 `app.bak-v1114`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
@@ -36,10 +36,13 @@
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
 | 日志 | `%APPDATA%\WallpaperGuard\logs\guard-yyyyMMdd.log` |
 
-## 3. 门禁现状（最近一次实测，2026-12-04 v1.1.16 发布轮）
+## 3. 门禁现状（最近一次实测，2026-12-05 v1.1.17 审计修复轮）
 
 | 门禁 | 结果 |
 |---|---|
+| 构建（Core + App + SelfTest，v1.1.17） | **0 警告 0 错误**（2026-12-05 实测，三个 csproj 逐个 build） |
+| 自检 `--phase all`（v1.1.17） | **468 项 / 失败 0 / 退出码 0**（v1.1.16 为 421 项：`RunP14` 29 项 #2/#3/#6、`RunP0` 8 项 #1、`RunP3` 9 项 #4、`RunP1` 1 项；日志 `.test-temp/selftest-468.log`） |
+| 发布 / 部署（v1.1.17） | **未做**：本轮只改 Core/App 逻辑与断言，`dist` 与安装位仍是 1.1.16.0 |
 | 构建（Core + App + SelfTest，v1.1.16） | 0 警告 0 错误（2026-12-04 21:14 实测，App 与 SelfTest 两个 csproj 各一行「0 个警告 / 0 个错误」，日志 `.test-temp/build-116-app.log` / `.test-temp/build-116-test.log`） |
 | 自检 `--phase all`（v1.1.16） | **421 项 / 失败 0 / 退出码 0**（v1.1.15 为 415 项：`RunP4` 尾部 +6 项「影子缺失（TOCTOU 兜底）」子场景——`Failed == 1`、`Backups == 0`、备份目录不出现 999、通知以 `Warning: 影子缺失，无法备份` 开头且含 999、`LastBackupDetail` 是 999 的失败详情、`LastError` 含「影子缺失：999」；日志 `.test-temp/selftest-116.log`，grep '  OK' 计数 421） |
 | 发布（v1.1.16） | **已完成**（2026-12-04 21:15）：`dist\WallpaperGuard.exe` FileVersion **1.1.16.0**、533,504 B、`ExtractAssociatedIcon` 32x32；dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`（校验脚本 `.test-temp/verify-116.ps1` → `.test-temp/verify-116.log`） |
@@ -230,5 +233,5 @@
 1. 有无残留 `WallpaperGuard.exe`？（占用互斥量与 dist 文件，会让新进程“退出码 0 但没日志”、publish 报 MSB3027）
 2. 命令是否带了 `sandbox_permissions:"danger-full-access"`？（workspace-write 下 Bash 起不来）
 3. 是否要动 `D:\WallpaperGuard\app`？—— 必须先有用户在聊天里的明确授权。
-3.1 v1.1.17 的 5 条修复已在本机编译并跑过门禁（三个 csproj 0 警告 0 错误、`SelfTest --phase all` 468 项 / 0 失败 / 退出码 0），但**还没提交、没 publish、没部署**：提交前先按 `AUDIT.md` 阶段二规则决定“5 条各自一个 commit”还是合并（改动在 `Program.cs`/`GuardEngine.cs`/`PathUtil.cs`/自检 `Program.cs` 里跨条目交织，逐条拆要靠 `git add -p`）。
+3.1 v1.1.17 的 5 条修复已编译、已过门禁（三个 csproj 0 警告 0 错误、`SelfTest --phase all` 468 项 / 0 失败 / 退出码 0）、已按阶段二规则提交（`4b65bc4` → `563aa98` → `03a595a` → `1520f37` → `5acb16a` → `3293a46`），但**还没 publish、没部署**：真要发版要先 `dotnet publish ... -o dist` 再拿「部署」授权覆盖 `D:\WallpaperGuard\app`。
 4. 改完是否同步了 `PROGRESS.md`（版本+门禁）与 `CHANGELOG.md`（新条目）？
