@@ -53,6 +53,8 @@ internal static class Program
             RunP12();
         if (phase is "all" or "p13")
             RunP13();
+        if (phase is "all" or "p14")
+            RunP14();
 
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
@@ -207,11 +209,51 @@ internal static class Program
             Equal(1, copy.IgnoreItemIds.Count, "副本列表改动生效");
             Equal(copy.ShadowRoot, PathUtil.Normalize(copy.ShadowRoot), "副本已归一化");
 
+            // 阶段二 #1：单条路径为空/非法只退回该类默认值，不能把整份配置判为“损坏”改名重写
+            //（那样 IgnoreItemIds 等用户设置会一起丢）。
+            var partialPath = Path.Combine(root, "config", "partial.json");
+            var partial = new AppConfig
+            {
+                AppId = 999,
+                SteamPath = root,
+                ShadowRoot = "   ",
+                BackupRoot = Path.Combine(root, "backup-keep")
+            };
+            partial.IgnoreItemIds.Add(4242);
+            partial.SaveAt(partialPath);
+            var repaired = AppConfig.LoadOrCreateAt(partialPath, log);
+            Equal(999u, repaired.AppId, "单条路径非法时保留其余设置");
+            Equal(new AppConfig().ShadowRoot, repaired.ShadowRoot, "空路径退回默认影子目录");
+            Equal(Path.Combine(root, "backup-keep"), repaired.BackupRoot, "合法路径保持原样");
+            Equal(1, repaired.IgnoreItemIds.Count, "忽略清单不丢");
+            using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(partialPath)))
+            {
+                var written = doc.RootElement.GetProperty("ShadowRoot").GetString();
+                Equal(PathUtil.Normalize(new AppConfig().ShadowRoot), written, "修复结果已回写配置文件");
+            }
+            Check(!Directory.GetFiles(Path.GetDirectoryName(partialPath)!, "config.invalid-*.json").Any(),
+                "路径问题不会被当成配置损坏而备份改名");
+
             File.WriteAllText(configPath, "{ 这不是 JSON");
             var recovered = AppConfig.LoadOrCreateAt(configPath, log);
             Equal(431960u, recovered.AppId, "损坏配置回退默认值");
             var badFiles = Directory.GetFiles(Path.GetDirectoryName(configPath)!, "config.invalid-*.json");
             Equal(1, badFiles.Length, "损坏配置已保留");
+
+            // 直接构造 + Normalize 的旧路径仍要拦下空路径（调用方显式要求“必须合法”时用这个）。
+            var blank = new AppConfig { ShadowRoot = "  " };
+            var threw = false;
+            try
+            {
+                blank.Normalize();
+            }
+            catch (ArgumentException ex)
+            {
+                threw = true;
+                Check(ex.Message.Contains(nameof(AppConfig.ShadowRoot)), "Normalize 报出是哪一项非法");
+            }
+
+            Check(threw, "Normalize 对空路径仍然抛异常");
         }
         finally
         {
@@ -229,6 +271,11 @@ internal static class Program
         Equal(@"\\?\UNC\server\share\x", PathUtil.Long(@"\\server\share\x"), "Long UNC 前缀");
         Check(PathUtil.SameVolume(@"D:\a", @"D:\b"), "同一磁盘卷");
         Check(!PathUtil.SameVolume(@"C:\a", @"D:\b"), "不同磁盘卷");
+
+        // 阶段二 #4 的读取上限：缺失文件必须返回空串（FileInfo.Length 会抛），
+        // 否则 state.json / index.json 被删掉时会以 FileNotFoundException 冒进“文件损坏”分支。
+        Equal(string.Empty, PathUtil.ReadAllTextLimited(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".missing")),
+            "缺失文件返回空串而不是抛异常");
 
         var kv = KeyValues.Parse("// 注释\n\"root\" { \"AppId\" \"431960\" \"Items\" { \"111\" { \"timeupdated\" \"123\" } } }");
         Equal("431960", kv.Child("root")?.Child("APPID")?.Value, "KeyValues 大小写不敏感");
@@ -440,6 +487,32 @@ internal static class Program
             Check(truncated.Reset, "文件截断触发重置");
             Equal(1, truncated.Events.Count, "截断后从文件头读取");
             Equal(666u, truncated.Events[0].ItemId, "截断后事件 id");
+
+            // 阶段二 #4：单次读取有上限，不再按剩余长度整块 new（GB 级日志会直接 OOM）。
+            var capLimit = WorkshopLogReader.MaxReadBytes;
+            Equal(8 * 1024 * 1024, capLimit, "单次读取上限为 8 MB");
+            var mixed = string.Join("\n", new[]
+            {
+                "[2026-11-30 22:00:00] [AppID 431960] Detected workshop change : changed cached item 777, new manifest cap",
+                ""
+            });
+            File.WriteAllText(logPath, mixed);
+            var small = reader.ReadFrom(logPath, 0);
+            Check(!reader.LastReadTruncated, "小文件不触发截断标记");
+            Equal(1, small.Events.Count, "小文件照常解析");
+
+            File.WriteAllText(logPath, mixed);
+            File.AppendAllText(logPath, new string('x', capLimit) + "\n");
+            var big = reader.ReadFrom(logPath, 0);
+            Check(reader.LastReadTruncated, "超限文件标记为截断");
+            Equal(1, big.Events.Count, "截断读取仍返回本次完整行");
+
+            // 接着从截断处读：剩下的 8 MB 一个换行都没有，必须跳过，否则下一轮会原地重读同一段。
+            var skipped = reader.ReadFrom(logPath, big.NextOffset);
+            Check(reader.SkippedOversizeLines > 0, "超出上限且无换行的行被跳过");
+            Equal(0, skipped.Events.Count, "超长单行不产生事件");
+            Check(skipped.NextOffset > big.NextOffset, "跳过后偏移前进（不会卡死在同一位置）");
+            Check(!skipped.Reset, "跳过是顺序读取，不是文件被截断");
         }
         finally
         {
@@ -1490,6 +1563,69 @@ private static void RunP9()
         {
             Messages.Add($"{level}: {title}: {message}");
         }
+    }
+
+    /// <summary>阶段二 #2/#3：命令行解析只做纯计算，直接用 args 数组断言。</summary>
+    private static void RunP14()
+    {
+        Section("P14 命令行参数（阶段二 #2/#3）");
+
+        const string sample = "路径带空格 config.json";
+        var options = WallpaperGuard.App.CommandLineOptions.Parse(
+            new[] { "--config", sample, "--log-dir", sample + ".logs", "--state", sample + ".state",
+                    "--smoke-ms", "1500", "--dpi-override", "144" },
+            out var errors, out var warnings);
+        Equal(0, errors.Count, "合法参数无错误");
+        Equal(0, warnings.Count, "合法参数无警告");
+        // 显式写 string? 是给编译器看的：这三个属性是 string?，泛型推断成 string 会报可空警告（门禁要 0 警告）。
+        Equal<string?>(PathUtil.Normalize(sample), options.ConfigPath, "--config 已归一化为绝对路径");
+        Equal<string?>(PathUtil.Normalize(sample + ".logs"), options.LogDirectory, "--log-dir 已归一化");
+        Equal<string?>(PathUtil.Normalize(sample + ".state"), options.StatePath, "--state 已归一化");
+        Equal(1500, options.SmokeMilliseconds, "--smoke-ms 生效");
+        Equal(144, options.DpiOverride, "--dpi-override 生效");
+
+        Equal<string?>(Path.Combine(PathUtil.Normalize(sample + ".logs"), "state.json"),
+            WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--log-dir", sample + ".logs" }, out var e2, out _).StatePath,
+            "只给 --log-dir 时 state 落在日志目录");
+        Equal(0, e2.Count, "--log-dir 单独使用无错误");
+
+        // 缺值 / 空串 / 非整数：必须报错，绝不带着默认值继续跑（--smoke-ms 写错会让脚本一直挂着）。
+        foreach (var (args, name) in new (string[], string)[]
+                 {
+                     (new[] { "--config" }, "--config 缺值"),
+                     (new[] { "--log-dir" }, "--log-dir 缺值"),
+                     (new[] { "--state" }, "--state 缺值"),
+                     (new[] { "--data-dir" }, "--data-dir 缺值"),
+                     (new[] { "--smoke-ms" }, "--smoke-ms 缺值"),
+                     (new[] { "--dpi-override" }, "--dpi-override 缺值"),
+                     (new[] { "--config", "   " }, "--config 空串"),
+                     (new[] { "--smoke-ms", "abc" }, "--smoke-ms 非数字"),
+                     (new[] { "--dpi-override", "1.5" }, "--dpi-override 非整数"),
+                     (new[] { "--config", "--minimized" }, "--config 后面跟的是另一个参数"),
+                     (new[] { "--smoke-ms", "--setup" }, "--smoke-ms 后面跟的是另一个参数")
+                 })
+        {
+            WallpaperGuard.App.CommandLineOptions.Parse(args, out var bad, out _);
+            Check(bad.Count > 0, $"参数错误被报告：{name}");
+        }
+
+        // 未知参数只记警告，行为与旧版一致（忽略），避免老脚本因一个新参数启动失败。
+        var unknownOptions = WallpaperGuard.App.CommandLineOptions.Parse(
+            new[] { "--minimised", "--no-wizard" }, out var unknownErrors, out var unknownWarnings);
+        Equal(0, unknownErrors.Count, "未知参数不算错误");
+        Equal(1, unknownWarnings.Count, "未知参数记一条警告");
+        Check(unknownWarnings[0].Contains("--minimised"), "警告里带上原始参数");
+        Check(unknownOptions.NoWizard, "未知参数不影响其余参数解析");
+
+        Equal(0, WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--smoke-ms", "-5" }, out _, out _).SmokeMilliseconds,
+            "负数冒烟时长归零");
+
+        // 路径里的引号会被拿去拼 explorer / 开机启动项，必须剥掉（阶段二 #6）。
+        Equal("\"C:\\a b\"", PathUtil.QuotedArgument("C:\\a b"), "普通路径加引号");
+        Equal("\"C:\\a\"", PathUtil.QuotedArgument("C:\\a\""), "路径里的引号被剥掉");
+        Equal("\"\"", PathUtil.QuotedArgument("  "), "空白路径不至于拼出裸参数");
+        var injected = PathUtil.QuotedArgument("C:\\a\" --evil");
+        Equal(2, injected.Count(c => c == '"'), "注入串里的引号不残留（整串始终只有一对引号）");
     }
 
     private static string NewTemp()

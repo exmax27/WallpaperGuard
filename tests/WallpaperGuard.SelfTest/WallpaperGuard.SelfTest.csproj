@@ -10,5 +10,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\WallpaperGuard.Core\WallpaperGuard.Core.csproj" />
+    <!--
+      命令行解析（阶段二 #2/#3）住在 App 里，而 App 是 WinExe、不能被测试工程引用。
+      这里直接把那个源文件链进来编译：测的是同一份源码，不是副本，也不用把 WinForms 拖进自检。
+      该文件只依赖 WallpaperGuard.Core（AppConfig / PathUtil），不含任何 WinForms 类型。
+    -->
+    <Compile Include="..\..\src\WallpaperGuard.App\CommandLineOptions.cs" Link="Linked\CommandLineOptions.cs" />
   </ItemGroup>
 </Project>
