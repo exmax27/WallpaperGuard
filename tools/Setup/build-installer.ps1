@@ -1,6 +1,13 @@
 ﻿# 生成 WallpaperGuard 单文件安装包（离线可跑：不需要联网还原任何 NuGet 包）
-# 用法：powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1
-param([string]$Version = '1.1.21')
+# 用法：
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
+# -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
+param(
+  [string]$Version = '1.1.21',
+  [switch]$SelfContained,
+  [string]$RuntimeVersion = '8.0.23'
+)
 $ErrorActionPreference = 'Stop'
 
 $setupDir = $PSScriptRoot
@@ -22,11 +29,11 @@ if (-not (Test-Path $csc)) {
 if (-not $csc) { throw '找不到 Roslyn 编译器 csc.dll（需要 .NET SDK）' }
 Write-Host "编译器：$csc"
 
-$refs = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
+$refs = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
 if (-not (Test-Path $refs)) { throw "找不到 .NET Framework 4.8 引用程序集：$refs" }
 
 # 2) 发布主程序（framework-dependent，产物 7 个文件）
-Write-Host '== 1/3 发布主程序到 dist =='
+Write-Host '== 1/4 发布主程序到 dist =='
 Push-Location $root
 try {
   & dotnet publish 'src\WallpaperGuard.App\WallpaperGuard.App.csproj' -c Release -r win-x64 --self-contained false -o dist *> $null
@@ -35,9 +42,138 @@ try {
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-# 3) 写 csc 响应文件：把 dist 与使用说明作为资源嵌进去
-Write-Host '== 2/3 生成 csc.rsp =='
-$exePath = Join-Path $out "WallpaperGuard-Setup-$Version.exe"
+$suffix = ''
+if ($SelfContained) { $suffix = '-selfcontained' }
+$exePath = Join-Path $out "WallpaperGuard-Setup-$Version$suffix.exe"
+$zip = Join-Path $out 'payload.zip'
+
+# 递归拷贝目录，跳过指定文件名模式（自包含负载要把运行时语言子目录一起带上）
+function Copy-TreeFiltered([string]$from, [string]$to, [string[]]$skipPatterns) {
+  foreach ($item in Get-ChildItem $from -Force) {
+    $skip = $false
+    foreach ($pat in $skipPatterns) {
+      if ($item.Name -like $pat) { $skip = $true; break }
+    }
+    if ($skip) { continue }
+    $destPath = Join-Path $to $item.Name
+    if ($item.PSIsContainer) {
+      New-Item -ItemType Directory -Force -Path $destPath | Out-Null
+      Copy-TreeFiltered $item.FullName $destPath $skipPatterns
+    } else {
+      Copy-Item $item.FullName $destPath -Force
+    }
+  }
+}
+
+# ConvertFrom-Json 得到的是 PSCustomObject，转成嵌套 Hashtable 才好合并/回写
+function ConvertTo-Hashtable($obj) {
+  if ($null -eq $obj) { return $null }
+  if ($obj -is [System.Management.Automation.PSCustomObject]) {
+    $table = @{}
+    foreach ($prop in $obj.PSObject.Properties) { $table[$prop.Name] = ConvertTo-Hashtable $prop.Value }
+    return $table
+  }
+  if (($obj -is [System.Collections.IEnumerable]) -and ($obj -isnot [string])) {
+    $list = New-Object 'System.Collections.ArrayList'
+    foreach ($item in $obj) { [void]$list.Add((ConvertTo-Hashtable $item)) }
+    return ,$list
+  }
+  return $obj
+}
+
+function Read-JsonFile([string]$path) {
+  return ConvertTo-Hashtable ((Get-Content $path -Raw -Encoding UTF8) | ConvertFrom-Json)
+}
+
+$resourceLines = New-Object 'System.Collections.Generic.List[string]'
+
+if ($SelfContained) {
+  # 3) 拼扁平自包含负载：主程序 + 共享框架（平铺）+ hostfxr，再生成自洽的 deps/runtimeconfig
+  Write-Host '== 2/4 组装自包含负载 =='
+  $sharedRoot = Join-Path $env:ProgramFiles 'dotnet\shared'
+  $coreDir = Join-Path $sharedRoot ('Microsoft.NETCore.App\' + $RuntimeVersion)
+  $wdeDir  = Join-Path $sharedRoot ('Microsoft.WindowsDesktop.App\' + $RuntimeVersion)
+  $hostDir = Join-Path $env:ProgramFiles ('dotnet\host\fxr\' + $RuntimeVersion)
+  foreach ($need in @($coreDir, $wdeDir, $hostDir)) {
+    if (-not (Test-Path $need)) {
+      throw ("找不到 .NET 运行时文件：$need" + [Environment]::NewLine + '请装好 .NET 8 桌面运行时（或改 -RuntimeVersion）后重试。')
+    }
+  }
+  $hostfxr = Join-Path $hostDir 'hostfxr.dll'
+  if (-not (Test-Path $hostfxr)) { throw "找不到 hostfxr.dll：$hostfxr" }
+
+  $staging = Join-Path $root '.test-temp\sc-payload'
+  if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $staging | Out-Null
+
+  Copy-TreeFiltered $dist $staging @('*.pdb')
+  Copy-TreeFiltered $coreDir $staging @('*.deps.json','*.runtimeconfig.json','.version')
+  Copy-TreeFiltered $wdeDir  $staging @('*.deps.json','*.runtimeconfig.json','.version')
+  Copy-Item $hostfxr (Join-Path $staging 'hostfxr.dll') -Force
+
+  # 3a) 自包含 deps.json：把两份共享框架 deps 的 runtime/native/resources 并到主程序的 target 下
+  $coreDeps = Read-JsonFile (Join-Path $coreDir 'Microsoft.NETCore.App.deps.json')
+  $wdeDeps  = Read-JsonFile (Join-Path $wdeDir  'Microsoft.WindowsDesktop.App.deps.json')
+  $appDeps  = Read-JsonFile (Join-Path $dist 'WallpaperGuard.deps.json')
+  $targetName = $appDeps['runtimeTarget']['name']
+
+  $mergedTarget = @{}
+  foreach ($key in $appDeps['targets'][$targetName].Keys) { $mergedTarget[$key] = $appDeps['targets'][$targetName][$key] }
+  $mergedLibs = @{}
+  foreach ($key in $appDeps['libraries'].Keys) { $mergedLibs[$key] = $appDeps['libraries'][$key] }
+  foreach ($source in @($coreDeps['targets'][$targetName], $wdeDeps['targets'][$targetName])) {
+    foreach ($libName in $source.Keys) {
+      $mergedTarget[$libName] = $source[$libName]
+      $mergedLibs[$libName] = @{ type = 'package'; serviceable = $true; sha512 = ''; path = '' }
+    }
+  }
+
+  $newDeps = @{
+    runtimeTarget       = @{ name = $targetName; signature = '' }
+    compilationOptions  = $appDeps['compilationOptions']
+    targets             = @{ '.NETCoreApp,Version=v8.0' = @{}; $targetName = $mergedTarget }
+    libraries           = $mergedLibs
+  }
+  $depsPath = Join-Path $staging 'WallpaperGuard.deps.json'
+  [System.IO.File]::WriteAllText($depsPath, (ConvertTo-Json $newDeps -Depth 32), (New-Object System.Text.UTF8Encoding($false)))
+
+  # 3b) runtimeconfig.json：includedFrameworks 表示「框架本体已随包带上」，不能再留 framework/frameworks
+  $appConfig = Read-JsonFile (Join-Path $dist 'WallpaperGuard.runtimeconfig.json')
+  $runtimeOptions = @{ tfm = $appConfig['runtimeOptions']['tfm'] }
+  $included = New-Object 'System.Collections.ArrayList'
+  [void]$included.Add(@{ name = 'Microsoft.NETCore.App'; version = $RuntimeVersion })
+  [void]$included.Add(@{ name = 'Microsoft.WindowsDesktop.App'; version = $RuntimeVersion })
+  $runtimeOptions['includedFrameworks'] = $included
+  if ($appConfig['runtimeOptions'].ContainsKey('configProperties')) {
+    $runtimeOptions['configProperties'] = $appConfig['runtimeOptions']['configProperties']
+  }
+  $configPath = Join-Path $staging 'WallpaperGuard.runtimeconfig.json'
+  $newConfig = @{ runtimeOptions = $runtimeOptions }
+  [System.IO.File]::WriteAllText($configPath, (ConvertTo-Json $newConfig -Depth 32), (New-Object System.Text.UTF8Encoding($false)))
+
+  $payloadFiles = (Get-ChildItem $staging -Recurse -File).Count
+  Write-Host ("负载文件：$payloadFiles 个")
+
+  # 4) 压成一个 zip：几百个文件不能各占一条 Win32 资源，否则资源表装不下
+  Write-Host '== 3/4 压缩负载 =='
+  if (Test-Path $zip) { Remove-Item $zip -Force }
+  # 用 ZipFile 而不是 Compress-Archive：后者按通配符入包时更容易带上父目录名，
+  # 而安装器是把条目名当安装相对路径用的，不能有任何前缀。
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+  $zipInfo = Get-Item $zip
+  Write-Host ("压缩包：" + [math]::Round($zipInfo.Length / 1MB, 2) + ' MB')
+  $resourceLines.Add('/resource:"' + $zip + '",payload.bundle')
+} else {
+  Write-Host '== 2/4 收集主程序文件 =='
+  # 主程序产物：跳过 pdb（调试符号没有分发价值，还会让包体积翻倍）
+  foreach ($file in Get-ChildItem $dist -File | Where-Object { $_.Extension -ne '.pdb' } | Sort-Object Name) {
+    $resourceLines.Add('/resource:"' + $file.FullName + '",payload.' + $file.Name)
+  }
+}
+
+# 5) 写 csc 响应文件
+Write-Host '== 4/4 编译安装包 =='
 $rsp = Join-Path $out 'csc.rsp'
 $icon = Join-Path $root 'assets\icon.ico'
 $manifest = Join-Path $setupDir 'app.manifest'
@@ -55,17 +191,14 @@ $lines.Add('/out:"' + $exePath + '"')
 if (Test-Path $icon)     { $lines.Add('/win32icon:"' + $icon + '"') }
 if (Test-Path $manifest) { $lines.Add('/win32manifest:"' + $manifest + '"') }
 
-foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll')) {
+# 压缩程序集两种包都要：Installer.cs 的 zip 读取路径在编译期就存在（框架依赖包只是没有 bundle 资源）。
+foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll')) {
   $lines.Add('/r:"' + (Join-Path $refs $name) + '"')
 }
+foreach ($line in $resourceLines) { $lines.Add($line) }
 
 foreach ($file in Get-ChildItem $setupDir -Filter *.cs | Sort-Object Name) {
   $lines.Add('"' + $file.FullName + '"')
-}
-
-# 主程序产物：跳过 pdb（调试符号没有分发价值，还会让包体积翻倍）
-foreach ($file in Get-ChildItem $dist -File | Where-Object { $_.Extension -ne '.pdb' } | Sort-Object Name) {
-  $lines.Add('/resource:"' + $file.FullName + '",payload.' + $file.Name)
 }
 
 # 使用说明：先复制成 ASCII 文件名，资源名固定 payload.manual（中文资源名在 rsp 里容易被编码搞坏）
@@ -77,8 +210,7 @@ $lines.Add('/resource:"' + $manualCopy + '",payload.manual')
 
 [System.IO.File]::WriteAllLines($rsp, $lines, (New-Object System.Text.UTF8Encoding($false)))
 
-# 4) 编译
-Write-Host '== 3/3 编译安装包 =='
+# 6) 编译
 & dotnet $csc "@$rsp"
 if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
 
@@ -86,6 +218,7 @@ $info = Get-Item $exePath
 Write-Host ''
 Write-Host '----------------------------------------'
 Write-Host ('产物：' + $info.FullName)
+Write-Host ('类型：' + $(if ($SelfContained) { '自包含（内含 .NET ' + $RuntimeVersion + ' 运行时）' } else { '框架依赖（目标机需装 .NET 8 桌面运行时）' }))
 Write-Host ('大小：' + [math]::Round($info.Length / 1MB, 2) + ' MB (' + $info.Length + ' 字节)')
 Write-Host ('版本：' + $info.VersionInfo.FileVersion)
 Write-Host '----------------------------------------'

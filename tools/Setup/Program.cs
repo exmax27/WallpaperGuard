@@ -13,6 +13,9 @@ namespace WallpaperGuard.Setup
         internal const string ManualFile = "使用说明.md";
         internal const string PayloadPrefix = "payload.";
         internal const string ManualResource = "payload.manual";
+
+        /// <summary>自包含包：所有文件（含 .NET 运行时）打成单个 zip 资源，避免几百个资源条目撑爆资源表。</summary>
+        internal const string BundleResource = "payload.bundle";
         internal const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WallpaperGuard";
 
         [STAThread]

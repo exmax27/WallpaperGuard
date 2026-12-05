@@ -64,18 +64,26 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 ### 方式 A：双击安装包（推荐）
 
-`installer\WallpaperGuard-Setup-1.1.21.exe`（约 4 MB，单文件，已内嵌主程序与《使用说明.md》）。
+有两种安装包，按目标机是否已装 .NET 8 桌面运行时二选一：
 
-1. 双击运行。窗口顶部会检测本机的 .NET 8 桌面运行时；**没装会显示橙色警告**（程序本身不捆绑运行时，装完也打不开），点警告文字可复制下载地址。
+| 安装包 | 大小 | 适用 |
+|---|---|---|
+| `installer\WallpaperGuard-Setup-1.1.21-selfcontained.exe` | **约 69 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
+| `installer\WallpaperGuard-Setup-1.1.21.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
+
+两者都是单文件，已内嵌主程序与《使用说明.md》。
+
+1. 双击运行。窗口顶部会显示运行时检测结果：自包含包恒为绿字「本安装包自带 .NET 8 运行时，无需另装，装完即可用。」；框架依赖包在没装时显示橙色警告（装完也打不开），点警告文字可复制下载地址。
 2. 确认安装目录。默认 `D:\WallpaperGuard\app`（没有 D: 盘时退回 `%LOCALAPPDATA%\Programs\WallpaperGuard`），可点「浏览…」换。
 3. 按需勾选「创建桌面快捷方式」「创建开始菜单快捷方式」「安装完成后立即启动」，点「开始安装」。
 4. 装完会在「应用和功能」里出现 WallpaperGuard 条目，卸载走同一条目（见第 10 节）。
 
-安装器**不需要管理员权限**（`asInvoker`，只写当前用户目录与 HKCU）。它只写程序文件、快捷方式和卸载登记，**不碰**影子目录、备份目录和 `%APPDATA%\WallpaperGuard`。
+安装器**不需要管理员权限**（`asInvoker`，只写当前用户目录与 HKCU）。它只写程序文件、快捷方式和卸载登记，**不碰**影子目录、备份目录和 `%APPDATA%\WallpaperGuard`。自包含包会解出约 **465 个文件 / 164 MB**（主程序 + 两个 .NET 运行时，含 13 个语言子目录），属正常现象。
 
 静默安装 / 卸载（给脚本用）：
 
 ```bat
+WallpaperGuard-Setup-1.1.21-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
 WallpaperGuard-Setup-1.1.21.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
 WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 ```

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -32,9 +33,19 @@ namespace WallpaperGuard.Setup
             }
         }
 
-        /// <summary>读内嵌 payload：资源名 payload.&lt;文件名&gt; → 原始字节。</summary>
+        /// <summary>读内嵌 payload。自包含包是一个 zip（payload.bundle），框架依赖包是逐文件资源（payload.&lt;文件名&gt;）。</summary>
         public static List<KeyValuePair<string, byte[]>> ReadPayload()
         {
+            var bundle = TryReadBundle();
+            if (bundle != null)
+            {
+                // 使用说明仍走独立的 payload.manual 资源：中文文件名不进 zip，避免编码差异。
+                var manual = TryReadManual();
+                if (manual != null)
+                    bundle.Insert(0, new KeyValuePair<string, byte[]>(Program.ManualFile, manual));
+                return bundle;
+            }
+
             var list = new List<KeyValuePair<string, byte[]>>();
             var assembly = Assembly.GetExecutingAssembly();
 
@@ -66,6 +77,89 @@ namespace WallpaperGuard.Setup
             return list;
         }
 
+        /// <summary>安装包内是否自带 .NET 运行时（存在 payload.bundle 资源即为自包含版）。</summary>
+        public static bool IsSelfContained
+        {
+            get
+            {
+                foreach (var name in Assembly.GetExecutingAssembly().GetManifestResourceNames())
+                {
+                    if (name == Program.BundleResource)
+                        return true;
+                }
+
+                return false;
+            }
+        }
+
+        private static byte[] TryReadManual()
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            using (var stream = assembly.GetManifestResourceStream(Program.ManualResource))
+            {
+                if (stream == null)
+                    return null;
+
+                using (var buffer = new MemoryStream())
+                {
+                    stream.CopyTo(buffer);
+                    return buffer.ToArray();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 自包含包：payload.bundle 是一个 zip，里面保留了相对路径（含 .NET 运行时的语言子目录）。
+        /// 没有该资源时返回 null，让调用方走逐文件 payload.* 的旧路径。
+        /// </summary>
+        private static List<KeyValuePair<string, byte[]>> TryReadBundle()
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            var found = false;
+            foreach (var name in assembly.GetManifestResourceNames())
+            {
+                if (name == Program.BundleResource)
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+                return null;
+
+            var list = new List<KeyValuePair<string, byte[]>>();
+            using (var stream = assembly.GetManifestResourceStream(Program.BundleResource))
+            {
+                if (stream == null)
+                    return null;
+
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        // 目录条目以 / 结尾，没有内容。
+                        if (entry.FullName.EndsWith("/", StringComparison.Ordinal))
+                            continue;
+                        if (entry.Length == 0 && string.IsNullOrEmpty(entry.Name))
+                            continue;
+
+                        var relative = entry.FullName.Replace('\\', '/');
+                        using (var item = entry.Open())
+                        {
+                            using (var buffer = new MemoryStream())
+                            {
+                                item.CopyTo(buffer);
+                                list.Add(new KeyValuePair<string, byte[]>(relative, buffer.ToArray()));
+                            }
+                        }
+                    }
+                }
+            }
+
+            return list;
+        }
+
         public static string Install(string targetDir, bool desktop, bool startMenu, bool launch, bool register,
             out string exePath)
         {
@@ -86,15 +180,30 @@ namespace WallpaperGuard.Setup
 
             // Windows 的 .exe 正在被自己执行时无法覆盖：先把自己拷贝成临时名再写。
             var self = Assembly.GetExecutingAssembly().Location;
+            long written = 0;
+            var writtenCount = 0;
+            // 自包含包有 250 个文件（含 .NET 运行时），逐条打日志会刷爆窗口；超过 40 个只打汇总。
+            var verbose = files.Count <= 40;
             foreach (var file in files)
             {
                 var dest = Path.Combine(target, file.Key);
                 if (string.Equals(Path.GetFullPath(dest), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
                     continue;
 
+                // 自带运行时会有语言子目录（如 zh-Hans\xxx.resources.dll），先建父目录。
+                var parent = Path.GetDirectoryName(dest);
+                if (!string.IsNullOrEmpty(parent))
+                    Directory.CreateDirectory(parent);
+
                 File.WriteAllBytes(dest, file.Value);
-                log.AppendLine("  已写入 " + file.Key + "（" + file.Value.Length.ToString("N0") + " 字节）");
+                written += file.Value.Length;
+                writtenCount++;
+                if (verbose)
+                    log.AppendLine("  已写入 " + file.Key + "（" + file.Value.Length.ToString("N0") + " 字节）");
             }
+
+            if (!verbose)
+                log.AppendLine("  已写入 " + writtenCount + " 个文件，共 " + (written / 1024.0 / 1024.0).ToString("N1") + " MB");
 
             // 卸载程序 = 本 exe 的一份拷贝，靠 --uninstall 走卸载分支。
             var uninstallPath = Path.Combine(target, Program.UninstallExe);

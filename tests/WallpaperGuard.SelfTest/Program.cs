@@ -289,7 +289,9 @@ internal static class Program
         if (acfPath != null)
         {
             var items = SteamWorkshop.ReadInstalledItems(acfPath);
-            Equal(1085, items.Count, "真实 ACF 项目数");
+            // 期望值不写死：真实库会随用户订阅增长（v1.1.19 时 1085，2026-12-05 已 1090）。
+            // 这里只守下限——解析真出问题会成片掉到几十条，而不是差几条。
+            Check(items.Count >= 1000, $"真实 ACF 项目数（实际 {items.Count}，下限 1000）");
             Check(items.ContainsKey(1116186855), "真实 ACF 包含已知项目");
         }
 
@@ -301,7 +303,7 @@ internal static class Program
         {
             var log = new Logger(Path.Combine(root, "logs"));
             var scanned = SteamWorkshop.ScanItems(431960, @"D:\steam", log);
-            Equal(1085, scanned.Count, "真实内容目录项目数");
+            Check(scanned.Count >= 1000, $"真实内容目录项目数（实际 {scanned.Count}，下限 1000）");
             Check(scanned.All(x => Directory.Exists(x.ContentPath)), "扫描路径均存在");
 
             var itemDir = Path.Combine(root, "999");

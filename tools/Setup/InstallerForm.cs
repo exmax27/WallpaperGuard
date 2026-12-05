@@ -154,6 +154,14 @@ namespace WallpaperGuard.Setup
 
         private void RefreshRuntimeHint()
         {
+            if (Installer.IsSelfContained)
+            {
+                // 自包含包把 .NET 运行时一起装进安装目录，用户不需要另装任何东西。
+                _runtime.Text = "本安装包自带 .NET 8 运行时，无需另装，装完即可用。";
+                _runtime.ForeColor = Color.FromArgb(20, 130, 70);
+                return;
+            }
+
             string version;
             if (RuntimeProbe.HasDesktopRuntime(out version))
             {
@@ -241,7 +249,7 @@ namespace WallpaperGuard.Setup
                 _log.Text = log;
 
                 string version;
-                if (!RuntimeProbe.HasDesktopRuntime(out version))
+                if (!Installer.IsSelfContained && !RuntimeProbe.HasDesktopRuntime(out version))
                 {
                     _log.AppendText(Environment.NewLine +
                         "注意：本机没有 .NET 8 桌面运行时，程序暂时打不开。" + Environment.NewLine +

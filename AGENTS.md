@@ -31,7 +31,7 @@ Windows 托盘小工具，保护 Steam 创意工坊（Wallpaper Engine，**AppID
 
 - 形态：WinForms 托盘常驻 + 可选主界面；单实例；开机自启动（`--minimized`）。
 - 技术栈：C# / .NET 8 / `net8.0-windows` / WinForms；**零第三方 NuGet**（仅 BCL + System.Drawing + Win32 P/Invoke）。
-- 无安装包、无签名，xcopy 部署。
+- 无签名。分发两种形态：①**net48 单文件安装包**（`installer/*.exe`，`tools/Setup/` 编译，见第 3 节）；②xcopy 复制 `dist/`。
 
 ## 2. 结构与引用
 
@@ -46,6 +46,7 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 | `src/WallpaperGuard.App/` | 15 个文件（13 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / SingleInstanceGuard / WinNotifier |
 | `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，520 项断言（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs` 与 `SingleInstanceGuard.cs`，因为 App 是 WinExe 不能被引用；这两个文件都不含 WinForms 类型） |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
+| `tools/Setup/` | **安装包**（net48 WinForms，6 个文件）：Program / Installer / InstallerForm / AssemblyInfo / app.manifest / build-installer.ps1。产物在 `installer/`（已 gitignore，可由脚本重建） |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
 
@@ -67,6 +68,10 @@ dotnet run --project tools/IconPack/IconPack.csproj -c Release -- "D:\Work place
 
 # 发布（若 dist 里的 exe 在跑，先 Stop-Process -Name WallpaperGuard，否则 MSB3027 文件被锁）
 dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
+
+# 安装包（两种；脚本自己 publish，产物落 installer/，单一版本号参数）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1                    # 框架依赖，约 4 MB
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1 -SelfContained    # 自带 .NET 8 运行时，约 69 MB
 ```
 
 冒烟（隔离配置，不碰真实数据）：
@@ -171,6 +176,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。
+6. 动了 `src/` 就要重出安装包（两种都跑一遍）：脚本自己先 `dotnet publish`，产物落 `installer/`（已 gitignore）。自包含包要额外确认 `COREHOST_TRACE` 里 `Executing as a self-contained app` 且 `dotnet..shared` 引用 0 次。
 
 ## 10. 代码风格
 
