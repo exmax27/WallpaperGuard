@@ -8,8 +8,8 @@
 **新增第二个分发形态：安装包自带 .NET 8 运行时，目标机不必先装运行时。主程序版本仍 1.1.21，业务代码零改动，不需要重新部署安装位。**
 
 ### 修改
-- `installer/WallpaperGuard-Setup-1.1.21-selfcontained.exe`（**72,336,896 B** = 68.99 MB，FileVersion 1.1.21.0，图标 32x32）—— 双击即装即用。
-- 原框架依赖包 `installer/WallpaperGuard-Setup-1.1.21.exe` 保留，体积 4,235,264 → **4,236,800 B**（多引用两个压缩程序集）。
+- `installer/WallpaperGuard-Setup-1.1.21-selfcontained.exe`（**72,338,432 B** = 68.99 MB，FileVersion 1.1.21.0，图标 32x32）—— 双击即装即用。
+- 原框架依赖包 `installer/WallpaperGuard-Setup-1.1.21.exe` 保留，体积 4,235,264 → **4,238,336 B**（多引用两个压缩程序集，且内嵌的使用说明从 16,362 B 涨到 17,490 B）。
 - `tools/Setup/build-installer.ps1` 整份重写（91 → 224 行）：新增 `-SelfContained` 开关与 `-RuntimeVersion`（默认 8.0.23），四阶段「发布 / 组装 / 压缩 / 编译」。
 - `tools/Setup/Installer.cs`：`ReadPayload()` 改为优先读单个 zip 资源 `payload.bundle`（`TryReadBundle` + `TryReadManual`），无 bundle 时回退旧的逐文件 `payload.*`；新增 `IsSelfContained`；写入循环按数量分流打日志（≤40 条逐条，否则汇总）。
 - `tools/Setup/InstallerForm.cs`：`RefreshRuntimeHint()` 在自包含包下显示绿字「本安装包自带 .NET 8 运行时，无需另装，装完即可用。」；`DoInstall()` 的缺失提示加 `!Installer.IsSelfContained` 前置条件。
@@ -33,7 +33,7 @@
 - **`.ps1` 仍是 UTF-8 with BOM + CRLF**：node 写盘时必须前置 `\uFEFF`，否则 PowerShell 5.1 按 GBK 解析中文报语法错。
 
 ### 门禁
-- `build-installer.ps1 -SelfContained` 退出码 0：负载 **464 个文件**、zip **68.58 MB**、产物 **72,336,896 B / FileVersion 1.1.21.0**；不传 `-SelfContained` 时框架依赖包仍 **4,236,800 B**，旧路径无回归。
+- `build-installer.ps1 -SelfContained` 退出码 0：负载 **464 个文件**、zip **68.58 MB**、产物 **72,338,432 B / FileVersion 1.1.21.0**；不传 `-SelfContained` 时框架依赖包 **4,238,336 B**，旧路径无回归（静默解出 7 个文件）。
 - 静默安装自包含包（`--silent --no-register --no-desktop --no-startmenu --no-launch --dir .test-temp\scfinal\app`）：`已写入 465 个文件，共 163.8 MB`，盘上 466 文件（多一个卸载器）。
 - **运行时自洽性铁证**（`COREHOST_TRACE=1 COREHOST_TRACEFILE=../trace.txt ./WallpaperGuard.exe --minimized`）：`Executing as a self-contained app` 出现 1 次、`Loading deps file… as framework dependent=0`、`Checking if CoreCLR path exists=[…\.test-temp\scfinal\app\coreclr.dll]`（解析到安装目录而非本机共享框架）、**`dotnet..shared` 引用数 = 0**、退出码 0。
 - 自包含版静默卸载：删掉全部文件与 13 个语言子目录（ko/pl/pt-BR/ru/tr/zh-Hans/zh-Hant…），只留卸载器自身，退出码 0。
