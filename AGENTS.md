@@ -22,7 +22,7 @@
 ```bash
 cd "D:\Work place\DSH\wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release   # 期望 0 警告 0 错误
-dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 421 项 / 0 失败 / 退出码 0
+dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 468 项 / 0 失败 / 退出码 0
 ```
 
 ## 1. 项目是什么
@@ -44,7 +44,7 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 |---|---|
 | `src/WallpaperGuard.Core/` | 17 个文件（16 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / BackupCleaner / DiskSpace / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout / SetupProbe |
 | `src/WallpaperGuard.App/` | 14 个文件（12 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / WinNotifier |
-| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，421 项断言 |
+| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，468 项断言（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs`，因为 App 是 WinExe 不能被引用） |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
@@ -60,7 +60,7 @@ dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Rel
 
 # 自检（门禁）
 dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all
-# 单阶段：--phase p0|p1|p2|p3|p4|p5|p8|p9|p10|p11|p12|p13    真实库只读扫描：--real "D:\steam"
+# 单阶段：--phase p0|p1|p2|p3|p4|p5|p8|p9|p10|p11|p12|p13|p14    真实库只读扫描：--real "D:\steam"
 
 # 图标（只在换了 assets/*-src.png 或托盘配色后需要）
 dotnet run --project tools/IconPack/IconPack.csproj -c Release -- "D:\Work place\DSH\wallpaper"
@@ -167,7 +167,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 421 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(157，含 `Clone` 深拷贝 4 项 + 数据目录切换/复位 5 项) / `RunP1`(223) / `RunP2`(271) / `RunP3`(387) / `RunP4`(450，含备份容量 7 项 + v1.1.16 的「影子缺失」子场景 6 项) / `RunP4Events`(604) / `RunP5`(681) / `RunP10`(728，暂停监控) / `RunP8`(819，含容量与清理文案) / `RunP9`(906) / `RunP11`(965，首次运行引导探测 + 路径设置文案 + 自愈判定与多库摘要) / `RunP12`(1154，磁盘余量 + 影子体检) / `RunP13`(1270，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1418))）；
+2. `SelfTest --phase all` → 468 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(157，含 `Clone` 深拷贝 4 项 + 数据目录切换/复位 5 项) / `RunP1`(223) / `RunP2`(271) / `RunP3`(387) / `RunP4`(450，含备份容量 7 项 + v1.1.16 的「影子缺失」子场景 6 项) / `RunP4Events`(604) / `RunP5`(681) / `RunP10`(728，暂停监控) / `RunP8`(819，含容量与清理文案) / `RunP9`(906) / `RunP11`(965，首次运行引导探测 + 路径设置文案 + 自愈判定与多库摘要) / `RunP12`(1154，磁盘余量 + 影子体检) / `RunP14`(1564，命令行解析：归一化 / 缺值 / 空串 / 非整数 / 值本身是参数 / 未知参数只警告 / `QuotedArgument` 剥引号) / `RunP13`(1270，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1418))）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。
