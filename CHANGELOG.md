@@ -3,6 +3,34 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.17] — 2026-12-05
+
+**审计阶段二：修掉 5 条 Medium（配置被误判损坏、命令行静默出错、日志整块读入、命令行引号注入）**
+
+### 修改
+- `src/WallpaperGuard.Core/AppConfig.cs`（#1）：`Normalize()`(116) 改为先调 `NormalizePaths()`(130)，有问题才抛（保留“显式要求合法”的旧语义）；`Clone()`(157) 与 `Program.RunRepairIfNeeded`/`SeedConfig`、`SetupWizardForm.OnSave` 也都改成 `NormalizePaths()`——副本只用来编路径，不该因为原配置里有一条坏路径就抛；新增 `NormalizePaths()`(130) 与 `NormalizeOne(...)`(141)——单条路径为空/非法**只退回该项默认值**并记录问题。`LoadOrCreateAt`(61) 的 try 块(75-96) 改用 `NormalizePaths()`：有问题则 `log.Error` + 回写配置，**不再把整份配置判为“无法解析”而改名 `config.invalid-*.json` 重写**；顺带 `PathUtil.ReadAllTextLimited(configPath, 4 MB)`(77) 防超大配置文件。
+- `src/WallpaperGuard.App/CommandLineOptions.cs`（#2/#3）：新增 `Parse(args, out errors, out warnings)`(38)，每个取值参数走 `ReadPath`(130) / `ReadInt`(157)——缺值、空串、路径非法、不是整数都记进 `errors` 并让该项退回默认值；`--config/--log-dir/--state/--data-dir` 统一过 `PathUtil.Normalize`（相对路径变绝对）。未知参数进 `warnings`（`unknown.Add`(94)），**行为与旧版一致：只忽略不报错**。
+- `src/WallpaperGuard.App/Program.cs`：`Parse` 后若 `errors.Count > 0` 直接弹「命令行参数有误，程序未启动」+ 参数速查表并 `return`(28-46)，不再带着默认值继续跑；警告逐条写 WARN 日志(56-57)。
+- `src/WallpaperGuard.Core/WorkshopLog.cs`（#4）：新增 `MaxReadBytes = 8 MB`(86)、`LastReadTruncated`(89)、`SkippedOversizeLines`(92)；`ReadFrom`(94) 不再按剩余长度整块 `new byte[length - offset]`，改为 `limit = Math.Min(available, MaxReadBytes)`(115)；整块无换行的超长行跳过并计数(135-140)，否则会在同一偏移无限重读。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`PollOnceAsync`(436) 读到截断时补读一次(467-475)，并把本轮跳过的超长行数写成 WARN(478-480)；ctor 用 `NormalizePaths()`(149) 代替会抛的 `Normalize()`，直接 `new GuardEngine` 也不会因空路径炸在启动链上；`StateStore.Load` 改 `ReadAllTextLimited(4 MB)`(65)。
+- `src/WallpaperGuard.Core/PathUtil.cs`（#6 的实现点）：新增 `QuotedArgument(string?)`(46)（剥双引号/换行、去尾部反斜杠，始终返回一对引号）与 `ReadAllTextLimited(path, maxBytes)`(58)（**文件不存在返回空串**——用 `FileInfo.Length` 判长度会抛 `FileNotFoundException`，从而把“文件被删”误判成“文件损坏”改名备份）。`src/WallpaperGuard.App/ShellLauncher.cs`(14/30-31)、`src/WallpaperGuard.App/TrayContext.cs`(238/257)、`src/WallpaperGuard.App/StartupManager.cs`(67) 全部改用它拼 explorer 参数与 HKCU Run 命令行。
+- 同类点一起收：`src/WallpaperGuard.Core/SteamWorkshop.cs` 的 `libraryfolders.vdf`(21)、`appworkshop_*.acf`(75)、`project.json`(111) 都改成 `ReadAllTextLimited`；`src/WallpaperGuard.Core/ShadowStore.cs`(469) 的 `index.json` 同改。
+- 测试：`tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj` 以 `<Compile Include>`(18) 链接 App 的 `CommandLineOptions.cs`（App 是 WinExe、不能被引用；该文件只依赖 Core）；`Program.cs` 新增 `RunP14`(#2/#3/#6 共 29 项)、`RunP0`(#1 共 8 项)、`RunP3`(#4 共 9 项)、`RunP1`(`ReadAllTextLimited` 缺失文件 1 项)。`README.md` 第 14 节与 `AGENTS.md` 第 3 节同步写明“非法参数直接退出、未知参数只记 WARN”。
+- 版本 `1.1.16` → `1.1.17`（`src/WallpaperGuard.App/WallpaperGuard.App.csproj`）。
+
+### 为什么
+- **#1 是数据丢失，不是报错**：`LoadOrCreateAt` 原本把 `config.Normalize()` 放在同一个 try 里，路径写空 → `ArgumentException` → 被当成“JSON 坏了” → 原文件改名、用硬编码 `D:\steam` 默认值重写。用户手写的 `IgnoreItemIds`、`AppId`、`BackupRoot` 全丢，且只有一条 ERROR 日志。**一条路径写错不该让整份配置作废。**
+- **#3 的后果是“看起来启动成功”**：`--smoke-ms abc` 让 `when` 守卫失败、整条 case 跳过，冒烟模式根本没开，程序常驻 —— 自动化脚本永远等不到退出。所以修法是“明确给了却不可用 = 报错退出”，而“不认识”仍是忽略（老脚本不该因为新版本多一个参数而崩）。
+- **#4 是可直接复现的 OOM**：`workshop_log.txt` 被 Steam 重写、偏移归零时会按文件长度一次性 `new byte[]`；GB 级日志在 64 位进程里就是一次 1 GB 的 LOH 分配。上限取 8 MB（正常日志只有几 MB），超出部分下一轮继续读，超长单行跳过并留 WARN 证据。
+- **#6 是命令行注入**：路径来自 `config.json`（用户可编辑），含一个 `"` 就能给 `explorer.exe` 追加参数；HKCU Run 同理会变成另一个命令行。统一走 `QuotedArgument` 后整串始终只有一对引号。
+- **#2 是“同一件事两种写法”**：`--config` 不归一化、而 `ShouldRunSetup` 用 `Path.GetFullPath` 比对，同一个目录能出现两种字符串，进而影响“是否弹首次引导”的判断。
+- 范围克制：只修这 5 条 Medium 与它们的同类点，不动 UI、不重构、不改行为契约；#5（影子索引损坏后 `Build` 可能删掉唯一副本）与 #7（命名事件/mutex）留在 `PROGRESS.md` 技术债。
+
+### 门禁
+- 构建 Core + App + SelfTest：**0 警告 0 错误**（命令见 `AGENTS.md` 第 3 节）。
+- `SelfTest --phase all`：**实测 468 项、失败 0 项、退出码 0**（基线 421 + 新增 47：`RunP14` 29 / `RunP0` 8 / `RunP3` 9 / `RunP1` 1；`--phase p14` 可单跑这一组）。
+- 未 publish、未部署：本轮只改 Core/App 逻辑与断言，`dist` 与安装位仍是 1.1.16.0，等下次授权再发。
+
 ## [1.1.16] — 2026-12-04
 
 **补上唯一一处「备份失败却不吭声」的分支：影子缺失现在也弹气泡**

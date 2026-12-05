@@ -1,9 +1,11 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-04 21:26（**v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
+> 最后更新：2026-12-05 11:50（**v1.1.17 审计修复已改完、未提交未发布**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
+
+**v1.1.17（审计阶段二修复）已改完代码、未构建未提交（2026-12-05）**：按 `AUDIT.md` 阶段二只修 5 条 Medium，每条独立可提交。①**#1 配置被误判损坏**——`AppConfig.LoadOrCreateAt`(61) 原本把 `config.Normalize()` 放在同一个 try 里，`ShadowRoot` 写成空白就抛 `ArgumentException`，被当成“JSON 坏了”而把整份配置改名 `config.invalid-*.json` 再用硬编码 `D:\steam` 重写，`IgnoreItemIds`/`AppId`/`BackupRoot` 一并丢；现在 `NormalizePaths()`(130) 逐项退回默认值 + 记 ERROR + 回写，`Normalize()`(116) 保留“显式调用才抛”的旧语义。②**#2/#3 命令行**——`CommandLineOptions.Parse(args, out errors, out warnings)`(38) 把缺值、空串、非法路径、非整数记成错误，`Program` 直接弹「命令行参数有误，程序未启动」并退出（`--smoke-ms abc` 以前会静默跳过整条 case，冒烟不开、脚本永远等不到退出）；未知参数仍只记 WARN。③**#4 日志整块读入**——`WorkshopLogReader.ReadFrom`(94) 不再 `new byte[length - offset]`，单次上限 `MaxReadBytes`=8 MB(86)，超出下一轮续读，无换行的超长行跳过并计数（`GuardEngine` 补一次读 + WARN）。④**#6 命令行引号注入**——`PathUtil.QuotedArgument`(46) 统一给 `ShellLauncher`/`TrayContext`/`StartupManager` 拼 explorer 参数与 HKCU Run。同类点（`index.json`、`libraryfolders.vdf`、`appworkshop_*.acf`、`project.json`、`state.json`）一并换成 `ReadAllTextLimited`。**测试**：SelfTest 以 `<Compile Include>` 链接 App 的 `CommandLineOptions.cs`，新增 `RunP14`(29 项) + `RunP0`(8 项) + `RunP3`(9 项) + `RunP1`(1 项)，基线 421 → **实测 468 项 / 0 失败**（29 + 8 + 9 + 1）；三个 csproj 构建 0 警告 0 错误。**#5、#7 不修**，登记在下面第 7 节技术债。
 
 **v1.1.16 已提交 `447f31c`、已部署（2026-12-04 21:26）**：**补上唯一一处「备份失败却不吭声」的分支**。`GuardEngine.BackupShadowLocked` 里五条备份结局——成功、目标已存在（完整/不完整）、空间不足、备份失败——本来都会弹气泡，唯独 `BackupOutcome.ShadowMissing`（影子目录在两次检查之间消失，TOCTOU 兜底）只往状态行写「影子缺失：{id}」并 `_log.Warn`，用户不看主界面就完全不知道这张壁纸连最后的影子也没了。现在该分支补一条 `Notify(NotificationLevel.Warning, "影子缺失，无法备份", …)`，文案带上 `DashboardText.BackupTrigger(missing)`（触发事件 + 工坊日志行号），与「壁纸已备份」同一口径。测试侧没有引入 `InternalsVisibleTo`/反射/可测性钩子：在影子根下建一个名为 `000999` 的目录，`ShadowIds()` 用 `uint.TryParse` 解析出 999 而 `ShadowItemPath(999)` 指向不存在的 `999` 目录，于是 `Backup(999, …)` 稳定返回 `ShadowMissing`；`RunP4` 尾部新增 6 项断言。构建 **0 警告 0 错误**，**421 项自检全通过**（v1.1.15 为 415 项），`dist` 已 publish 为 **1.1.16.0**（533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32）。只改通知调用与断言、**未动 UI**，因此没跑 96/144 截图。**21:22 已部署到安装位**（用户 m00359「部署」授权，脚本 `.test-temp/deploy-v1116.ps1`：旧版 1.1.15.0 整份备份为 `app.bak-v1115`（7 文件），覆盖后 `FileVersion=1.1.16.0`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E` 与 dist 逐位相同、图标 32x32，重启 **PID 38288**；日志 WARN/ERROR **0**，真实配置哈希前后同为 `22B4BDD7D5E0996B`）。
 
@@ -214,9 +216,19 @@
 4.2 ~~磁盘空间预警 + 影子健康检查~~（v1.1.11 已完成：跨卷复制前预检 + 琥珀告警条 + 托盘备份盘项；`InspectHealth` 三态体检挂在已保护卡片上。**程序内清理旧备份已在 v1.1.12 完成**，见 `BackupCleaner` + `CleanupForm`）。
 5. 144 DPI 那 1px 蓝线（2026-12-03 排查一轮，未定位，已记录在第 17 节）：下一步只剩「给 `RoundedButton.WndProc` 记消息序列 + 在 `OnPaint` 返回后立即局部 `CopyFromScreen`」，判断叠加发生在 `base.OnPaint` 之后还是 DWM 合成阶段。继续挖的成本已高，优先级最低。
 
-## 8. 交接时的自检清单
+## 8. 技术债（审计阶段二登记的未修项）
+
+来源：`AUDIT.md` 阶段一「用户模块 / 认证与授权 + 输入校验」，7 条里 5 条 Medium 已在 v1.1.17 修掉，剩下两条按阶段二规则 9 登记在此，**不是待办承诺，动手前先评估收益**。
+
+| 编号 | 严重度 | 位置 | 问题 | 为什么不修 | 如果将来要修 |
+|---|---|---|---|---|---|
+| #5 | Low（置信度中） | `src/WallpaperGuard.Core/ShadowStore.cs:469` + `Build`(137-139) | `index.json` 损坏时改名 `.bad-*` 后以空索引继续，而 `Build` 无条件 `Directory.Delete(final, true)` 再 `Move`。索引丢了、磁盘上只剩影子目录时，重建可能把**唯一副本**删掉再建（若源内容已不在） | 触发条件要求“索引损坏 + 内容已消失 + 该作品正好要重建”三者同时成立；改法要动“重建前先实测内容是否还在”的主流程，属于数据安全路径上的行为变更，必须先有独立设计与回归用例，不能顺手改 | 在 `Build` 开头对目标目录做一次“是否已被索引记录/是否有 ACF 依据”的判定，无依据时改为 `BuildOutcome.Blocked` 而不是删除；同步补 `RunP2` 用例 |
+| #7 | Low | `src/WallpaperGuard.App/ShowDashboardSignal.cs:10-21`、`Program.cs:13` | 命名事件 `Local\WallpaperGuard.ShowDashboard` 同会话内任何进程都能 `Set`（最坏是主界面被弹出）；单实例互斥量 `Local\WallpaperGuard.SingleInstance` 可被抢占，导致本体启动不了（DoS） | 影响面只在本机同一用户会话，且攻击者已能在该会话里运行代码；改成带 ACL 的命名对象收益极低 | 如需加固：给 mutex/event 建 `MutexSecurity`（仅当前用户 SID），并把“抢占”与“正常已运行”区分开 |
+
+## 9. 交接时的自检清单
 
 1. 有无残留 `WallpaperGuard.exe`？（占用互斥量与 dist 文件，会让新进程“退出码 0 但没日志”、publish 报 MSB3027）
 2. 命令是否带了 `sandbox_permissions:"danger-full-access"`？（workspace-write 下 Bash 起不来）
 3. 是否要动 `D:\WallpaperGuard\app`？—— 必须先有用户在聊天里的明确授权。
+3.1 v1.1.17 的 5 条修复已在本机编译并跑过门禁（三个 csproj 0 警告 0 错误、`SelfTest --phase all` 468 项 / 0 失败 / 退出码 0），但**还没提交、没 publish、没部署**：提交前先按 `AUDIT.md` 阶段二规则决定“5 条各自一个 commit”还是合并（改动在 `Program.cs`/`GuardEngine.cs`/`PathUtil.cs`/自检 `Program.cs` 里跨条目交织，逐条拆要靠 `git add -p`）。
 4. 改完是否同步了 `PROGRESS.md`（版本+门禁）与 `CHANGELOG.md`（新条目）？

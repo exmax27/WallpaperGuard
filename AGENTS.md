@@ -77,7 +77,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
   --smoke-ms 6000 --minimized --skip-startup
 ```
 
-命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）`--data-dir <path>` `--portable`（v1.1.15，数据目录换成指定目录 / exe 同级 `data`，配置、状态、日志一起搬；见下文“便携”）。
+命令行参数（`CommandLineOptions.cs`）：`--config` `--log-dir` `--state` `--smoke-ms` `--skip-startup` `--minimized` `--dpi-override <int>`（强制按 96/120/144 渲染，用于 DPI 回归；给了 `--log-dir` 未给 `--state` 时，state 落在 logDir\state.json）`--setup`（强制打开首次运行向导）`--no-wizard`（跳过向导）`--data-dir <path>` `--portable`（v1.1.15，数据目录换成指定目录 / exe 同级 `data`，配置、状态、日志一起搬；见下文“便携”）。**v1.1.17 起解析有错误出口**：`CommandLineOptions.Parse(args, out errors, out warnings)`(38) 把缺值 / 空串 / 非法路径 / 非整数记进 errors，`Program.Main`(28-46) 弹「命令行参数有误，程序未启动」+ 参数速查表后直接退出（旧版是静默跳过整条 case，`--smoke-ms abc` 会让脚本永远等不到退出）；不认识的参数只记 WARN。路径参数统一过 `PathUtil.Normalize`。
 
 **首次运行引导（v1.1.9）**：`CommandLineOptions.ShouldRunSetup`(24) 只有同时满足 `ForceSetup` 或（`!NoWizard` && `SmokeMilliseconds == 0` && `DpiOverride == 0` && `ConfigPath == AppConfig.ConfigPath`）才为真——**`.test-temp` 里的脚本都传 `--config` 或 `--dpi-override`，所以永不弹窗**，改触发条件时别破坏这条。命中后 `Program.RunSetupIfNeeded`(122) 在 `LoadOrCreateAt`(41) 之前 `ShowDialog` 弹 `SetupWizardForm`；用户点「稍后再说」且原本没有配置时，仍会把探测结果写成初始配置（否则会落到硬编码的 `D:\steam`）。
 
