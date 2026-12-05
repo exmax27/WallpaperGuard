@@ -3,6 +3,36 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.20] — 2026-12-05
+
+**PERF 中危收口：备份容量增量累加、first-file-wins、清理窗口后台统计、状态刷新脏检查（自检 483 → 502 项）**
+
+### 修改
+- `src/WallpaperGuard.Core/BackupInventory.cs:23`：新增 `AddItem(uint itemId, int itemFiles, long itemBytes)`，在既有快照上累加一张刚备份成功的目录（同时更新最大一张）。
+- `src/WallpaperGuard.Core/GuardEngine.cs:1155`：`RefreshEnvironment(bool includeHealth = true, uint? addedBackupId = null)` 新增可选参数；备份成功分支 `:782` 传 `addedBackupId: id`，只 `MeasureTree` 这一张，不再整份 `BackupInventory.Scan`；对账尾 `:682` 与清理后 `:407` 仍整份 Scan 纠正误差。
+- `src/WallpaperGuard.Core/ShadowStore.cs:440`：新增 `public static bool HasAnyFile(string path, CancellationToken ct = default)`，复用既有 `EnumerateFilesSafe` 迭代器，找到第一个文件就返回。
+- `src/WallpaperGuard.Core/GuardEngine.cs:628`：`_shadows.MeasureDirectory(existingDest).Files > 0` 改成 `ShadowStore.HasAnyFile(existingDest)`。
+- `src/WallpaperGuard.Core/Logger.cs`：`public sealed class Logger : IDisposable`（`Dispose()` 内没有句柄可释放），类型注释写明本轮「常驻写句柄」的实测结论。**写入路径保持逐行 `File.AppendAllText` 不变。**
+- `src/WallpaperGuard.App/Program.cs`：三处 `new Logger(...)`（`:37` 参数错误、`:56` 正常启动、`:125` 启动失败兜底）改 `using var`。
+- `src/WallpaperGuard.App/CleanupForm.cs:236`：`LoadItems()` → `async Task LoadItemsAsync()`，统计走 `await Task.Run(() => _engine.ListBackups())`；构造函数 `:39` 改 `_ = LoadItemsAsync()`；刷新按钮 `:219` 与 `OnRecycle` 的 `finally` `:414` 也改异步重扫；统计期间 `SetBusy(true)` + 状态栏「正在统计备份…」。
+- `src/WallpaperGuard.Core/DashboardText.cs`：新增 `CleanupLoading = "正在统计备份…"`。
+- `src/WallpaperGuard.App/DashboardForm.cs:617`：`UpdateStatus` 全部赋值改走脏检查辅助函数 `SetText`(697) / `SetVisible`(703) / `SetFore`(709) / `SetRowHeight`(715) / `SetTip`(721)，后者用 `Dictionary<Control,string> _tips`(25) 记上次文案。
+- `tests/WallpaperGuard.SelfTest/Program.cs`：新增 19 项断言（`RunP2` 的 `HasAnyFile` 4 项、`RunP4` 的 `AddItem` 纯函数 10 项、`RunP4Events` 的引擎端到端增量累加 5 项）。
+
+### 为什么
+- **备份成功后整份重扫备份根是纯重复劳动**：备份根 3.4 GB / 350 文件实测冷 68.73 ms、热 33.53 ms（v1.1.19 优化后 19.3 ms），而这次备份新增的只有一张目录。改成增量累加后，代价降到只 `MeasureTree` 这一张；误差由下一次对账尾的整份 Scan 收敛，属「有界偏差换确定性收益」。
+- **「这张是否已备份」只关心有没有文件**：原来用 `MeasureDirectory` 把整个目录 stat 完才看 `.Files > 0`，属于 O(文件数) 做 O(1) 的判断。`HasAnyFile` 复用同一个迭代器，首个文件即返回。
+- **清理窗口在 UI 线程扫备份会冻结窗口**：`BackupCleaner.List` 对每个备份目录 `MeasureTree`，41 张 / 350 文件要 33–69 ms，备份涨到几千文件后线性放大；搬到线程池后窗口立刻可见，统计期间禁用按钮避免拿旧列表点删除。
+- **`UpdateStatus` 一次刷 20 余处控件**：3 个 Label、2 处行高、6 次 `SetToolTip`、`PathRow.Caption`、`RowStyles[2].Height`……`SetToolTip` 尤其贵（会重算 tooltip 布局）。全项目 0 个周期 Timer，状态只在变化时推送，所以按字段短路既能省开销又不改变「最近更新」的刷新语义。
+- **中危 2 的常驻 `StreamWriter` 实测后回退**（重要，别再翻案）：改成常驻句柄后 `SelfTest --phase all` 的 `RunP0` 立刻崩在 `File.ReadAllText(logFile)` —— `System.IO.IOException: The process cannot access the file ... because it is being used by another process.`。写句柄常驻后，所有用 `FileShare.Read` 打开日志的读取方（`File.ReadAllText`、PowerShell `Get-Content`、多数日志查看器）都会拿共享冲突，**运行期间排障读不到日志**。收益是每行 0.171 ms、稳态全天日志仅 1,201 B，远小于代价；因此保留逐行追加，只让类型实现 `IDisposable` 以便调用方用 `using` 表达作用域。
+- 范围克制：第 7 节合并计划的**第八步（单实例互斥量 `Global\`）属行为契约变化**，仍需用户先确认「同机多用户是否各跑一份」，本轮未动。
+
+### 门禁
+- Core + App + SelfTest 构建：**0 警告 0 错误**。
+- `SelfTest --phase all`：**502 项、失败 0 项、退出码 0**（v1.1.19 基线 483 + 19）。
+- UI 改动 → 96 / 144 两档截图复核：主界面 918x727 / 1277x998，清理窗口 778x587 / 1081x802，无裁剪、无蓝线。
+- 已 publish 为 **1.1.20.0**（533,504 B、图标 32x32、dll `02AD3C25879241A5` / Core `4B3F222A2BF95191`）；**未部署**，安装位仍是 1.1.19.0，等用户「部署」授权。
+
 ## [1.1.19] — 2026-12-05
 
 **PERF 阶段二第三轮：`index.json` 批量落盘、目录与文件各 stat 一次、`Build` 少建目录（300 张建影子 2433 ms → 908 ms）**

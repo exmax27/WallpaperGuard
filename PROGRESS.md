@@ -1,11 +1,13 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
+> 最后更新：2026-12-05 19:20（**v1.1.20 PERF 中危收口已提交 `afe420b`、已 publish、未部署**：备份容量改增量累加、备份存在性判定改 first-file-wins、清理窗口列表移到线程池、主界面状态刷新全部走脏检查、`Logger` 实现 `IDisposable`；构建 0 警告 0 错误、自检 **502 项 / 0 失败**；安装位仍是 1.1.19.0（等「部署」授权）。上一版 2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
 
-**v1.1.19（PERF 阶段二 · 第三轮）已提交 `c5f49b0`、已发布、已部署（2026-12-05 18:27）**：把 `index.json` 从「每建一张影子重写一次」改成批量落盘（`BeginIndexBatch`/`EndIndexBatch` + 脏标记 + `File.Replace` 留 `.bak`），目录枚举一次就拿到 `FileInfo`（不再对同一文件 stat 两次），`Build` 只在父目录变化时建目录；实测 300 张连续建影子 **2433.1 → 907.9 ms**、索引写入 **200 → 2 次**，真实备份根 `BackupInventory.Scan` **33.5 → 19.3 ms**，真实影子根体检 **1345.63 → 中位 ≈1100 ms**；**483 项自检全绿**。安装位 18:27 已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` 零写入、句柄 325→323、工作集 86.4 MB。
+**v1.1.20（PERF 中危收口）已提交 `afe420b`、已发布、未部署（2026-12-05 19:20）**：把第 7 节剩下的 5 条中危全部做完，**功能语义零变化**——①备份成功后不再整份重扫备份根（3.4 GB 时 33–69 ms），改用 `BackupInventory.AddItem` 增量累加，误差由下一次对账尾的整份 `Scan` 纠正；②判断"这张是否已备份"由逐文件 `MeasureDirectory` 改成 `ShadowStore.HasAnyFile`（first-file-wins，O(文件数)→O(1)）；③清理窗口的列表统计从构造函数/刷新按钮的 UI 线程同步调用改成 `await Task.Run(() => _engine.ListBackups())`，统计期间状态栏显示「正在统计备份…」；④主界面 `UpdateStatus` 的 20 余处无条件赋值（3 个 Label、2 处行高、6 次 `SetToolTip`、`PathRow.Caption`、`RowStyles[2].Height`）全部改成"值没变就不动"的脏检查；⑤`Logger` 实现 `IDisposable`，`Program.cs` 三处构造改 `using var`。**中危 2 的常驻写句柄实测后回退**（详见第 7 节执行记录与 `CHANGELOG.md`）：句柄常驻会让 `File.ReadAllText` 等 `FileShare.Read` 读取方拿到共享冲突，运行期间读不到日志，代价远大于每行 0.171 ms。构建 0 警告 0 错误，**502 项自检全绿**（v1.1.19 基线 483 + 新增 19：`HasAnyFile` 4 + `AddItem` 纯函数 10 + 引擎端到端增量累加 5）。
+
+**上一版 v1.1.19（PERF 阶段二 · 第三轮）已提交 `c5f49b0`、已发布、已部署（2026-12-05 18:27）**：把 `index.json` 从「每建一张影子重写一次」改成批量落盘（`BeginIndexBatch`/`EndIndexBatch` + 脏标记 + `File.Replace` 留 `.bak`），目录枚举一次就拿到 `FileInfo`（不再对同一文件 stat 两次），`Build` 只在父目录变化时建目录；实测 300 张连续建影子 **2433.1 → 907.9 ms**、索引写入 **200 → 2 次**，真实备份根 `BackupInventory.Scan` **33.5 → 19.3 ms**，真实影子根体检 **1345.63 → 中位 ≈1100 ms**；**483 项自检全绿**。安装位 18:27 已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` 零写入、句柄 325→323、工作集 86.4 MB。
 
 **上一版 v1.1.18（PERF 阶段二 · 高危优化）已提交 `01bce51`、已发布、已部署（2026-12-05 18:13）**：按 `PERF.md` 阶段的优化报告做掉 4 条高危，**功能语义零变化、468 项自检全绿**，四条改动的实测收益是①空转 CPU 0.078 % → **0.000 %**；②`state.json` 每 2 秒重写 → **零写入**；③启动对账关键路径 1852.53 ms → **45.27 ms**（体检 1345.63 ms 移到后台）；④`UpdateStatus` 里枚举 1085 个影子目录（0.4961 ms）→ 读索引计数（0.00005 ms）。安装位 18:13 已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、句柄 327→320、工作集 87.2 MB。**下一步**：`index.json` 批量化落盘（见第 7 节合并计划第三步）。**上一版 v1.1.17（审计阶段二修复）已提交、已发布、已部署（2026-12-05 12:20）**：按 `AUDIT.md` 阶段二只修 5 条 Medium，每条独立可提交。①**#1 配置被误判损坏**——`AppConfig.LoadOrCreateAt`(61) 原本把 `config.Normalize()` 放在同一个 try 里，`ShadowRoot` 写成空白就抛 `ArgumentException`，被当成“JSON 坏了”而把整份配置改名 `config.invalid-*.json` 再用硬编码 `D:\steam` 重写，`IgnoreItemIds`/`AppId`/`BackupRoot` 一并丢；现在 `NormalizePaths()`(130) 逐项退回默认值 + 记 ERROR + 回写，`Normalize()`(116) 保留“显式调用才抛”的旧语义。②**#2/#3 命令行**——`CommandLineOptions.Parse(args, out errors, out warnings)`(38) 把缺值、空串、非法路径、非整数记成错误，`Program` 直接弹「命令行参数有误，程序未启动」并退出（`--smoke-ms abc` 以前会静默跳过整条 case，冒烟不开、脚本永远等不到退出）；未知参数仍只记 WARN。③**#4 日志整块读入**——`WorkshopLogReader.ReadFrom`(94) 不再 `new byte[length - offset]`，单次上限 `MaxReadBytes`=8 MB(86)，超出下一轮续读，无换行的超长行跳过并计数（`GuardEngine` 补一次读 + WARN）。④**#6 命令行引号注入**——`PathUtil.QuotedArgument`(46) 统一给 `ShellLauncher`/`TrayContext`/`StartupManager` 拼 explorer 参数与 HKCU Run。同类点（`index.json`、`libraryfolders.vdf`、`appworkshop_*.acf`、`project.json`、`state.json`）一并换成 `ReadAllTextLimited`。**测试**：SelfTest 以 `<Compile Include>` 链接 App 的 `CommandLineOptions.cs`，新增 `RunP14`(29 项) + `RunP0`(8 项) + `RunP3`(9 项) + `RunP1`(1 项)，基线 421 → **实测 468 项 / 0 失败**（29 + 8 + 9 + 1）；三个 csproj 构建 0 警告 0 错误。**#5、#7 不修**，登记在下面第 7 节技术债。
 
@@ -27,21 +29,26 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.19**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**（2026-12-05 18:27）） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.19.0**（533,504 B，2026-12-05 18:27 publish；ProductVersion `1.1.19+c5f49b09f4b8da84…`） |
-| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`421D106C2C162261`**、`WallpaperGuard.Core.dll` **`4D0D7B7B1A0A5226`**（v1.1.19 产物，dist 与安装位逐位相同）；v1.1.18 为 `A9E5494D3037C32B` / `04FCEDF86DD3C48D`；v1.1.17 为 `83DFDD426DDE8C3A` / `58829663F26BF736`，v1.1.16 为 `EBFAFE337EC7A92C` / `5AD509415220924E` |
+| 版本 | **v1.1.20**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish（2026-12-05 19:20）、**未部署**——安装位仍是 1.1.19.0，等用户「部署」授权） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.20.0**（533,504 B，2026-12-05 19:20 publish；ProductVersion `1.1.20+554bb835f96f9f5e…`——构建时 HEAD 仍是 `554bb83`，本版代码以 `afe420b` 提交、未重新 publish） |
+| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`02AD3C25879241A5`**、`WallpaperGuard.Core.dll` **`4B3F222A2BF95191`**（v1.1.20 产物，**尚未部署**）；v1.1.19 为 `421D106C2C162261` / `4D0D7B7B1A0A5226`（当前安装位）；v1.1.18 为 `A9E5494D3037C32B` / `04FCEDF86DD3C48D`；v1.1.17 为 `83DFDD426DDE8C3A` / `58829663F26BF736`，v1.1.16 为 `EBFAFE337EC7A92C` / `5AD509415220924E` |
 | 提交 | **v1.1.17 审计修复：`4b65bc4`(#1) → `563aa98`(#4) → `03a595a`(#6) → `1520f37`(#2/#3) → `5acb16a`(断言+版本) → `3293a46`(文档) → `6f93650`(回填门禁) → `cddfbdf`(AGENTS 同步) → `e37d6c4`(VERIFICATION 第 25 节 + 发布部署记录)**；v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.19.0**，2026-12-05 18:27 部署，部署后 PID **36248**；旧版 1.1.18.0 整份备份为 `app.bak-v1118`（7 文件），再前的 1.1.17.0 为 `app.bak-v1117`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.19.0**，2026-12-05 18:27 部署（v1.1.20 已 publish 但未部署；收尾取证时用户手动退出过实例，之后已用 `--minimized` 拉起）；旧版 1.1.18.0 整份备份为 `app.bak-v1118`（7 文件），再前的 1.1.17.0 为 `app.bak-v1117`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
 | 日志 | `%APPDATA%\WallpaperGuard\logs\guard-yyyyMMdd.log` |
 
-## 3. 门禁现状（最近一次实测，2026-12-05 v1.1.19 PERF 第三轮）
+## 3. 门禁现状（最近一次实测，2026-12-05 v1.1.20 PERF 中危收口）
 
 | 门禁 | 结果 |
 |---|---|
+| 构建（Core + App + SelfTest，v1.1.20） | **0 警告 0 错误**（2026-12-05 19:15 实测，三个 csproj 逐个 build） |
+| 自检 `--phase all`（v1.1.20） | **502 项 / 失败 0 / 退出码 0**（v1.1.19 基线 483 + 新增 19：`RunP2` 的 `HasAnyFile` 4 项、`RunP4` 的 `BackupInventory.AddItem` 纯函数 10 项、`RunP4Events` 的引擎端到端增量累加 5 项；日志 `.test-temp/selftest-1120.log`） |
+| 发布（v1.1.20） | **已完成**（2026-12-05 19:20）：`dist\WallpaperGuard.exe` FileVersion **1.1.20.0**、533,504 B、图标 32x32；dll `02AD3C25879241A5` / Core `4B3F222A2BF95191`；校验脚本 `.test-temp/verify-1120.ps1` |
+| 部署（v1.1.20） | **未部署**：覆盖 `D:\WallpaperGuard\app` 需要用户在聊天里说「部署」；安装位仍是 1.1.19.0 |
+| UI 截图（v1.1.20） | **已跑 96 / 144**：主界面 918x727 / 1277x998（与既有基准一致）；清理窗口 778x587 / 1081x802，列表 41 张 · 3.31 GB，列头与页脚按钮完整、无裁剪、无蓝线。脚本 `.test-temp/shot-v1120.ps1` / `shot-cleanup2.ps1` / `shot-cleanup144.ps1` |
 | 构建（Core + App + SelfTest，v1.1.17） | **0 警告 0 错误**（2026-12-05 实测，三个 csproj 逐个 build） |
 | 自检 `--phase all`（v1.1.17） | **468 项 / 失败 0 / 退出码 0**（v1.1.16 为 421 项：`RunP14` 29 项 #2/#3/#6、`RunP0` 8 项 #1、`RunP3` 9 项 #4、`RunP1` 1 项；日志 `.test-temp/selftest-468.log`） |
 | 构建（Core + App + SelfTest，v1.1.18） | **0 警告 0 错误**（2026-12-05 18:12 实测；只改了 Core 三个文件与版本号，接口零变化） |
@@ -139,20 +146,20 @@
 |---|---|
 | 改 DPI 换算规则（系数/最小缩放/行高） | `src/WallpaperGuard.Core/DpiLayout.cs`（`Plan` 55、`FontPx` 36、`LineBox` 45、`RowHeight` 51） |
 | 改界面缩放取数（检测 DPI、覆盖值） | `src/WallpaperGuard.App/UiControls.cs`（`UiScale` 13、`Initialize` 27、`DetectSystemDpi` 37） |
-| 改影子建立 / 备份 | `src/WallpaperGuard.Core/ShadowStore.cs`（`GetEntry` 76、`IndexedCount` 87、`BeginIndexBatch` 103、`ShadowIds` 157、`Build` 173、`Remove` 253、`Backup` 277、`IsDestinationComplete` 367、`InspectHealth` 389、`MeasureDirectory` 434、`MeasureTree` 437、`EnumerateFilesSafe` 483、`SaveIndexLocked` 613） |
-| 改对账 / 事件处理 | `src/WallpaperGuard.Core/GuardEngine.cs`（`BackupDetail` 19、`PollOnceAsync` 437、`ProcessPendingUpdatesAsync` 544、`ReconcileCore` 576、`ProcessOrphanShadowLocked` 712、`BackupShadowLocked` 736、`HandleUnsubscribedRemoval` 854、`HandleUnknownRemoval` 875、`EnsurePrimed` 1011、`ProbeLog` 1084、`ScheduleHealthScan` 1106、`RefreshEnvironment` 1148、`UpdateStatus` 1170、`Notify` 1219） |
-| 改磁盘余量预警 | `src/WallpaperGuard.Core/DiskSpace.cs`（`DiskSpaceLevel` 6、`record DiskSpace` 13、`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`Level` 29、`HasRoom` 39、`RootOf` 54、`Check` 76）；预检落点 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入，便于自检）；`BackupOutcome.NotEnoughSpace`；下发 `GuardEngine`（`RefreshEnvironment` 1148、`GuardStatus.Disk` 15）；界面 `DashboardForm.UpdateStatus` 的备份目录行标题 + 琥珀告警条 `ApplyBannerPalette` 692，托盘 `TrayContext.RefreshDiskItem` 147；文案 `DashboardText.DiskSummary/DiskDetail/DiskWarning` 305 起 |
-| 改影子健康检查 | `src/WallpaperGuard.Core/ShadowStore.cs` 的 `record ShadowHealth` 31 与 `InspectHealth` 389（先按索引查 missing/mismatched，再按磁盘查 untracked，只读不修）；**PERF 高危 4 之后体检不在对账主路径**——`GuardEngine.RefreshEnvironment` 1148 的三个调用点（407 清理后 / 680 对账尾 / 779 备份成功）全部 `includeHealth: false`，体检由 `ScheduleHealthScan` 1106 在对账切「监控中」后后台跑一次（单飞）；展示在「已保护壁纸」卡片详情行（`DashboardForm` 字段 32-34、写入 629-640）；文案 `DashboardText.ShadowHealthSummary/ShadowHealthDetail` 282 起 |
-| 改备份容量统计 | `src/WallpaperGuard.Core/BackupInventory.cs`（`record BackupInventory` 7、`Empty` 14、`Scan` 21；只认作品 id 子目录、跳过 `.copying-*`）；扫描触发点 `GuardEngine.cs`（`_backupUsage` 133、对账尾部刷新 680、备份成功后刷新 779、`GuardStatus.BackupUsage` 14 与下发 1203）；目录计量 `ShadowStore.MeasureTree` 437（`MeasureDirectory` 434 委托给它）；文案 `DashboardText.BackupUsage` 115 / `BackupUsageDetail` 126 |
-| 改清理旧备份（回收站） | `src/WallpaperGuard.Core/BackupCleaner.cs`（`BackupItem` 7、`CleanupResult` 13、`RecycleResult` 31、`IRecycler` 37、`ShellRecycler` 50（`_binProbe` 54、前置校验 67-93、`SHFileOperationW` + `FOF_ALLOWUNDO`、后置实测 132-141、`VolumesWithoutGrowth` 151，绝不永久删）、`NativeMethods.QueryRecycleBinItems` 31、`BackupCleaner.List` 175（只认作品 id 子目录、按修改时间倒序）、`BackupCleaner.Recycle` 229（三重路径校验 + dryRun + 回收站后逐目录实测））；壳层 `GuardEngine.ListBackups` 381 / `CleanupBackupsAsync` 388（抢 `_reconcileGate`，未完不删）；`NativeMethods.SHFileOperation`；窗口 `src/WallpaperGuard.App/CleanupForm.cs`（`BuildLayout` 46、`LoadItems` 230、`UpdateSummary` 276、`Changed` 41、`Result` 44）；入口 `DashboardForm.OpenCleanup` 800 与「备份目录」行的「清理」按钮（486-489），`TrayContext.CleanupRequested` 32 / 菜单 64，接线 `Program.cs:90`；文案 `DashboardText` 295-400（`CleanupSummary` 347、`CleanupSelection` 356、`CleanupConfirm` 365、`CleanupResultText` 377） |
+| 改影子建立 / 备份 | `src/WallpaperGuard.Core/ShadowStore.cs`（`GetEntry` 76、`IndexedCount` 87、`BeginIndexBatch` 103、`ShadowIds` 157、`Build` 173、`Remove` 253、`Backup` 277、`IsDestinationComplete` 367、`InspectHealth` 389、`MeasureDirectory` 434、`HasAnyFile` 440（first-file-wins，只判有没有文件）、`MeasureTree` 455、`EnumerateFilesSafe` 501、`SaveIndexLocked` 613） |
+| 改对账 / 事件处理 | `src/WallpaperGuard.Core/GuardEngine.cs`（`BackupDetail` 19、`PollOnceAsync` 437、`ProcessPendingUpdatesAsync` 544、`ReconcileCore` 576、`ProcessOrphanShadowLocked` 714（备份存在性判定走 `ShadowStore.HasAnyFile`）、`BackupShadowLocked` 738、`HandleUnsubscribedRemoval` 857、`HandleUnknownRemoval` 878、`EnsurePrimed` 1014、`ProbeLog` 1087、`ScheduleHealthScan` 1109、`RefreshEnvironment` 1155（可传 `addedBackupId` 只累加一张）、`UpdateStatus` 1186、`Notify` 1235） |
+| 改磁盘余量预警 | `src/WallpaperGuard.Core/DiskSpace.cs`（`DiskSpaceLevel` 6、`record DiskSpace` 13、`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`Level` 29、`HasRoom` 39、`RootOf` 54、`Check` 76）；预检落点 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入，便于自检）；`BackupOutcome.NotEnoughSpace`；下发 `GuardEngine`（`RefreshEnvironment` 1155、`GuardStatus.Disk` 15）；界面 `DashboardForm.UpdateStatus` 的备份目录行标题 + 琥珀告警条 `ApplyBannerPalette` 732，托盘 `TrayContext.RefreshDiskItem` 147；文案 `DashboardText.DiskSummary/DiskDetail/DiskWarning` 305 起 |
+| 改影子健康检查 | `src/WallpaperGuard.Core/ShadowStore.cs` 的 `record ShadowHealth` 31 与 `InspectHealth` 389（先按索引查 missing/mismatched，再按磁盘查 untracked，只读不修）；**PERF 高危 4 之后体检不在对账主路径**——`GuardEngine.RefreshEnvironment` 1155 的三个调用点（407 清理后 / 682 对账尾 / 782 备份成功）全部 `includeHealth: false`，体检由 `ScheduleHealthScan` 1109 在对账切「监控中」后后台跑一次（单飞）；展示在「已保护壁纸」卡片详情行（`DashboardForm` 字段 32-34、写入 629-640）；文案 `DashboardText.ShadowHealthSummary/ShadowHealthDetail` 282 起 |
+| 改备份容量统计 | `src/WallpaperGuard.Core/BackupInventory.cs`（`record BackupInventory` 7、`Empty` 14、`AddItem` 23（增量累加一张刚备份成功的目录）、`Scan` 34；只认作品 id 子目录、跳过 `.copying-*`）；扫描触发点 `GuardEngine.cs`（`_backupUsage` 133、对账尾部整份刷新 `RefreshEnvironment(includeHealth:false)` 682、备份成功后 `RefreshEnvironment(includeHealth:false, addedBackupId:id)` 782 走增量、`GuardStatus.BackupUsage` 14 与下发）；目录计量 `ShadowStore.MeasureTree` 455（`MeasureDirectory` 434 委托给它）；文案 `DashboardText.BackupUsage` 115 / `BackupUsageDetail` 126 |
+| 改清理旧备份（回收站） | `src/WallpaperGuard.Core/BackupCleaner.cs`（`BackupItem` 7、`CleanupResult` 13、`RecycleResult` 31、`IRecycler` 37、`ShellRecycler` 50（`_binProbe` 54、前置校验 67-93、`SHFileOperationW` + `FOF_ALLOWUNDO`、后置实测 132-141、`VolumesWithoutGrowth` 151，绝不永久删）、`NativeMethods.QueryRecycleBinItems` 31、`BackupCleaner.List` 175（只认作品 id 子目录、按修改时间倒序）、`BackupCleaner.Recycle` 229（三重路径校验 + dryRun + 回收站后逐目录实测））；壳层 `GuardEngine.ListBackups` 381 / `CleanupBackupsAsync` 388（抢 `_reconcileGate`，未完不删）；`NativeMethods.SHFileOperation`；窗口 `src/WallpaperGuard.App/CleanupForm.cs`（`BuildLayout` 48、`LoadItemsAsync` 236（`await Task.Run` 统计，**不要在 UI 线程直接扫**）、`UpdateSummary` 304、`OnRecycle` 361、`Changed` 43、`Result` 46）；入口 `DashboardForm.OpenCleanup` 840 与「备份目录」行的「清理」按钮（486-489），`TrayContext.CleanupRequested` 32 / 菜单 64，接线 `Program.cs:90`；文案 `DashboardText` 295-400（`CleanupSummary` 347、`CleanupSelection` 356、`CleanupConfirm` 365、`CleanupResultText` 377） |
 | 改暂停监控状态机 | `src/WallpaperGuard.Core/GuardEngine.cs`（`IsPaused` 178、`PauseUntilUtc` 188、`Pause` 198、`Resume` 217、`RemainingPause` 234、`EndPauseAsync` 252、`PollOnceAsync` 437、`ProcessPendingUpdatesAsync` 544）；文案 `DashboardText.cs`（`RemainingText` 78、`PauseStatus` 95、`PauseMenuText` 106） |
 | 改备份详情文案（触发/成功失败） | `src/WallpaperGuard.Core/DashboardText.cs`（`BackupTrigger` 45、`BackupStatusWord` 70、`BackupDetailText` 74） |
 | 改日志解析 | `src/WallpaperGuard.Core/WorkshopLog.cs`（5 类事件；`LastRemovalEvent` 72 记录每张壁纸最近一条删除事件与行号） |
 | 改配置项 / 默认值 | `src/WallpaperGuard.Core/AppConfig.cs` |
 | 改 Steam 库 / ACF 读取 | `src/WallpaperGuard.Core/SteamWorkshop.cs` |
 | 改长路径 / 同卷判断 | `src/WallpaperGuard.Core/PathUtil.cs` |
-| 改日志格式 / 保留期 | `src/WallpaperGuard.Core/Logger.cs`（按日、30 天） |
-| 改主界面布局 | `src/WallpaperGuard.App/DashboardForm.cs`（`RepaintAll` 101、`BuildLayout` 122、`BuildHeader` 171、`BuildCards` 237、`BuildCard` 270、`BuildError` 371、`BuildActions` 399、`BuildPaths` 444、`AddPathRow` 499、`BuildFooter` 525、`LayoutFooter` 563、`UpdateStatus` 614、`ApplyBannerPalette` 692、`PhasePalette` 708、`OnTogglePause` 722、`OnReconcile` 748、`OpenSetupWizard` 828；字段 `_backupPathRow` 40） |
+| 改日志格式 / 保留期 | `src/WallpaperGuard.Core/Logger.cs`（按日、30 天；**保留逐行 `File.AppendAllText`，不要改成常驻 `StreamWriter`**——见 v1.1.20 执行记录） |
+| 改主界面布局 | `src/WallpaperGuard.App/DashboardForm.cs`（`RepaintAll` 104、`BuildLayout` 125、`BuildPaths` 447、`BuildFooter` 528、`LayoutFooter` 566、`UpdateStatus` 617（**全部走脏检查辅助函数** `SetText` 697 / `SetVisible` 703 / `SetFore` 709 / `SetRowHeight` 715 / `SetTip` 721）、`ApplyBannerPalette` 732、`PhasePalette` 748、`OnTogglePause` 762、`OnReconcile` 788、`OpenCleanup` 840、`OpenSetupWizard` 868；字段 `_backupPathRow` 40、`_tips` 25） |
 | 改主题色 / 控件样式 | `src/WallpaperGuard.App/UiControls.cs`（`UiTheme` 68，**自绘铺底 `BackdropOf` 111 / `FillBackdrop` 121——圆角控件必须整块铺父容器色，否则四角会黑**、`Button` 127、`RoundedPanel` 147、`RoundedButton` 195、`StatusPill` 326、`GlyphBadge` 412、`PathRow` 524（`Caption` 580、`ActionRequested` 599、`SetHint` 602、`TrailingWidth` 607），自带 ToolTip） |
 | 改界面文案 | `src/WallpaperGuard.Core/DashboardText.cs`（纯函数，P8 断言） |
 | 改首次运行引导 / 路径设置 / 换机自愈 / 多库展示 | UI `src/WallpaperGuard.App/SetupWizardForm.cs`（`BuildFields`、`AutoFill`、`UpdateInspection` 460、`RefreshLibraries` 479、`OnSave`；`WizardMode` 8 的 FirstRun/Settings/Repair 决定标题/说明/按钮文案，`ModeName` 576）；探测/推荐/校验 `src/WallpaperGuard.Core/SetupProbe.cs`（`DetectSteamPath` 94、`SuggestShadowRoot`、`SuggestBackupRoot`、`Inspect`、`SetupIssue`、`SteamLibrary` 54、`ListLibraries` 68、`NeedsRepair` 91）；配置深拷贝 `AppConfig.cs` 的 `Clone()`；文案 `DashboardText.cs` 150-300（`SetupHeaderTitle`、`SettingsWindowTitle` 218、自愈小节 244-300 的 `RepairWindowTitle`/`RepairReason` 259/`LibrarySummary` 287/`DataDirSummary` 300）；触发条件 `CommandLineOptions.ShouldRunSetup` 24、接线 `Program.cs` 的 `RunSetupIfNeeded` 155 与 `RunRepairIfNeeded` 191；运行中入口 `DashboardForm.cs`（`OpenPathSettings`、`BuildActions` 的 `settings` 按钮、`OpenSetupWizard` 828）与 `TrayContext.cs`（`PathSettingsRequested`、菜单项） |
@@ -262,31 +269,31 @@
 
 ##### 中危（建议做）
 
-1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:765` + `:1099` + `src/WallpaperGuard.Core/BackupInventory.cs:21-60` — 每次备份成功都全量重扫备份根
+1. **[x] 已完成（v1.1.20）** [确认] `src/WallpaperGuard.Core/GuardEngine.cs:782` + `RefreshEnvironment` 1155 + `src/WallpaperGuard.Core/BackupInventory.cs:23` — 每次备份成功都全量重扫备份根
    原因：`RefreshEnvironment(includeHealth: false)` 里 `BackupInventory.Scan` 遍历备份根并对每张 `MeasureTree`（实测 350 文件冷 68.73 ms / 热 33.53 ms）。
    建议：备份成功后只按增量更新容量（新增那一张的体积 + 一次顶层枚举）。
    预期收益：一次备份省 33–69 ms 同步 IO；密集备份时按张数累加。
    验证方式：连续触发两次备份，对比状态刷新耗时。
 
-2. [确认] `src/WallpaperGuard.Core/Logger.cs:23-40` — 每行日志都开/关一次文件句柄，同步写
+2. **[x] 已评估并回退（v1.1.20）** [确认] `src/WallpaperGuard.Core/Logger.cs:40-51` — 每行日志都开/关一次文件句柄，同步写
    原因：`lock (_gate) { File.AppendAllText(CurrentLogPath, ...) }`，无 `StreamWriter` 缓冲、无队列、无异步；`CurrentLogPath`(`:10`) 每次现拼日期。实测 0.171 ms/行，调用点分布在工作线程关键路径（对账每 10 张一条 `:654-655`、每次备份 2–3 条）。
    建议：持有一个 `StreamWriter`（`AutoFlush` 关、按行/定时 flush），或后台队列单写线程。
    预期收益：单行成本降一个量级；日志风暴（连续失败）时不再拖慢对账。当前稳态日志量很低（12-05 仅 1,201 B），属“防患”。
    验证方式：压 1000 行日志，对比总耗时与句柄数。
 
-3. [确认] `src/WallpaperGuard.App/CleanupForm.cs:36-37` + `:230-261` — 清理窗口在 **UI 线程同步**扫全部备份
+3. **[x] 已完成（v1.1.20）** [确认] `src/WallpaperGuard.App/CleanupForm.cs:39` + `:236` — 清理窗口在 **UI 线程同步**扫全部备份
    原因：构造函数直接 `LoadItems()` → `_engine.ListBackups()` → `BackupCleaner.List` 对每个备份目录 `MeasureTree`；`OnRecycle`(`:333-382`) 完成后又在 UI 线程重扫一次。
    建议：`await Task.Run(...)`，列表先出、体积回填（或显示“统计中”）。
    预期收益：窗口打开与删后刷新各少卡 33–69 ms；备份涨到几千文件后线性放大。
    验证方式：备份文件数 ×10 的隔离夹具，量窗口出现与刷新耗时。
 
-4. [确认] `src/WallpaperGuard.App/DashboardForm.cs:614-689` — `UpdateStatus` 无脏检查，每次全量刷控件
+4. **[x] 已完成（v1.1.20）** [确认] `src/WallpaperGuard.App/DashboardForm.cs:617` — `UpdateStatus` 无脏检查，每次全量刷控件
    原因：无条件 `_phasePill.SetStatus`、3 个 Label 文本、2 处行高、**6 次 `SetToolTip`**、`_backupPathRow.Caption`、`ApplyBannerPalette`、`_root.RowStyles[2].Height` 赋值。`ApplyBannerPalette`(`:692-706`) 有颜色短路，其余没有。
    建议：按 `GuardStatus` 字段分组做差量，`SetToolTip` 只在文本变化时调。
    预期收益：单次刷新成本下降；当前只在状态变化时触发（非周期），属顺手做。
    验证方式：对账期间 100 次状态刷新，临时 `Stopwatch` 对比总耗时。
 
-5. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:609-621` — 判断“备份已存在”时逐文件 `MeasureDirectory`
+5. **[x] 已完成（v1.1.20）** [确认] `src/WallpaperGuard.Core/GuardEngine.cs:621-634` — 判断“备份已存在”时逐文件 `MeasureDirectory`
    原因：`content` 无该 id 且无影子时，若备份目录存在就 `_shadows.MeasureDirectory(existingDest).Files > 0` 区分“已备份”与“无法恢复”（每张候选一次全量 stat）。
    建议：改用 first-file-wins（`EnumerateFiles(...).Any()`）。
    预期收益：该分支 O(文件数) → O(1)；真实库此分支几乎不命中，属边界优化。
@@ -426,7 +433,7 @@
 - [x] 第六步：**`MeasureTree` 单次 stat**（三-中危 1）+ **`ReadAllTextLimited` 一次打开**（三-中危 3）（2026-12-05 第三轮已完成）——`EnumerateFilesSafe` 改为 yield `FileInfo`，一次 stat 同时拿到属性与长度；`ReadAllTextLimited` 一次开流读完。实测：真实影子根体检 1345.63 ms → **1083.5–1170.9 ms**（4 次中位 ≈1100 ms）。
 - [x] 第七步：**`Build` 目录去重创建**（三-中危 2）（2026-12-05 第三轮已完成）——`Build` 只在父目录变化时 `CreateDirectory`（同目录文件共用一个父目录）。
 - [ ] 第八步（**需用户先确认行为**）：**单实例改 `Global\`**（二-中危 2）——属数据安全项；改后同机其他用户会话不再各自启动，与现有“多用户各跑一份”的隐含行为不同。
-- [ ] 之后按其余中危（一-中危 1/2/3/4/5、二-中危 1）逐条评估；低危与 3 条未知项**本轮不动**。
+- [x] **一-中危 1/2/3/4/5 已全部收口（2026-12-05 第四轮，v1.1.20，见下方「第四轮执行记录」）**；二-中危 1、低危与 3 条未知项**仍未动**。
 
 > 阶段二纪律（PERF.md）：只改高危文件，**每改完一个文件跑一次自检**，并记录优化前后的实测数值；阶段三走 CHECK.md 验收。
 
@@ -514,7 +521,36 @@
 #### 未做（留给后续）
 
 - 第八步单实例改 `Global\` **需用户先确认行为**（同机多用户是否各跑一份），本轮不动。
-- 其余中危（一-中危 1/2/3/4/5、二-中危 1）、低危、3 条未知项**未动**。
+- 其余中危（一-中危 1/2/3/4/5、二-中危 1）、低危、3 条未知项**未动**。**（2026-12-05 第四轮已补做一-中危 1/2/3/4/5，见下节）**
+
+### PERF 中危收口 · 第四轮执行记录（2026-12-05，v1.1.20）
+
+> 范围：第 7 节「中危（建议做）」一-中危 1/2/3/4/5。**第八步（`Global\` 互斥量）属行为契约变更，未动**；二-中危 1、低危、3 条未知项未动。
+> 纪律同前：每批改完 `dotnet build`（Core + App + SelfTest）+ `SelfTest --phase all`，不绿即回滚。
+
+#### 改了什么（5 条）
+
+| # | 报告条目 | 文件（改动后行号） | 做法 |
+|---|---|---|---|
+| 1 | 一-中危 1：备份成功后全量重扫备份根 | `src/WallpaperGuard.Core/BackupInventory.cs:23`（新增 `AddItem`）、`src/WallpaperGuard.Core/GuardEngine.cs:1155`（`RefreshEnvironment` 新增 `uint? addedBackupId = null`）、`:782`（备份成功分支传 `addedBackupId: id`） | 备份成功后只 `MeasureTree` 这一张新目录，用 `AddItem` 累加到既有快照上；对账尾 `:682` 与清理后 `:407` 仍走整份 `Scan` 纠正误差。 |
+| 2 | 一-中危 2：Logger 每行开关文件句柄 | `src/WallpaperGuard.Core/Logger.cs` 全文 | **实测后回退**：改成常驻 `StreamWriter`（`FileShare.ReadWrite \| FileShare.Delete` + 每行 Flush）后，`SelfTest --phase all` 的 `RunP0` 立刻崩在 `File.ReadAllText(logFile)`（`System.IO.IOException: The process cannot access the file ... because it is being used by another process.`）——运行期间谁都读不到日志。保留逐行 `File.AppendAllText`，只把类型改成 `IDisposable`（`Dispose` 内为空）让调用方用 `using` 表达作用域。 |
+| 3 | 一-中危 3：清理窗口在 UI 线程同步扫备份 | `src/WallpaperGuard.App/CleanupForm.cs:236`（`LoadItems` → `async Task LoadItemsAsync`）、`:39`（构造函数 `_ = LoadItemsAsync()`）、`:219`/`:414`（刷新按钮与删后重扫）、`src/WallpaperGuard.Core/DashboardText.cs` 新增 `CleanupLoading = "正在统计备份…"` | 统计搬到 `await Task.Run(() => _engine.ListBackups())`，窗口立刻可见；统计期间状态栏显示「正在统计备份…」、四个按钮 `SetBusy(true)` 禁用；回 UI 线程填表后按 `_result` 回填清理结果或失败提示。`_loading` 仍挡 `ItemChecked` 重入。 |
+| 4 | 一-中危 4：`UpdateStatus` 无脏检查 | `src/WallpaperGuard.App/DashboardForm.cs:617`（`UpdateStatus`）、新增 :697 `SetText` / :703 `SetVisible` / :709 `SetFore` / :715 `SetRowHeight` / :721 `SetTip`、字段 `_tips`(:25) | 所有赋值先比当前值：文本/可见性/前景色/行高逐项短路；`ToolTip` 没有廉价读取接口，用 `Dictionary<Control,string>` 记上次文案。`StatusPill.SetStatus`(:348-355) 与 `PathRow.SetHint`(:616-620) 本就有等价短路，未改。 |
+| 5 | 一-中危 5：判断“备份已存在”时逐文件 `MeasureDirectory` | `src/WallpaperGuard.Core/ShadowStore.cs:440`（新增 `HasAnyFile`）、`src/WallpaperGuard.Core/GuardEngine.cs:628` | `HasAnyFile` 复用既有 `EnumerateFilesSafe` 迭代器，找到第一个文件就返回，**不再把整个备份目录 stat 完**。 |
+
+#### 为什么（取舍）
+
+- **增量累加的误差是有界的**：`AddItem` 只加不减，如果外部（用户手删、回收站清理之外的路径）动了备份根，张数/字节数会短暂偏高；下一次对账尾的整份 `Scan`（`:682`）会覆盖回真实值。相比每次备份都付 33–69 ms（备份根 3.4 GB / 350 文件实测），这个偏高的窗口可以接受。
+- **中危 2 的收益不足以抵消代价**：单行 0.171 ms，稳态日志量 12-05 全天仅 1,201 B，属“防患”；而常驻句柄直接毁掉“运行期间可读日志”这个排障前提（自检也依赖它）。**这条以后不要再翻案**，除非改成“写入走常驻句柄 + 读取方用 `FileShare.ReadWrite`”的完整方案。
+- **清理窗口的异步化不改语义**：列表数据来源、排序、列宽、勾选逻辑、三重校验与回收站实测全部未动，只是把统计挪出 UI 线程；统计期间禁用按钮，避免拿旧列表点删除。
+- **脏检查只在状态变化时触发**（全项目 0 个周期 Timer），所以「最近更新 xx 前」不会自动跳秒——这是既有行为，不是本轮引入的回归。
+
+#### 门禁
+
+- `dotnet build` Core + App + SelfTest：**0 警告 0 错误**。
+- `SelfTest --phase all`：**502 项 / 失败 0 项 / 退出码 0**（v1.1.19 基线 483，本轮新增 19 项：`RunP2` 的 `ShadowStore.HasAnyFile` 4 项、`RunP4` 的 `BackupInventory.AddItem` 纯函数 10 项、`RunP4Events` 的引擎端到端增量累加 5 项）。
+- UI 改动 → 跑 96 / 144 两档：主界面 **918x727 / 1277x998**（与既有基准一致），清理窗口 **778x587 / 1081x802**（41 张 · 3.31 GB，列头与页脚按钮完整、无裁剪、无蓝线）。
+- 已 publish 为 **1.1.20.0**（533,504 B、图标 32x32、dll `02AD3C25879241A5` / Core `4B3F222A2BF95191`）；**未部署**——覆盖安装位需用户在聊天里说「部署」。
 
 ---
 

@@ -86,7 +86,7 @@
 - `UiControls.cs`：`UiTheme`(68)、`Font`(85)、`RoundedRect`(88)、**`BackdropOf`(111) / `FillBackdrop`(121，v1.1.14 黑底修复)**、`RoundedPanel`(147)、`RoundedButton`(195)、`StatusPill`(326)、`Glyph`/`GlyphBadge`(412)、**`PathRow`(524)**——`ctor(caption,value,last,actionText=null)`(534)、`Caption`(580)、`ActionRequested`(599)、`SetHint`(602)、**`TrailingWidth`(607，文本宽度与分隔线终点都按它算)**。**任何新圆角控件都必须在这两处调 `FillBackdrop`，否则会重现 v1.1.14 的黑角。**
 - 其余：`AppIcon.cs`、`ShellLauncher.cs`、**`StartupManager.cs`（`BuildCommand()`(42) → `BuildCommand(string? dataDir)`(48)，第 64 行追加 `--data-dir`）**、**`CommandLineOptions.cs`（record 末位 `DataDir`(19)、`PortableDataFolderName`(22)、`ShouldRunSetup`、`--portable`(49)/`--data-dir`(52)、收尾 `AppConfig.UseDataDir`(90)）**、`ShowDashboardSignal.cs`、`WinNotifier.cs`。
 
-**自检（`tests/WallpaperGuard.SelfTest/Program.cs`，单文件 483 项；另有 `WallpaperGuard.SelfTest.csproj` 第 18 行以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs`——App 是 WinExe 不能被引用，该文件只依赖 Core）**
+**自检（`tests/WallpaperGuard.SelfTest/Program.cs`，单文件 502 项（v1.1.20；本文件其他处的 468/483 是历史快照）；另有 `WallpaperGuard.SelfTest.csproj` 第 18 行以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs`——App 是 WinExe 不能被引用，该文件只依赖 Core）**
 
 `RunP0`(157，含 `Clone` 深拷贝 4 项 + v1.1.15 数据目录切换/复位 5 项) / `RunP1`(223) / `RunP2`(271) / `RunP3`(387) / `RunP4`(450，含备份容量 7 项 + **v1.1.16 的「影子缺失（TOCTOU 兜底）」子场景 6 项**) / `RunP4Events`(604) / `RunP5`(681) / `RunP10`(728，暂停监控 21 项) / `RunP8`(819，纯文案，含 v1.1.13 的"说明里讲清删除前后都会实测回收站") / `RunP9`(906) / `RunP11`(965，引导探测 + 路径设置文案 + v1.1.15 的 `NeedsRepair`/`RepairReason`/三种窗口标题互不相同/`ListLibraries` 双库与 `CanHostShadow`/`LibrarySummary` 三说法/`DataDirSummary` 共 24 项) / `RunP12`(1154，磁盘余量 + 影子体检 53 项) / **`RunP13`(1270，清理旧备份 52 项：文案 9、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端、v1.1.13 的"读不到回收站一张不删" + `VolumesWithoutGrowth` 四条纯函数断言)** / **`RunP14`(1564，命令行解析 29 项：`--config/--log-dir/--state` 归一化、只给 `--log-dir` 时 state 落日志目录、11 组错误参数（含「值本身是另一个参数」）、未知参数只警告、负数冒烟归零、`PathUtil.QuotedArgument` 剥引号四条)**；夹具 `FakeRecycler`(1418)。
 
@@ -100,7 +100,7 @@
     dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
 
 - Core / App / SelfTest 三份构建：**0 警告、0 错误**（v1.1.18 实测，2026-12-05 18:12 逐个 build）。
-- 自检 `--phase all`：**468 项、失败 0 项、退出码 0**（v1.1.18 实测，与 v1.1.17 同基线——4 条高危都是等价改造，未新增断言）；**PERF 第三轮后为 483 项 / 0 失败 / 退出码 0**（新增 `.bak` 回退 4 项 + `RunP4IndexBatch` 11 项）。
+- 自检 `--phase all`：**468 项、失败 0 项、退出码 0**（v1.1.18 实测，与 v1.1.17 同基线——4 条高危都是等价改造，未新增断言）；**PERF 第三轮后为 483 项 / 0 失败 / 退出码 0**（新增 `.bak` 回退 4 项 + `RunP4IndexBatch` 11 项）；**PERF 第四轮（v1.1.20）后为 502 项 / 0 失败 / 退出码 0**（新增 `ShadowStore.HasAnyFile` 4 项 + `BackupInventory.AddItem` 纯函数 10 项 + `RunP4Events` 增量累加 5 项）。
 - **部署（2026-12-05 18:13，用户 m01104 授权，脚本 `.test-temp/deploy-v1118.ps1` → `.test-temp/deploy-v1118.log`）**：停 **PID 12624** → 1.1.17.0 整份备份为 `app.bak-v1117`（7 文件，版本 1.1.17.0）→ 覆盖 7 文件 → `FILEVERSION=1.1.18.0`、`PRODUCTVERSION=1.1.18+01bce51e5e07e136…`、dll `A9E5494D3037C32B` / Core `04FCEDF86DD3C48D`（与 dist 逐位相同）、图标 32x32 → 以 `--minimized` 重启 **PID 35076**；当日日志 22 行、`WARNERR_ALL=0`，配置哈希前后同为 `22B4BDD7D5E0996B`。
 - **部署后空转实测（60 秒，脚本 `.test-temp/probe-v1118.ps1`）**：CPU 增量 **0 秒**（优化前 0.0469 秒/60 秒）、`state.json` mtime **未变化**（优化前每 ~2.0 秒重写）、句柄 327→**320**、工作集 **87.2 MB** / 私有 **43 MB**。
 - **v1.1.18 未跑 UI 截图**：只改 Core 三个文件的 IO 路径，没动布局或文案，96/144 两档不需要重截。
