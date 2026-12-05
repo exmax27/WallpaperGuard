@@ -3,6 +3,29 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [未发布] — 2026-12-05
+
+**PERF 阶段二：按优化报告做完 4 条高危（空转 CPU 归零、state.json 停写、启动对账 1.85 s → 45 ms）**
+
+### 修改
+- `src/WallpaperGuard.Core/WorkshopLog.cs` `ReadFrom`(94)：先 `new FileInfo(path).Length` 比较，**没有新内容直接返回、不开 `FileStream`**；开流后用 `stream.Length` 复核（stat 与 open 之间可能被 Steam 重写）；`FileNotFoundException` 返回空事件集。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`GetLogLength()`/`GetLogCreationTicks()` 合并为 `ProbeLog()`(1078)（一次 `FileInfo` 同时取 Length 与 CreationTimeUtc.Ticks）；`PollOnceAsync`(:503-508) 尾部加脏检查，`offset`/`ticks` 都没变就**不写 state.json**；新增 `_healthScanning`(:136) 与 `ScheduleHealthScan()`(1100)，`ReconcileCore` 尾部改为 `RefreshEnvironment(includeHealth: false)` + 先切「监控中」+ 后台体检。
+- `src/WallpaperGuard.Core/ShadowStore.cs`：新增 `IndexedCount`(83)，`UpdateStatus` 里 `ShadowIds().Count` 不再在 `_statusGate` 内枚举影子根。
+
+### 为什么
+- **空转的成本几乎全在“每 2 秒看一眼日志”上**：两次独立 stat + 一次开句柄 + 一次无条件的 170 B 写入（写 tmp 再 rename）。日志没变化时这三件事一件都不必做，所以改成“先比长度，相等就走”，并把 state 落盘改成脏检查——**功能语义不变，空转成本从 0.078 % 单核降到接近 0**。
+- **体检不该挡在启动关键路径上**：`InspectHealth` 要逐文件 stat 18,498 个文件（54 GB），实测 1.35-1.8 s，而它只用于界面展示与一条 WARN，不参与任何保护决策。让它先切「监控中」再后台跑，用户感知延迟从 1.85 s 降到 45 ms，代价只是体检结论晚一拍出现。
+- **`UpdateStatus` 在锁内做 IO 是隐患**：`_statusGate` 同时被暂停/恢复/每 2 s 的 `IsPaused` 争用，而它有 22 个调用点（对账每张失败都会触发一次）。改成读索引计数（0.00005 ms）后，锁被占用时间从毫秒级降到纳秒级。
+- 范围克制：`index.json` 批量化落盘（报告里的“第一步”）风险最大、要引入脏标记与节流，本轮**不动**，单列为下一步；中危/低危/未知项一律未碰。
+
+### 文档
+- PERF 阶段二把三个 Core 文件的行号整体推移后，`AGENTS.md` / `PROGRESS.md` / `HANDOFF.md` 里 30 余处 `文件:行号` 引用全部对不上（CHECK 验收判为阻塞项）。本轮只改文档、不碰源码：按 `grep` 实测行号重映射，并把「对账时含体检」的旧语义改成「对账切『监控中』后由 `ScheduleHealthScan`(`GuardEngine.cs:1100`) 后台单飞跑一次」；`ProtectedCount` 明确写成取 `ShadowStore.IndexedCount`(`ShadowStore.cs:83`) 且不许改回 `ShadowIds().Count`。
+
+### 门禁
+- Core + App + SelfTest 构建：**0 警告 0 错误**。
+- `SelfTest --phase all`：**468 项、失败 0 项、退出码 0**（每改完一个文件跑一次，共 6 次全绿）。
+- 实测对比写在 `PROGRESS.md` 第 7 节「PERF.md 阶段二 · 高危优化执行记录」。未 publish、未部署，安装位仍是 1.1.17.0。
+
 ## [1.1.17] — 2026-12-05
 
 **审计阶段二：修掉 5 条 Medium（配置被误判损坏、命令行静默出错、日志整块读入、命令行引号注入）**

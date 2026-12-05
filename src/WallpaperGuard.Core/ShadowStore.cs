@@ -75,6 +75,20 @@ public sealed class ShadowStore
             return _index.TryGetValue(id, out var entry) ? entry : null;
     }
 
+    /// <summary>
+    /// 索引里的影子张数（O(1)）。用于状态刷新——以前每次 UpdateStatus 都调 ShadowIds()
+    /// 枚举影子根并排序，而 UpdateStatus 有 21 个调用点（阶段一高危 #3）。
+    /// 索引在每次 Build/Remove/Backup 时同步更新，与磁盘的偏差由 InspectHealth 兜底报告。
+    /// </summary>
+    public int IndexedCount
+    {
+        get
+        {
+            lock (_indexLock)
+                return _index.Count;
+        }
+    }
+
     public List<uint> ShadowIds()
     {
         var result = new List<uint>();

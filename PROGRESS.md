@@ -130,13 +130,13 @@
 |---|---|
 | 改 DPI 换算规则（系数/最小缩放/行高） | `src/WallpaperGuard.Core/DpiLayout.cs`（`Plan` 55、`FontPx` 36、`LineBox` 45、`RowHeight` 51） |
 | 改界面缩放取数（检测 DPI、覆盖值） | `src/WallpaperGuard.App/UiControls.cs`（`UiScale` 13、`Initialize` 27、`DetectSystemDpi` 37） |
-| 改影子建立 / 备份 | `src/WallpaperGuard.Core/ShadowStore.cs`（`Build` 79、`Backup` 177、`IsDestinationComplete` 248） |
-| 改对账 / 事件处理 | `src/WallpaperGuard.Core/GuardEngine.cs`（`BackupDetail` 19、`ReconcileCore` 551、`ProcessOrphanShadowLocked` 679、`BackupShadowLocked` 703、`HandleUnsubscribedRemoval` 821、`HandleUnknownRemoval` 842、`RefreshEnvironment` 1078、`UpdateStatus` 1100） |
-| 改磁盘余量预警 | `src/WallpaperGuard.Core/DiskSpace.cs`（`DiskSpaceLevel` 6、`record DiskSpace` 13、`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`Level` 29、`HasRoom` 39、`RootOf` 54、`Check` 76）；预检落点 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入，便于自检）；`BackupOutcome.NotEnoughSpace`；下发 `GuardEngine`（`RefreshEnvironment` 1016、`GuardStatus.Disk` 15）；界面 `DashboardForm.UpdateStatus` 的备份目录行标题 + 琥珀告警条 `ApplyBannerPalette` 678，托盘 `TrayContext.RefreshDiskItem` 143；文案 `DashboardText.DiskSummary/DiskDetail/DiskWarning` 244 起 |
-| 改影子健康检查 | `src/WallpaperGuard.Core/ShadowStore.cs` 的 `record ShadowHealth` 31 与 `InspectHealth` 304（先按索引查 missing/mismatched，再按磁盘查 untracked，只读不修）；刷新点 `GuardEngine.RefreshEnvironment` 1016（对账时含体检，每次备份只刷容量+磁盘）；展示在「已保护壁纸」卡片详情行（`DashboardForm` 字段 32-34、写入 629-640）；文案 `DashboardText.ShadowHealthSummary/ShadowHealthDetail` 282 起 |
-| 改备份容量统计 | `src/WallpaperGuard.Core/BackupInventory.cs`（`record BackupInventory` 7、`Empty` 14、`Scan` 21；只认作品 id 子目录、跳过 `.copying-*`）；扫描触发点 `GuardEngine.cs`（`_backupUsage` 131、对账尾部 584、备份成功后 682、`GuardStatus.BackupUsage` 14 与下发 1024）；目录计量 `ShadowStore.MeasureTree` 269（`MeasureDirectory` 266 委托给它）；文案 `DashboardText.BackupUsage` 115 / `BackupUsageDetail` 126 |
-| 改清理旧备份（回收站） | `src/WallpaperGuard.Core/BackupCleaner.cs`（`BackupItem` 7、`CleanupResult` 13、`RecycleResult` 31、`IRecycler` 37、`ShellRecycler` 50（`_binProbe` 54、前置校验 72-93、`SHFileOperationW` + `FOF_ALLOWUNDO`、后置实测 129-140、`VolumesWithoutGrowth` 151，绝不永久删）、`NativeMethods.QueryRecycleBinItems`、`BackupCleaner.List` 98（只认作品 id 子目录、按修改时间倒序）、`BackupCleaner.Recycle` 152（三重路径校验 + dryRun + 回收站后逐目录实测））；壳层 `GuardEngine.ListBackups` 377 / `CleanupBackupsAsync` 384（抢 `_reconcileGate`，未完不删）；`NativeMethods.SHFileOperation`；窗口 `src/WallpaperGuard.App/CleanupForm.cs`（`BuildLayout` 46、`LoadItems` 230、`UpdateSummary` 276、`Changed` 41、`Result` 44）；入口 `DashboardForm.OpenCleanup` 784 与「备份目录」行的「清理」按钮（474-475），`TrayContext.CleanupRequested` 32 / 菜单 64，接线 `Program.cs:61`；文案 `DashboardText` 295-400（`CleanupSummary` 347、`CleanupSelection` 356、`CleanupConfirm` 365、`CleanupResultText` 377） |
-| 改暂停监控状态机 | `src/WallpaperGuard.Core/GuardEngine.cs`（`IsPaused` 167、`PauseUntilUtc` 177、`Pause` 187、`Resume` 206、`RemainingPause` 223、`EndPauseAsync` 241、`PollOnceAsync` 369、`ProcessPendingUpdatesAsync` 455）；文案 `DashboardText.cs`（`RemainingText` 78、`PauseStatus` 95、`PauseMenuText` 106） |
+| 改影子建立 / 备份 | `src/WallpaperGuard.Core/ShadowStore.cs`（`IndexedCount` 83、`ShadowIds` 92、`Build` 108、`Backup` 206、`IsDestinationComplete` 296、`InspectHealth` 318、`MeasureTree` 366） |
+| 改对账 / 事件处理 | `src/WallpaperGuard.Core/GuardEngine.cs`（`BackupDetail` 19、`PollOnceAsync` 437、`ProcessPendingUpdatesAsync` 544、`ReconcileCore` 576、`ProcessOrphanShadowLocked` 706、`BackupShadowLocked` 730、`HandleUnsubscribedRemoval` 848、`HandleUnknownRemoval` 869、`ProbeLog` 1078、`ScheduleHealthScan` 1100、`RefreshEnvironment` 1142、`UpdateStatus` 1164）） |
+| 改磁盘余量预警 | `src/WallpaperGuard.Core/DiskSpace.cs`（`DiskSpaceLevel` 6、`record DiskSpace` 13、`LowThresholdBytes` 24 = 10 GB、`CriticalThresholdBytes` 27 = 2 GB、`Level` 29、`HasRoom` 39、`RootOf` 54、`Check` 76）；预检落点 `ShadowStore.Backup` 的复制分支前（`probe` 参数可注入，便于自检）；`BackupOutcome.NotEnoughSpace`；下发 `GuardEngine`（`RefreshEnvironment` 1142、`GuardStatus.Disk` 15）；界面 `DashboardForm.UpdateStatus` 的备份目录行标题 + 琥珀告警条 `ApplyBannerPalette` 692，托盘 `TrayContext.RefreshDiskItem` 147；文案 `DashboardText.DiskSummary/DiskDetail/DiskWarning` 305 起 |
+| 改影子健康检查 | `src/WallpaperGuard.Core/ShadowStore.cs` 的 `record ShadowHealth` 31 与 `InspectHealth` 318（先按索引查 missing/mismatched，再按磁盘查 untracked，只读不修）；**PERF 高危 4 之后体检不在对账主路径**——`GuardEngine.RefreshEnvironment` 1142 的三个调用点（407 清理后 / 674 对账尾 / 773 备份成功）全部 `includeHealth: false`，体检由 `ScheduleHealthScan` 1100 在对账切「监控中」后后台跑一次（单飞）；展示在「已保护壁纸」卡片详情行（`DashboardForm` 字段 32-34、写入 629-640）；文案 `DashboardText.ShadowHealthSummary/ShadowHealthDetail` 282 起 |
+| 改备份容量统计 | `src/WallpaperGuard.Core/BackupInventory.cs`（`record BackupInventory` 7、`Empty` 14、`Scan` 21；只认作品 id 子目录、跳过 `.copying-*`）；扫描触发点 `GuardEngine.cs`（`_backupUsage` 133、对账尾部刷新 674、备份成功后刷新 773、`GuardStatus.BackupUsage` 14 与下发 1197）；目录计量 `ShadowStore.MeasureTree` 366（`MeasureDirectory` 363 委托给它）；文案 `DashboardText.BackupUsage` 115 / `BackupUsageDetail` 126 |
+| 改清理旧备份（回收站） | `src/WallpaperGuard.Core/BackupCleaner.cs`（`BackupItem` 7、`CleanupResult` 13、`RecycleResult` 31、`IRecycler` 37、`ShellRecycler` 50（`_binProbe` 54、前置校验 67-93、`SHFileOperationW` + `FOF_ALLOWUNDO`、后置实测 132-141、`VolumesWithoutGrowth` 151，绝不永久删）、`NativeMethods.QueryRecycleBinItems` 31、`BackupCleaner.List` 175（只认作品 id 子目录、按修改时间倒序）、`BackupCleaner.Recycle` 229（三重路径校验 + dryRun + 回收站后逐目录实测））；壳层 `GuardEngine.ListBackups` 381 / `CleanupBackupsAsync` 388（抢 `_reconcileGate`，未完不删）；`NativeMethods.SHFileOperation`；窗口 `src/WallpaperGuard.App/CleanupForm.cs`（`BuildLayout` 46、`LoadItems` 230、`UpdateSummary` 276、`Changed` 41、`Result` 44）；入口 `DashboardForm.OpenCleanup` 800 与「备份目录」行的「清理」按钮（486-489），`TrayContext.CleanupRequested` 32 / 菜单 64，接线 `Program.cs:90`；文案 `DashboardText` 295-400（`CleanupSummary` 347、`CleanupSelection` 356、`CleanupConfirm` 365、`CleanupResultText` 377） |
+| 改暂停监控状态机 | `src/WallpaperGuard.Core/GuardEngine.cs`（`IsPaused` 178、`PauseUntilUtc` 188、`Pause` 198、`Resume` 217、`RemainingPause` 234、`EndPauseAsync` 252、`PollOnceAsync` 437、`ProcessPendingUpdatesAsync` 544）；文案 `DashboardText.cs`（`RemainingText` 78、`PauseStatus` 95、`PauseMenuText` 106） |
 | 改备份详情文案（触发/成功失败） | `src/WallpaperGuard.Core/DashboardText.cs`（`BackupTrigger` 45、`BackupStatusWord` 70、`BackupDetailText` 74） |
 | 改日志解析 | `src/WallpaperGuard.Core/WorkshopLog.cs`（5 类事件；`LastRemovalEvent` 72 记录每张壁纸最近一条删除事件与行号） |
 | 改配置项 / 默认值 | `src/WallpaperGuard.Core/AppConfig.cs` |
@@ -146,15 +146,15 @@
 | 改主界面布局 | `src/WallpaperGuard.App/DashboardForm.cs`（`RepaintAll` 101、`BuildLayout` 122、`BuildHeader` 171、`BuildCards` 237、`BuildCard` 270、`BuildError` 371、`BuildActions` 399、`BuildPaths` 444、`AddPathRow` 499、`BuildFooter` 525、`LayoutFooter` 563、`UpdateStatus` 614、`ApplyBannerPalette` 692、`PhasePalette` 708、`OnTogglePause` 722、`OnReconcile` 748、`OpenSetupWizard` 828；字段 `_backupPathRow` 40） |
 | 改主题色 / 控件样式 | `src/WallpaperGuard.App/UiControls.cs`（`UiTheme` 68，**自绘铺底 `BackdropOf` 111 / `FillBackdrop` 121——圆角控件必须整块铺父容器色，否则四角会黑**、`Button` 127、`RoundedPanel` 147、`RoundedButton` 195、`StatusPill` 326、`GlyphBadge` 412、`PathRow` 524（`Caption` 580、`ActionRequested` 599、`SetHint` 602、`TrailingWidth` 607），自带 ToolTip） |
 | 改界面文案 | `src/WallpaperGuard.Core/DashboardText.cs`（纯函数，P8 断言） |
-| 改首次运行引导 / 路径设置 / 换机自愈 / 多库展示 | UI `src/WallpaperGuard.App/SetupWizardForm.cs`（`BuildFields`、`AutoFill`、`UpdateInspection` 460、`RefreshLibraries` 479、`OnSave`；`WizardMode` 8 的 FirstRun/Settings/Repair 决定标题/说明/按钮文案，`ModeName` 576）；探测/推荐/校验 `src/WallpaperGuard.Core/SetupProbe.cs`（`DetectSteamPath` 94、`SuggestShadowRoot`、`SuggestBackupRoot`、`Inspect`、`SetupIssue`、`SteamLibrary` 54、`ListLibraries` 68、`NeedsRepair` 91）；配置深拷贝 `AppConfig.cs` 的 `Clone()`；文案 `DashboardText.cs` 150-300（`SetupHeaderTitle`、`SettingsWindowTitle` 218、自愈小节 244-300 的 `RepairWindowTitle`/`RepairReason` 259/`LibrarySummary` 287/`DataDirSummary` 300）；触发条件 `CommandLineOptions.ShouldRunSetup` 24、接线 `Program.cs` 的 `RunSetupIfNeeded` 134 与 `RunRepairIfNeeded` 170；运行中入口 `DashboardForm.cs`（`OpenPathSettings`、`BuildActions` 的 `settings` 按钮、`OpenSetupWizard` 828）与 `TrayContext.cs`（`PathSettingsRequested`、菜单项） |
-| 改托盘菜单 / 图标切换 | `src/WallpaperGuard.App/TrayContext.cs`（`_usageItem` 16、菜单加入 52、`UpdateStatus` 81、`RefreshPauseItems` 112、`RefreshUsageItem` 125、`Pause` 131、`ResumeMonitor` 146、`TrayIconColor` 160、`IconForPhase` 169） |
-| 改便携数据目录 / 配置与日志落点 | `src/WallpaperGuard.Core/AppConfig.cs`（`DefaultDataDir` 19、`DataDir` 29、`UsesCustomDataDir` 32、`ConfigPath` 34、`UseDataDir` 40）；参数解析 `src/WallpaperGuard.App/CommandLineOptions.cs`（`PortableDataFolderName` 22、`--portable` 49、`--data-dir` 52、收尾 `UseDataDir` 90）；启动链 `Program.cs:30`；自启动命令 `StartupManager.cs` 的 `BuildCommand(string?)` 48 |
+| 改首次运行引导 / 路径设置 / 换机自愈 / 多库展示 | UI `src/WallpaperGuard.App/SetupWizardForm.cs`（`BuildFields`、`AutoFill`、`UpdateInspection` 460、`RefreshLibraries` 479、`OnSave`；`WizardMode` 8 的 FirstRun/Settings/Repair 决定标题/说明/按钮文案，`ModeName` 576）；探测/推荐/校验 `src/WallpaperGuard.Core/SetupProbe.cs`（`DetectSteamPath` 94、`SuggestShadowRoot`、`SuggestBackupRoot`、`Inspect`、`SetupIssue`、`SteamLibrary` 54、`ListLibraries` 68、`NeedsRepair` 91）；配置深拷贝 `AppConfig.cs` 的 `Clone()`；文案 `DashboardText.cs` 150-300（`SetupHeaderTitle`、`SettingsWindowTitle` 218、自愈小节 244-300 的 `RepairWindowTitle`/`RepairReason` 259/`LibrarySummary` 287/`DataDirSummary` 300）；触发条件 `CommandLineOptions.ShouldRunSetup` 24、接线 `Program.cs` 的 `RunSetupIfNeeded` 155 与 `RunRepairIfNeeded` 191；运行中入口 `DashboardForm.cs`（`OpenPathSettings`、`BuildActions` 的 `settings` 按钮、`OpenSetupWizard` 828）与 `TrayContext.cs`（`PathSettingsRequested`、菜单项） |
+| 改托盘菜单 / 图标切换 | `src/WallpaperGuard.App/TrayContext.cs`（`_usageItem` 16、菜单加入 60-61、`UpdateStatus` 93、`RefreshPauseItems` 127、`RefreshUsageItem` 140、`Pause` 156、`ResumeMonitor` 171、`TrayIconColor` 185、`IconForPhase` 194） |
+| 改便携数据目录 / 配置与日志落点 | `src/WallpaperGuard.Core/AppConfig.cs`（`DefaultDataDir` 19、`DataDir` 29、`UsesCustomDataDir` 32、`ConfigPath` 34、`UseDataDir` 40）；参数解析 `src/WallpaperGuard.App/CommandLineOptions.cs`（`PortableDataFolderName` 22、`--portable` 56、`--data-dir` 59、收尾 `UseDataDir` 105）；启动链 `Program.cs:49`；自启动命令 `StartupManager.cs` 的 `BuildCommand(string?)` 48 |
 | 改启动 / 单实例 / 退出 | `src/WallpaperGuard.App/Program.cs`、`ShowDashboardSignal.cs`、`StartupManager.cs`、`CommandLineOptions.cs` |
 | 改“打开目录/文件”行为 | `src/WallpaperGuard.App/ShellLauncher.cs` |
-| 改通知气泡 | `src/WallpaperGuard.App/WinNotifier.cs`（`UiText.Truncate` 也在里面，46 行起）；**Core 侧唯一出口** `GuardEngine.Notify(NotificationLevel, title, message)` 1149（先判 `_config.Notify` 1151，再 try/catch 调 `_notifier.Notify`，失败只 `_log.Warn("通知失败：…")`）；现有 18 处调用点见 `grep -n "Notify(NotificationLevel" src/WallpaperGuard.Core/GuardEngine.cs`——备份五结局（成功 749 / 已存在 713·758 / 目标不完整 718·763 / 空间不足 798 / 失败 815）、影子缺失 781、影子建立失败 642、影子刷新失败 913、无法恢复 853、对账失败 295·367、暂停恢复 209·226·258、取消订阅 692·838 |
+| 改通知气泡 | `src/WallpaperGuard.App/WinNotifier.cs`（`UiText.Truncate` 也在里面，46 行起）；**Core 侧唯一出口** `GuardEngine.Notify(NotificationLevel, title, message)` 1213（先判 `_config.Notify`，再 try/catch 调 `_notifier.Notify`，失败只 `_log.Warn("通知失败：…")`）；现有 18 处调用点见 `grep -n "Notify(NotificationLevel" src/WallpaperGuard.Core/GuardEngine.cs`——备份五结局（成功 776 / 已存在 740·790 / 目标不完整 745·790 / 空间不足 825 / 失败 842）、影子缺失 808、影子建立失败 667、影子刷新失败 940、无法恢复 880、对账失败 299·371、暂停恢复 213·230·262、取消订阅 719·865 |
 | 换图标 | `assets/icon-src.png`、`assets/tray-src.png` → 跑 `tools/IconPack` → 构建 → 发布 |
-| 改清理的回收站实测保险 | `src/WallpaperGuard.Core/NativeMethods.cs`（`SHQueryRecycleBin` 27、`QueryRecycleBinItems` 31、`SHQueryRecycleBinInfo` 结构）+ `src/WallpaperGuard.Core/BackupCleaner.cs` 的 `ShellRecycler`（`_binProbe` 54 可注入 / 前置校验 72 / 后置实测 129 / `VolumesWithoutGrowth` 151）；文案 `DashboardText.CleanupIntro`；自检 `RunP13` 的 `new ShellRecycler(_ => null)` 与四条纯函数断言 |
-| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 155（含 `Clone` 深拷贝 4 项与数据目录切换 5 项）/ `RunP1` 210 / `RunP2` 256 / `RunP3` 372 / `RunP4` 435（含备份容量 7 项）/ `RunP4Events` 556 / `RunP5` 633 / `RunP10` 680（暂停监控）/ `RunP8` 771（含容量文案 5 项）/ `RunP9` 858 / `RunP11` 917（首次运行引导 + 路径设置文案）/ `RunP12` 1051（磁盘余量与影子体检）/ `RunP13` 1171（清理旧备份：文案、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端），夹具 `FakeRecycler` 1299） |
+| 改清理的回收站实测保险 | `src/WallpaperGuard.Core/NativeMethods.cs`（`SHQueryRecycleBin` 28、`QueryRecycleBinItems` 31、`SHQueryRecycleBinInfo` 结构 48）+ `src/WallpaperGuard.Core/BackupCleaner.cs` 的 `ShellRecycler`（`_binProbe` 54 可注入 / 前置校验 67-93 / 后置实测 132-141 / `VolumesWithoutGrowth` 151）；文案 `DashboardText.CleanupIntro`；自检 `RunP13` 的 `new ShellRecycler(_ => null)` 与四条纯函数断言 |
+| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（`RunP0` 159（含 `Clone` 深拷贝 4 项与数据目录切换 5 项）/ `RunP1` 265 / `RunP2` 318 / `RunP3` 434 / `RunP4` 523（含备份容量 7 项）/ `RunP4Events` 677 / `RunP5` 754 / `RunP10` 801（暂停监控）/ `RunP8` 892（含容量文案 5 项）/ `RunP9` 979 / `RunP11` 1038（首次运行引导 + 路径设置文案）/ `RunP12` 1227（磁盘余量与影子体检）/ `RunP13` 1343（清理旧备份：文案、`CleanupResultText` 四结局、List 过滤与倒序、dryRun/Skipped/回收站失败保留、引擎端到端）/ `RunP14` 1569（命令行解析），夹具 `FakeRecycler` 1491） |
 
 ## 5. 已完成（能力清单）
 
@@ -194,7 +194,7 @@
 - **多库只展示、不改影子机制**（v1.1.15）：硬链接要求同卷这条不变量没动，跨卷的库仍然建不了影子；向导只把它**说出来**（整行标红），不会替你搬影子目录。
 - **路径设置改完要重启才生效**（v1.1.10）：不热重载正在运行的 `GuardEngine`，因为影子根/备份根一换，旧 `index.json` 与新目录就是两套状态；程序只写配置并提示重启。
 - **磁盘余量只看备份卷、且只挡复制**（v1.1.11）：同卷 `Directory.Move` 不消耗空间，所以不做预检；真正会写满盘的是跨卷复制与用户自己往里丢文件。阈值固定 10 GB（偏低）/ 2 GB（危险）写在 `DiskSpaceProbe`，不做配置项。读不到磁盘（网络盘断开/盘符消失）时按“未知”处理，**不阻断备份**——宁可备份可能失败，也不因为探测失败而拒绝保护。
-- **影子体检只在启动对账与手动对账时跑**（v1.1.11）：它要逐目录实测文件数，1,085 张影子时开销不小；每次备份成功后只刷容量与磁盘余量。体检结果只用于展示与 WARN 日志，**程序不会自动修复或删除对不上的影子**（那是唯一的副本线索，交给用户判断）。
+- **影子体检不在对账主路径上**（v1.1.11 引入体检，2026-12-05 PERF 高危 4 改为后台）：它要逐目录实测文件数，1,085 张影子实测 1.3–1.8 s，原先同步挡在「对账中→监控中」之间；现在对账切「监控中」之后由 `ScheduleHealthScan` 后台单飞跑一次（`Interlocked` 单飞、`Task.Run` 不传 token），结果晚几百毫秒刷到界面；每次备份成功后只刷容量与磁盘余量。手动对账走同一条路径。体检结果只用于展示与 WARN 日志，**程序不会自动修复或删除对不上的影子**（那是唯一的副本线索，交给用户判断）。
 - **按钮“黑底”未能在 `PrintWindow` 下复现**（v1.1.14 修复后）：修复依据是渲染路径推断 + "所有区域纯黑像素为 0"的实测，旧基线 `v1113-main-96.png` 也是 0。若再看到黑角，**先用 `CopyFromScreen` 截图**（能截到系统层），别只用 `PrintWindow`；新增任何圆角控件都必须在 `OnPaintBackground` 与 `OnPaint` 开头调 `UiTheme.FillBackdrop`，否则会重演。
 - **托盘证据来自 Win11 溢出面板的折叠区**（v1.1.14）：任务栏可见区放哪些图标由系统与用户控制；本机只有 125%，144 DPI 下走 24px 帧（墨迹 19x24 同样撑满）但未在 144 真实环境目视。
 - **深色主题 / 高对比度未适配**，界面固定浅色。
@@ -204,6 +204,377 @@
 - 真实 Steam 库**只读**：从未执行真实取消订阅/下架；安全证据来自 P2/P4 沙箱等价测试。
 
 ## 7. 待办候选（均未开始，按价值排序）
+
+### PERF.md 阶段一 · 优化报告：三维度只读审查（2026-12-05）
+
+> 审查维度：① 资源占用（目标=backend）② 数据库（目标=订单相关代码）③ IO 网络（目标=整个项目）。
+> 本轮 **只读诊断，未修改任何代码**（`git status` 应为干净；全部结论带 文件:行号 证据，采不到的写“未知”）。
+> 基线：本机真实实例 PID 12624（`D:\WallpaperGuard\app\WallpaperGuard.exe --minimized`，1.1.17.0）+ 真实库（影子 1085 张 / 18,498 文件 / 54 GB；备份 350 文件 / 3.4 GB）。
+> 合计 **确认 25 项 / 疑似 3 项 / 未知 3 项**（其中 5 条跨维度重复，去重后为 **20 条独立问题**），合并优化计划见本节末尾。
+
+#### 0. 全局基线（只读实测，三维度共用）
+
+- **CPU**：空转 60 s 采样 CPU 增量 0.046875 s ≈ **0.078 % 单核**（另一轮 2 分钟累计 1.031 s，量级一致）。
+- **内存/句柄/线程**：WS 91,418,624 → 91,570,176 B（60 s，+151 KB，属分配抖动而非增长）；PM 46,022,656 → 46,096,384 B；handles 315–324、threads 11–14 来回抖动，**无单调增长 → 无句柄/线程泄漏**。
+- **state.json**：170 B，20 s 内 mtime 变化 **10 次**（严格 ~2.0 s 一次）；8 次采样正文除 `SavedUtc` 外完全相同、`Offset` 恒为 2534974 → 纯空转重写。
+- **启动对账**：「对账中→监控中」**2.29 s**，其中影子体检 **1345.63 ms**（Node 复刻 `EnumerateFilesSafe` + 逐文件 stat）/ 1745.86 ms（另一路探针）。
+- **微基准**（本机 SSD 热缓存）：`stat` 单次 0.0495 ms；`开+读 Length+关` 0.1032 ms；影子根 readdir(1086 项) 0.3109 ms；270,225 B 的 index.json **写+rename 1.499 ms**；单影子目录逐文件 stat 0.0753 ms/文件；`mkdir`（目录已存在）0.0553 ms；备份根递归 walk（359 文件/3.4 GB）33.53 ms；工坊日志 25,606 行 split+scan 仅 3.41 ms。
+- **结构性事实**：全项目 **0 个 Timer**（`grep 'System.Threading.Timer|new Timer|DispatcherTimer'` 无命中，唯一定时器是 `Program.cs:100-109` 的冒烟计时器，`:117` Dispose）；事件订阅仅 3 处且都配对退订（`DashboardForm.cs:56/:898`、`TrayContext.cs:84/:298`）；GDI 对象全部 `using` 释放。
+
+#### 一、资源占用（目标=backend）
+
+结论：**确认 11 项 / 疑似 2 项 / 未知 1 项**。空闲占用几乎全部来自“每 2 s 一次的轮询开销”，启动峰值几乎全部来自影子体检；**没有发现泄漏**。
+
+##### 高危（必做）
+
+1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:450-451` + `:1067-1089` + `src/WallpaperGuard.Core/WorkshopLog.cs:97-111` — 每 tick 3 次 stat + 1 次开句柄
+   原因：`GetLogLength()` 与 `GetLogCreationTicks()` 各自 `new FileInfo(_logPath)`（2 次独立 stat），`ReadFrom` 再 `new FileStream(...)` + `stream.Length`（第 3 次），且 **`if (offset == length) return`（`WorkshopLog.cs:110-111`）在开流之后**——空转也要开一次句柄。实测 1.242 ms/轮。
+   建议：一次 `FileInfo` 同时取 `Length` 与 `CreationTimeUtcTicks`；`ReadFrom` 先比 size、相等直接返回，不进 `FileStream`。
+   预期收益：1.44 ms / 2 s ≈ **0.072 % 单核**，几乎就是实测空转 0.078 % 的全部；改完空转 CPU 基本归零。
+   验证方式：同一探针复测 2 分钟 CPU 差值 + 句柄数。
+
+2. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:501-503` + `:82-98` — 轮询每 2 s **无条件** `SaveState()`
+   原因：`PollOnceAsync` 尾部不看有无事件、不看 offset 是否变化，直接 `_offset = result.NextOffset; SaveState();`；`StateStore.Save` 是 `File.WriteAllText(tmp)` + `File.Move(tmp, _path, true)`，无脏检查、无节流。
+   建议：只有 `_offset`/`_logCreationTicks` 真的变了才写，再加 5–10 s 最小间隔兜底。
+   预期收益：**43,200 次写/天 → 0 次**；省 43,200 × 0.833 ms ≈ **36 s CPU/天**，并消掉等量 SSD 小写。
+   验证方式：连续 60 s 采 `%APPDATA%\WallpaperGuard\state.json` 的 mtime，期望无事件时 0 次变化。
+
+3. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:1145`（`UpdateStatus` 内）+ `src/WallpaperGuard.Core/ShadowStore.cs:78-92` — 持 `_statusGate` 全量枚举影子根，共 **22 个调用点**
+   原因：每次构造 `GuardStatus` 都 `_shadows.ShadowIds().Count`，而 `ShadowIds()` 是 `Directory.EnumerateDirectories` + `uint.TryParse` + `Sort`（实测 1.04 ms 热 / 14.08 ms 冷）。**锁内做 IO**，而 `Pause`(`:197`)/`Resume`(`:216`)/`RemainingPause`(`:233`)/每 2 s 的 `IsPaused`(`:177`) 共用这把锁；对账循环 `:660` 每张失败都会触发一次。
+   建议：`ProtectedCount` 取 `ShadowStore` 维护的 `_index.Count`（`ShadowStore.cs:49` 已有字典），`ShadowIds()` 移出锁；对账批量失败合并成一次刷新。
+   预期收益：每次 1.04–14.08 ms 的枚举+排序消失；100 张失败省 0.1–1.4 s，并降低 UI 线程与引擎线程的锁争用。
+   验证方式：隔离配置注入 100 张失败，临时计数 `ShadowIds` 调用次数与对账总时长。
+
+4. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:304-347` + `:352-373` + `src/WallpaperGuard.Core/GuardEngine.cs:1106`（触发点 `:667`）— 影子体检全量逐文件 stat，占启动对账 **76 %**
+   原因：`InspectHealth` 对索引里每张影子调 `MeasureTree`，后者对每个文件 `new FileInfo(file).Length`（18,498 次 stat / 54 GB）。它跑在 `RefreshEnvironment` 内、属于 `Start()→ReconcileAsync` 关键路径，期间主窗显示“对账中”、`_reconcileGate` 被占。`GuardEngine.cs:1093-1096` 的注释自认“影子多时开销明显”。
+   建议：体检**退出启动关键路径**——对账结束先切“监控中”，再后台跑一次体检并单独刷状态；或分批 + 可取消、批间让出线程。
+   预期收益：启动感知延迟 2.29 s → **约 0.55 s**；代价是体检结论晚几百毫秒出现（它只用于展示与 WARN，见第 6 节“不会自动修复”）。
+   验证方式：日志「对账中→监控中」时间差；同时确认体检数值仍刷到主界面与托盘。
+
+##### 中危（建议做）
+
+1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:765` + `:1099` + `src/WallpaperGuard.Core/BackupInventory.cs:21-60` — 每次备份成功都全量重扫备份根
+   原因：`RefreshEnvironment(includeHealth: false)` 里 `BackupInventory.Scan` 遍历备份根并对每张 `MeasureTree`（实测 350 文件冷 68.73 ms / 热 33.53 ms）。
+   建议：备份成功后只按增量更新容量（新增那一张的体积 + 一次顶层枚举）。
+   预期收益：一次备份省 33–69 ms 同步 IO；密集备份时按张数累加。
+   验证方式：连续触发两次备份，对比状态刷新耗时。
+
+2. [确认] `src/WallpaperGuard.Core/Logger.cs:23-40` — 每行日志都开/关一次文件句柄，同步写
+   原因：`lock (_gate) { File.AppendAllText(CurrentLogPath, ...) }`，无 `StreamWriter` 缓冲、无队列、无异步；`CurrentLogPath`(`:10`) 每次现拼日期。实测 0.171 ms/行，调用点分布在工作线程关键路径（对账每 10 张一条 `:654-655`、每次备份 2–3 条）。
+   建议：持有一个 `StreamWriter`（`AutoFlush` 关、按行/定时 flush），或后台队列单写线程。
+   预期收益：单行成本降一个量级；日志风暴（连续失败）时不再拖慢对账。当前稳态日志量很低（12-05 仅 1,201 B），属“防患”。
+   验证方式：压 1000 行日志，对比总耗时与句柄数。
+
+3. [确认] `src/WallpaperGuard.App/CleanupForm.cs:36-37` + `:230-261` — 清理窗口在 **UI 线程同步**扫全部备份
+   原因：构造函数直接 `LoadItems()` → `_engine.ListBackups()` → `BackupCleaner.List` 对每个备份目录 `MeasureTree`；`OnRecycle`(`:333-382`) 完成后又在 UI 线程重扫一次。
+   建议：`await Task.Run(...)`，列表先出、体积回填（或显示“统计中”）。
+   预期收益：窗口打开与删后刷新各少卡 33–69 ms；备份涨到几千文件后线性放大。
+   验证方式：备份文件数 ×10 的隔离夹具，量窗口出现与刷新耗时。
+
+4. [确认] `src/WallpaperGuard.App/DashboardForm.cs:614-689` — `UpdateStatus` 无脏检查，每次全量刷控件
+   原因：无条件 `_phasePill.SetStatus`、3 个 Label 文本、2 处行高、**6 次 `SetToolTip`**、`_backupPathRow.Caption`、`ApplyBannerPalette`、`_root.RowStyles[2].Height` 赋值。`ApplyBannerPalette`(`:692-706`) 有颜色短路，其余没有。
+   建议：按 `GuardStatus` 字段分组做差量，`SetToolTip` 只在文本变化时调。
+   预期收益：单次刷新成本下降；当前只在状态变化时触发（非周期），属顺手做。
+   验证方式：对账期间 100 次状态刷新，临时 `Stopwatch` 对比总耗时。
+
+5. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:609-621` — 判断“备份已存在”时逐文件 `MeasureDirectory`
+   原因：`content` 无该 id 且无影子时，若备份目录存在就 `_shadows.MeasureDirectory(existingDest).Files > 0` 区分“已备份”与“无法恢复”（每张候选一次全量 stat）。
+   建议：改用 first-file-wins（`EnumerateFiles(...).Any()`）。
+   预期收益：该分支 O(文件数) → O(1)；真实库此分支几乎不命中，属边界优化。
+   验证方式：造 1 万文件的备份目录，对比判定耗时。
+
+##### 低危（可选）
+
+1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:115` + `:1091` — `_itemLocks`（`GetOrAdd`）只增不删
+   原因：每个见过的 id 留一个 `object`，按作品数封顶、单条 40 B 量级；1085 张 ≈ 43 KB，进程级无回收。
+   建议：不改；若要改，在 `Remove` 成功后 `TryRemove`。
+   预期收益：< 0.1 MB；纯整洁性。
+   验证方式：无需。
+
+2. [确认] `src/WallpaperGuard.App/UiControls.cs:254-267`、`:378-390` — 每帧新建 `GraphicsPath`/`SolidBrush`/`Pen`。**均已 `using` 释放、窗口无定时器，实测无热点**，登记在此防止重复排查。
+
+##### 疑似
+
+1. [疑似] `src/WallpaperGuard.Core/GuardEngine.cs:538-568`（`:550`）— `ProcessPendingUpdatesAsync` 每 2 s 全表遍历 `_pendingUpdates`
+   原因：`foreach` 无早退；稳态该表通常为空（实测空转无相关日志），但**夜间批量更新的峰值条目数未采到**。
+   建议：维护“最早到期时刻”，未到点直接返回；或改 `PriorityQueue`。
+   预期收益：稳态可忽略；上百张同时更新时省 100 次字典遍历/2 s（微秒级），价值在语义清晰。
+   验证方式：隔离配置注入 200 条 `ChangedCached`，观察刷新期 tick 耗时。
+
+2. [疑似] `src/WallpaperGuard.Core/Logger.cs:12-17` + `:42-64` — 日志 30 天保留只在**构造函数**执行一次
+   原因：`Cleanup()` 仅 `Logger` 构造时调用；常驻进程跨日也不触发。按当前速率（< 0.5 MB/天）风险极低。
+   建议：在 `CurrentLogPath` 跨日切换点顺带跑一次，或每日一次。
+   预期收益：磁盘占用可控（当前收益近 0）。
+   验证方式：改系统日期跨日，或单测触发条件。
+
+##### 未知
+
+1. **WS 91.2 MB 的构成未做堆快照**：沙箱下 `dotnet-dump`/`dotnet-counters` 未跑，只能说“2 分钟不增长、无泄漏”，无法区分 `.NET + WinForms` 基线与索引/日志缓存。要做内存优化需先允许提权采集。
+
+#### 二、数据库（目标=订单相关代码）
+
+结论：**该模块在本仓库不存在**。全仓（含 tests/tools）`grep 'SqlConnection|SqlCommand|SQLite|EntityFrameworkCore|DbConnection|OleDb|LiteDB|Dapper|IDbConnection|ConnectionString'` → **0 命中**；`grep '订单|Order|Purchase|Payment|Cart|Checkout|Invoice'` 只命中 3 处 LINQ `OrderBy(x => x.Id)`（`GuardEngine.cs:594`、`ShadowStore.cs:497`、`SteamWorkshop.cs:155`），**无订单/支付/购物车域代码**。
+因此本节按**数据持久化层**审查：项目用 3 个 JSON 文件充当存储（`config.json` / `state.json` / `index.json`），**确认 4 项 / 疑似 1 项 / 未知 1 项**。
+
+##### 高危（必做）
+
+1. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:151-155` + `:176-180` + `:493-507` — 索引每变更一次就**全量重写**整个 `index.json`
+   原因：`Build` 在 `_indexLock` 内加一条后立刻 `SaveIndexLocked()`，`Remove` 同理；`SaveIndexLocked` 是“全量序列化 + 写 .tmp + rename”（270,225 B / 1085 条，实测 1.499 ms/次）。`GuardEngine.ReconcileCore`(`:629-649`) **逐张**调 `Build` → 首次安装/大规模重建等于 N 次全量重写。
+   建议：加脏标记 + 批量落盘（对账循环结束 / 每 N 条 / 1 s 节流），`Build/Remove` 只置 `_indexDirty`。
+   预期收益：冷启建 1085 张时省 1084 次全量写 ≈ **1.76 s CPU + 约 146 MB 冗余写**（按索引线性增长推算）；稳态（不建不删）零影响。
+   验证方式：ProcMon 数 `index.json` 写入次数，或阶段二加临时计数；对比一次全量重建总耗时。
+
+##### 中危（建议做）
+
+1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:38-43` + `src/WallpaperGuard.Core/ShadowStore.cs:7-15` — 持久化格式**无 schema 版本字段**
+   原因：`GuardState` 只有 `LogPath/Offset/CreationTimeUtcTicks/SavedUtc`，`ShadowEntry` 只有 6 个字段，两个文件都没有 `Version`；将来改字段语义（比如 ticks 换成别的基准）时旧文件会被**静默反序列化成默认值**，表现为“状态丢失”而非报错。`grep 'SchemaVersion|"version"'` → 0 命中。
+   建议：加一个 `SchemaVersion` 字段 + 读时校验，不认识就按损坏处理（改名 `.bad-*`）。
+   预期收益：避免未来升级时的静默数据错误；当前无性能收益。
+   验证方式：手改 state.json 塞 `SchemaVersion: 99`，确认走损坏分支并 WARN。
+
+2. [确认] `src/WallpaperGuard.App/Program.cs:8` + `:13` — 单实例互斥量用 `Local\WallpaperGuard.SingleInstance`
+   原因：`Local\` 是**每登录会话**命名空间。同一台机器上换用户登录 / 多用户 RDP 时，两个会话各持一把锁、同时操作**同一份** `%APPDATA%\WallpaperGuard\`（state.json / index.json / 日志），互相覆盖——正是上面“无事务、无锁”的 JSON 存储最怕的场景。代码侧无文件锁、无 PID 校验。
+   建议：改用 `Global\`（或 `Local\` + 数据目录上的文件锁双保险）。**注意这是行为变更**：改后同机其他用户会话将只唤醒已有实例而不是各自启动，需要用户确认这是期望行为。
+   预期收益：消除多会话并发写同一份 JSON 的破坏性风险（数据安全项，非性能项）。
+   验证方式：两个会话各启一份，确认第二个只唤醒第一个；再验证 `Global\` 下同一用户重复启动仍正常。
+
+3. [确认] `src/WallpaperGuard.Core/AppConfig.cs:99-102`、`src/WallpaperGuard.Core/ShadowStore.cs:479-490`、`src/WallpaperGuard.Core/GuardEngine.cs:72` — 损坏恢复一律“改名 `.bad-*` 当空”
+   原因：三处 `catch` 都只改名然后用空数据继续，无校验和、无备份副本。`index.json` 丢失后 `_index` 为空，下一次对账会把 1085 张影子全部按 `entry == null`（`GuardEngine.cs:634-636`）判为需要重建 → **又触发 1085 次全量索引重写**（与上一高危叠加）。
+   建议：索引写盘时同时留一份 `.bak`；损坏时先试 `.bak`，失败再当空。
+   预期收益：索引损坏后避免全量重建（小时级 IO + 全量硬链接重建）。
+   验证方式：手工截断 index.json，确认从 `.bak` 恢复且不触发全量 Build。
+
+##### 疑似
+
+1. [疑似] `src/WallpaperGuard.Core/AppConfig.cs:168-177` + `src/WallpaperGuard.Core/GuardEngine.cs:88-92` + `src/WallpaperGuard.Core/ShadowStore.cs:493-507` — 三处写盘都是 `WriteAllText(tmp)` + `File.Move(..., true)`，**无 `Flush(true)`/`WriteThrough`**（`grep 'Flush\('` 全仓仅 `WorkshopLog.cs:100` 的读流）
+   原因：`File.WriteAllText` 只保证内容进了 OS 缓存，`File.Move` 是元数据操作。正常进程崩溃安全（读者看到的是旧文件或新文件），但**掉电/硬复位**时可能得到“元数据已提交、内容未落盘”的空/截断文件。影响面：offset 丢失 = 重读日志（幂等，无数据损失）；index 丢失 = 见上一条。
+   建议：不必给每次写都加 fsync（每 2 s 一次会显著伤性能）；先做“state 不空转写”，再对 index 的批量落盘加一次 `Flush(true)`。
+   预期收益：把“掉电丢索引”的窗口从每次变更缩到一次落盘；成本是每批一次 fsync（< 5 ms）。
+   验证方式：难以在本机复现掉电；改为代码审查 + 单测里确认 `Flush(true)` 被调用。
+
+##### 未知
+
+1. **真实下架/取消订阅触发备份时的写入完整性未测**：从未在真实库执行删除事件（安全约束），备份与索引更新的并发表现只能靠 P2/P4 沙箱等价测试推断。
+
+#### 三、IO 网络（目标=整个项目）
+
+结论：**项目零网络**。全仓 `grep 'HttpClient|WebRequest|WebClient|Socket|TcpClient|Dns\.|Uri\(|https?://|System\.Net'` → **0 命中**；唯一“外部进程”调用是 `src/WallpaperGuard.App/ShellLauncher.cs:12-16` 的 `Process.Start(explorer.exe)`。全部 IO 都是本地文件（Core 内 130 处 `File/Directory/FileInfo/FileStream` 命中），**确认 10 项 / 未知 1 项**。
+
+##### 高危（必做）
+
+1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:450-451` + `src/WallpaperGuard.Core/WorkshopLog.cs:97-111` — 每 2 s 至少 3 次文件元数据查询 + 1 次句柄开关，**空转也不省**
+   原因与收益同第一节高危 1（跨维度同一条）：`ReadFrom` 的提前返回在 `new FileStream` 之后，空转时白开一次句柄。
+   建议：`FileInfo` 一次取长 + 建时，`ReadFrom` 先比 size 再开流。
+   验证方式：ProcMon 观察空转 60 s 内对 `workshop_log.txt` 的 CreateFile 次数，期望从 30 次降到 0。
+
+2. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:501-503` + `:82-98` — 每 2 s 一次 170 B 的“写 tmp + rename”，**43,200 次/天**（跨维度同第一节高危 2）
+   原因/建议/收益同上。IO 视角补充：每次是 2 个元数据操作 + 1 次内容写，即使 170 B 也会在 SSD 上留下写放大。
+   验证方式：`fsutil` 或 ProcMon 统计 24 h 内 state.json 的写入次数。
+
+3. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:151-155` + `:493-507` — `index.json` 全量重写（跨维度同第二节高危 1）
+   原因/建议/收益同上。IO 视角补充：单次 270 KB 写 + rename = 1.499 ms，冷启 1085 张 ≈ 1084 次 ≈ **1.76 s 纯 IO 与 146 MB 冗余写**。
+   验证方式：同第二节。
+
+##### 中危（建议做）
+
+1. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:393-436`（`:418`）+ `:352-373`（`:364`）— **每个文件被 stat 两次**
+   原因：`EnumerateFilesSafe` 对每个条目 `File.GetAttributes(entry)` 判目录/重解析点，`MeasureTree` 又对同一文件 `new FileInfo(file).Length`。影子 18,498 文件 → **36,996 次 stat**，实测 0.0753 ms/文件。
+   建议：walker 直接返回 `(path, size)`（`FileSystemEnumerable` + `FileSystemEntry.Length`，或 `DirectoryInfo.EnumerateFiles(AllDirectories)` 用一次 `FileInfo`），`MeasureTree` 只累加。
+   预期收益：体检/备份统计的 stat 次数减半（18,498 → 由两次变一次），启动体检 1345 ms 里约 **0.7 s** 属此项。
+   验证方式：同一影子根对比改造前后 `InspectHealth` 耗时与 ProcMon 的 QueryBasicInformation 计数。
+
+2. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:113-133`（`:121`）— 建影子时**每个文件都调一次 `Directory.CreateDirectory(parent)`**
+   原因：`Build` 逐文件 `Path.GetRelativePath` → `Path.Combine(temp, relative)` → `Directory.CreateDirectory(parent)` → `CreateLinkWithRetry`。实测“目录已存在”的 `mkdir` 仍要 **0.0553 ms/op**；1085 张 × 平均 17 文件 ≈ 18,500 次 ≈ **1.0 s**，绝大多数是重复创建同一批目录。
+   建议：只对**目录发生变化**的条目建目录（比较上一次的 `Path.GetDirectoryName`），或直接 `EnumerateFiles` 后按目录分组处理。
+   预期收益：冷启建影子省 ~1 s 系统调用；稳态（不建）无影响。
+   验证方式：隔离夹具建 100 张影子，对比改造前后 `Build` 总耗时与 ProcMon 的 CreateFile(dir) 计数。
+
+3. [确认] `src/WallpaperGuard.Core/PathUtil.cs:62-70` — `ReadAllTextLimited` 先 `new FileInfo` 再 `File.ReadAllText`，**同一文件两次打开**
+   原因：先 stat 判存在与长度（`:64-68`），再整读（`:69`）。调用点：`AppConfig`(`:77`，4 MB)、`StateStore`(`GuardEngine.cs:65`，4 MB)、`LoadIndex`(`ShadowStore.cs:469`，16 MB)、`ReadInstalledItems`(`SteamWorkshop.cs:69-85`，4 MB)、`ReadTitle`(`SteamWorkshop.cs:103-125`，4 MB)。
+   建议：改成 `using var fs = File.OpenRead()` + 先读 `fs.Length` 判上限 + 一次读完；或对小文件直接 `File.ReadAllText` 后按 `Length` 校验。
+   预期收益：每个文件少一次 open/close（≈ 0.05 ms）；对账时 ACF 有几十个、收益按数量累加，属“顺手做”。
+   验证方式：ProcMon 数 `ReadAllText` 路径上的 CreateFile 次数（应减半）。
+
+4. [确认] `src/WallpaperGuard.Core/Logger.cs:23-40` — 每行日志一次 `File.AppendAllText`（开/关句柄、无缓冲）（跨维度同第一节中危 2）；`src/WallpaperGuard.App/CleanupForm.cs:230-261` 在 UI 线程同步扫备份（同第一节中危 3）。
+
+##### 低危（可选）
+
+1. [确认] `src/WallpaperGuard.Core/SteamWorkshop.cs:155` — `result.Values.OrderBy(x => x.Id).ToList()` 的排序结果无人依赖（`RefreshIndex` `GuardEngine.cs:960-964` 直接塞字典）。删掉即可，1085 项约 0.1 ms。
+2. [确认] `src/WallpaperGuard.Core/BackupCleaner.cs:199` + `:207` — 对每个备份目录先 `File.GetAttributes`（判重解析点）再 `MeasureTree`（内部又对每个文件 `GetAttributes`），同样是双重元数据查询；备份只有 42 目录/359 文件，当前 33.5 ms，可不动。
+3. [确认] `src/WallpaperGuard.Core/KeyValues.cs:15-21` + `:59-120` — 把整份 ACF（377,828 B / 16,295 行）分词成 `List<string>` 再建树。只在 `RefreshIndex`（启动对账 + 手动对账）跑，量级 10–30 ms；不值得改，除非对账频率提高。
+
+##### 未知
+
+1. **冷启全量建 1085 张影子的真实耗时未测**：会写 54 GB 硬链接，真实库受“只读”约束不能执行。中危 3（index 全量重写）与中危 1（mkdir）的收益都是按微基准 × 次数**推算**，不是端到端实测。
+
+#### 合并优化计划（按收益/成本排序）
+
+- [x] 第一步：**state.json 脏检查**（2026-12-05 阶段二已完成：60 s 内 0 次写入）（一-高危 2 / 二 / 三 同一条，7 行以内）——`PollOnceAsync` 只在 `_offset` 或 `_logCreationTicks` 变化时 `SaveState()`；改完复测 60 s 内 mtime 变化次数（期望 0）。
+- [x] 第二步：**合并日志探测的 3 次 stat 并让 `ReadFrom` 先比 size**（2026-12-05 阶段二已完成，见下方执行记录）（一-高危 1 / 三-高危 1）——`GetLogLength` 与 `GetLogCreationTicks` 合成一次 `FileInfo`；`WorkshopLogReader.ReadFrom` 在 `offset == length` 时**不开流**直接返回；改完复测空转 CPU（期望 0.078 % → ≤0.01 %）。
+- [ ] 第三步：**index.json 批量化落盘**（阶段二**未做**，改动面最大，留作下一步）（二-高危 1 / 三-高危 3，收益最大、改动面也最大）——`ShadowStore` 加 `_indexDirty`，`Build/Remove` 只置脏；对账循环尾 + 1 s 节流落盘；顺带补 `.bak`（二-中危 3）。改完必须跑 `--phase all`，并对比冷启重建总耗时。
+- [x] 第四步：**`ProtectedCount` 改用索引计数、`ShadowIds()` 移出 `_statusGate`**（2026-12-05 阶段二已完成：`ShadowStore.IndexedCount`）（一-高危 3）——`GuardStatus` 构造不再做 IO；对账批量失败合并成一次刷新。
+- [x] 第五步：**体检移出启动关键路径**（2026-12-05 阶段二已完成：`ScheduleHealthScan()` 后台单飞）（一-高危 4）——对账结束先切“监控中”，后台体检再刷状态；复测「对账中→监控中」。
+- [ ] 第六步：**`MeasureTree` 单次 stat**（三-中危 1）+ **`ReadAllTextLimited` 一次打开**（三-中危 3）——两者都是纯机械改造、风险低，可放一批。
+- [ ] 第七步：**`Build` 目录去重创建**（三-中危 2）——只在目录变化时 `CreateDirectory`。
+- [ ] 第八步（**需用户先确认行为**）：**单实例改 `Global\`**（二-中危 2）——属数据安全项；改后同机其他用户会话不再各自启动，与现有“多用户各跑一份”的隐含行为不同。
+- [ ] 之后按其余中危（一-中危 1/2/3/4/5、二-中危 1）逐条评估；低危与 3 条未知项**本轮不动**。
+
+> 阶段二纪律（PERF.md）：只改高危文件，**每改完一个文件跑一次自检**，并记录优化前后的实测数值；阶段三走 CHECK.md 验收。
+
+### PERF.md 阶段二 · 高危优化执行记录（2026-12-05）
+
+> 范围：**只动三份高危文件**——`src/WallpaperGuard.Core/GuardEngine.cs`、`src/WallpaperGuard.Core/WorkshopLog.cs`、`src/WallpaperGuard.Core/ShadowStore.cs`。
+> 纪律：每改完一个文件立刻 `dotnet build` + `SelfTest --phase all`，任何一次不绿就回滚该文件；**六次改动六次全绿**（0 警告 0 错误 / 468 项 / 0 失败 / 退出码 0）。最终改动范围经 mtime 复核：仓库内只有上述三个 .cs 被写过（外加本文件）。
+
+#### 改了什么（6 处，对应报告里的 4 条高危）
+
+| # | 报告条目 | 文件（改动后行号） | 做法 |
+|---|---|---|---|
+| 1 | 一/三-高危 1：每 tick 3 次 stat + 1 次开句柄 | `src/WallpaperGuard.Core/WorkshopLog.cs:94-115` | `ReadFrom` 先 `new FileInfo(path).Length`，**没有新内容就直接返回、完全不开 `FileStream`**；开流后再用 `stream.Length` 复核一次（stat 与 open 之间可能被 Steam 截断），`offset > length` 仍走原来的 reset 分支；`FileNotFoundException` 返回不带事件的 `LogReadResult`。`MaxReadBytes`(8 MB)/`LastReadTruncated`/`SkippedOversizeLines`/末行半行不推进等既有边界一律未动。 |
+| 2 | 一/三-高危 1：两个独立 stat 合并 | `src/WallpaperGuard.Core/GuardEngine.cs:1078-1098` | 删掉 `GetLogLength()` 与 `GetLogCreationTicks()`，合并为 `private (long Length, long Ticks) ProbeLog()`——一次 `File.Exists` + 一次 `new FileInfo` 同时取 `info.Length` 与 `info.CreationTimeUtc.Ticks`（异常返回 `(0, 0)`）。调用点 `GuardEngine.cs:451`（`PollOnceAsync`）与 `:1013`（`EnsurePrimed`）改为 `var (length, ticks) = ProbeLog();`。 |
+| 3 | 一/三-高危 2：每 2 s 无条件写 state.json | `src/WallpaperGuard.Core/GuardEngine.cs:503-508` | `PollOnceAsync` 尾部加脏检查：`var offsetChanged = result.NextOffset != _offset;` / `var ticksChanged = ticks != _logCreationTicks;`，**只有二者之一为真才 `SaveState()`**。读到事件时 offset 必然推进，所以不会漏存。 |
+| 4 | 一-高危 3：`UpdateStatus` 锁内枚举影子根 | `src/WallpaperGuard.Core/ShadowStore.cs:83-90` + `src/WallpaperGuard.Core/GuardEngine.cs:1187` | `ShadowStore` 新增 `public int IndexedCount { get { lock (_indexLock) return _index.Count; } }`；`UpdateStatus` 里 `_shadows.ShadowIds().Count` 换成 `_shadows.IndexedCount`，**`_statusGate` 内不再做磁盘 IO**。`ShadowIds()` 保留（对账反查孤儿、`InspectHealth` 反查 Untracked 仍要用）。 |
+| 5 | 一-高危 4：体检占启动对账 76 % | `src/WallpaperGuard.Core/GuardEngine.cs:1100-1136` + `:676` | 新增 `_healthScanning`(`:136`) 与 `ScheduleHealthScan()`：`Interlocked.Exchange` 单飞 → `Task.Run` 里 `_shadows.InspectHealth(token)` → 写 `_shadowHealth` → 不干净才 Warn → `UpdateStatus(Status.Phase)` 让 UI 下一拍看到结果。`ReconcileCore` 尾部（`:674-676`）改成 `RefreshEnvironment(includeHealth: false)` + 切「监控中」+ `ScheduleHealthScan()`，**不再同步体检**。`RefreshEnvironment(includeHealth: true)` 的同步分支保留（构造函数与手动刷新仍可用）。 |
+| 6 | 第 5 条的收尾防呆 | `src/WallpaperGuard.Core/GuardEngine.cs:1133-1135` | `Task.Run(代理)` **不传 token**：任务若在开跑前就被取消，委托根本不执行，`finally` 里的 `Interlocked.Exchange(ref _healthScanning, 0)` 也就不会跑，之后所有体检会被永久挡在门外。取消交给 `InspectHealth(token)` 自己在循环里观察。 |
+
+#### 优化前后实测（Release，探针 `.test-temp/perf-after/probe`，走真实影子/备份根，只读）
+
+| 指标 | 优化前 | 优化后 | 说明 |
+|---|---|---|---|
+| 空转 `state.json` 写入（64.8 s，PollSeconds=2） | 每 ~2.0 s 一次（20 s 内 10 次，即 **43,200 次/天**） | **0 次** | 脏检查生效；同轮 `cpuSec=0.0156`、`cpuPct=0.024 %` |
+| 空转单次 `ReadFrom` | 开一次 `FileStream`（0.10 ms 量级） | **0.03041 ms，不开流** | 只做一次 `FileInfo.Length` 比较 |
+| 日志探测（Length + CreationTimeUtc） | 两次独立 stat = 0.02946 ms | **一次 ProbeLog = 0.01761 ms** | 单次 stat 基准 0.01473 ms |
+| `GuardStatus.ProtectedCount` 取值 | `ShadowIds()` 平均 **0.4961 ms**（1085 张，`EnumerateDirectories`+`TryParse`+`Sort`） | `IndexedCount` 平均 **0.00005 ms** | **约 9,900×**；且不再占用 `_statusGate` |
+| 对账尾部关键路径 | `BackupInventory.Scan` 44.09 ms + `DiskSpaceProbe.Check` 1.18 ms + `InspectHealth` **1807.26 ms** = **1852.53 ms** | 只剩 44.09 + 1.18 = **45.27 ms** | **省 1807.26 ms**；体检改后台单飞，结果晚几百毫秒到 UI |
+| 体检自身耗时 | 1345.63 ms（启动当次，Node 复刻）/ 1745.86 ms（探针） | **1821.23 ms（后台跑，不占关键路径）** | 1085 张全 Healthy；耗时本身没变，只是不再挡「监控中」 |
+
+> 结论：报告里 4 条高危（对应合并计划第二、三、四、五步）**全部命中预期**——空转 CPU 的 0.078 % 基本归零、state.json 从 43,200 次/天降到 0、`UpdateStatus` 的 1085 项目录枚举消失、启动对账关键路径从 1.85 s 降到 45 ms。
+
+#### 门禁
+
+- `dotnet build tests/WallpaperGuard.SelfTest/...` + `dotnet build src/WallpaperGuard.App/...`：**0 警告 0 错误**。
+- `SelfTest --phase all`：**468 项 / 失败 0 项 / 退出码 0**（与改动前基线完全一致，未新增也未删断言）。
+- 未改 UI、未改文案、未改配置格式 → 本轮不跑 96/144 截图。
+- 未 publish、未部署：`D:\WallpaperGuard\app` 仍是 1.1.17.0（PID 12624），等阶段三验收后再决定是否发版。
+
+#### 文档同步（CHECK 验收阻塞项修复）
+
+- 阶段二把 `GuardEngine.cs` / `ShadowStore.cs` / `WorkshopLog.cs` 的行号整体推移，导致 `AGENTS.md`、本文件第 4 节快速定位表、`HANDOFF.md` 里 30 余处 `文件:行号` 全部过期。已按 `grep` 实测值逐条重映射（`InspectHealth`→318、`RefreshEnvironment`→1142、`PollOnceAsync`→437、`UpdateStatus`→1164、`ScheduleHealthScan`→1100、`IndexedCount`→83、`ProbeLog`→1078、`RunP13`→1343、`RunP14`→1569 等），**源码零改动**。
+- 语义同步：「对账时含体检」全部改成「对账切『监控中』之后由 `ScheduleHealthScan` 后台单飞跑一次」；`ProtectedCount` 明确为 `ShadowStore.IndexedCount`，并注明不许改回 `ShadowIds().Count`。
+- 改完复跑门禁：App + SelfTest **0 警告 0 错误**，`--phase all` **468 项 / 失败 0 / 退出码 0**。
+
+#### 未做（留给后续）
+
+- 合并计划**第一步（`index.json` 批量化落盘）**未做：改动面最大且要在`ShadowStore`里引入脏标记 + 节流，报告里也标注"收益最大、风险最大"，本轮按"只改高危文件里能独立验证的那几条"克制处理，单列为下一步。
+- 中危 1-5、低危、3 条未知项**一律未动**。
+
+---
+
+（以下为历史记录，保留原文）
+### 历史 · PERF.md 阶段一 首轮报告（全量 / 整个项目，2026-12-05）
+
+结论：**确认 15 项 / 疑似 2 项 / 未知 3 项**。本轮只读诊断，未改任何代码；基线取自本机真实实例（PID 12624，`D:\WallpaperGuard\app\WallpaperGuard.exe --minimized`，1.1.17.0）与真实库（影子 1085 张 / 18,498 文件 / 54 GB；备份 350 文件 / 3.4 GB）。
+
+**基线实测（只读）**：空转 2 分钟 CPU 冻结在 1.031 s（≈0.078 % 单核）、WS 91.2 MB 且缓慢回落到 91.18 MB、handles 324→315、threads 14→11（**无内存/句柄泄漏**）；`state.json` 170 B 严格每 ~2.0 s 重写一次（10.2 s 内 5 次，8 次采样正文除 `SavedUtc` 外完全相同）；启动对账「对账中→监控中」**2.29 s**。微基准：日志 FileStream 开+读 Length+关 1.242 ms；`File.AppendAllText` 单行 0.171 ms；170 B state 写+rename 0.833 ms；270 KB 索引写+rename 1.62 ms；`Directory.EnumerateDirectories(影子根)` 冷 14.08 ms / 热 1.04 ms；影子全量逐文件 stat **1745.86 ms**。
+
+#### 高危（必做）
+
+1. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:151-155` + `:176-180` + `:493-507` — 索引每变更一次就**全量重写**整个 `index.json`
+   原因：`Build` 在 `_indexLock` 内加一条后立刻 `SaveIndexLocked()`，`Remove` 同理；`SaveIndexLocked` 是"全量序列化 + 写临时文件 + rename"（270,225 B / 1085 条）。`GuardEngine.ReconcileCore`(:629-649) 是**逐张**调 `Build`，首次安装/大规模重建时等于 N 次全量重写。
+   建议：改成脏标记 + 批量落盘（对账循环结束、或每 N 条、或 1 s 节流一次），`Build/Remove` 只置 `_indexDirty`。
+   预期收益：冷启建 1085 张时省掉 1084 次全量重写 ≈ **1.76 s CPU + 约 146 MB 冗余写**（按索引线性增长估算）；稳态（不建不删）零影响。
+   验证方式：ProcMon 统计 `index.json` 写入次数，或阶段二加临时计数；对比一次全量重建的总耗时。
+
+2. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:501-503` + `:82-98` — 轮询每 2 s **无条件** `SaveState()`
+   原因：`PollOnceAsync` 尾部不看有没有事件、不看 offset 是否变化，直接 `_offset = ...; SaveState();`；`StateStore.Save` 是 `File.WriteAllText(tmp)` + `File.Move(tmp, _path, true)`，无脏检查、无节流。实测 8 次采样 `Offset` 恒为 2534974、`CreationTimeUtcTicks` 恒定，只有 `SavedUtc` 在变。
+   建议：只有 `_offset`/`_logCreationTicks` 真的变了才写；再加 5-10 s 最小间隔兜底。
+   预期收益：**43,200 次写/天 → 0 次**；省 43,200 × 0.833 ms ≈ 36 s CPU/天，并消掉等量 SSD 小写。
+   验证方式：连续 60 s 采 `%APPDATA%\WallpaperGuard\state.json` 的 mtime，期望无事件时 0 次变化。
+
+3. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:450-451` + `:1067-1089` + `src/WallpaperGuard.Core/WorkshopLog.cs:97-111` — 每 tick 3 次 stat + 1 次开句柄
+   原因：`GetLogLength()` 与 `GetLogCreationTicks()` **各自** `new FileInfo(_logPath)`（2 次独立 stat），`WorkshopLogReader.ReadFrom` 再 `new FileStream(...)` + `stream.Length`（第 3 次 stat），而且 **`offset == length` 的提前返回在开流之后**——空转也要开一次句柄。
+   建议：一次 `FileInfo` 同时取 `Length` 与 `CreationTimeUtcTicks`；`ReadFrom` 改成先比 size、相等就不开流。
+   预期收益：稳态 1.44 ms / 2 s ≈ **0.072 % 单核**，几乎就是实测空转 0.078 % 的全部；改完空转 CPU 基本归零。
+   验证方式：同一探针脚本复测 2 分钟 CPU 差值 + 跟踪句柄。
+
+4. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:1127-1156`（`:1145`）+ `src/WallpaperGuard.Core/ShadowStore.cs:78-92` — `UpdateStatus` **持 `_statusGate`** 全量枚举影子根，共 22 个调用点
+   原因：每次构造 `GuardStatus` 都 `_shadows.ShadowIds().Count`，而 `ShadowIds()` 是 `Directory.EnumerateDirectories` + `uint.TryParse` + `Sort`（实测 1.04 ms 热 / 14.08 ms 冷）。锁内做 IO，且 `Pause`(`:197`)/`Resume`(`:216`)/`RemainingPause`(`:233`)/每 2 s 的 `IsPaused`(`:177`) 全用这把锁。对账循环里 `:660` 每张失败都会触发一次。
+   建议：`ProtectedCount` 直接取索引计数（`ShadowStore` 维护 `_index.Count`），把 `ShadowIds()` 移到锁外；对账批量失败时合并成一次状态刷新。
+   预期收益：每次 1.04-14.08 ms 的枚举 + 排序消失；100 张失败时省约 0.1-1.4 s，并显著降低 UI 线程与引擎线程的锁争用。
+   验证方式：隔离配置注入 100 张失败，数 `ShadowIds` 调用次数（临时计数）与对账总时长。
+
+5. [确认] `src/WallpaperGuard.Core/ShadowStore.cs:304-347` + `src/WallpaperGuard.Core/GuardEngine.cs:1106`（触发点 `:667`）— 影子体检全量逐文件 stat，**1745.86 ms**，占启动对账 2.29 s 的 76 %
+   原因：`InspectHealth` 对索引里每张影子调 `MeasureTree`，`MeasureTree`(`:352-373`) 又对每个文件 `new FileInfo(file).Length`（18,498 次 stat，54 GB）。它跑在 `RefreshEnvironment` 里、启动链 `Start()→ReconcileAsync` 内，期间主窗口显示"对账中"，`ReconcileCore` 还占着 `_reconcileGate`。
+   建议：体检**退出启动关键路径**——对账结束先切"监控中"，再后台跑一次体检并单独刷新状态；或分批 + 可取消，给每批之间让出线程。
+   预期收益：启动感知延迟 2.29 s → **约 0.55 s**；代价是体检结论晚几百毫秒到一两秒出现（它只用于展示与 WARN，不参与保护决策，见第 6 节）。
+   验证方式：日志「对账中→监控中」时间差；同时确认体检数值仍能刷新到主界面与托盘。
+
+#### 中危（建议做）
+
+1. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:765` + `:1099` + `src/WallpaperGuard.Core/BackupInventory.cs:21-60` — 每次备份成功都全量重扫备份根
+   原因：`RefreshEnvironment(includeHealth: false)` 里 `BackupInventory.Scan` 遍历备份根并对每张 `MeasureTree`（实测 350 文件冷 68.73 ms / 热 32.65 ms）。
+   建议：备份成功后只按增量更新容量（本次新增的那一张的体积 + 一次顶层枚举）。
+   预期收益：一次备份省 33-69 ms 的同步 IO；备份密集时按张数线性累加。
+   验证方式：连续触发两次备份，对比状态刷新耗时。
+
+2. [确认] `src/WallpaperGuard.Core/Logger.cs:23-40` — 每行日志都开/关一次文件句柄，同步写
+   原因：`lock (_gate) { File.AppendAllText(CurrentLogPath, ...) }`，无 `StreamWriter` 缓冲、无队列、无异步；`CurrentLogPath`(`:10`) 每次现拼日期。实测 0.171 ms/行，日志调用点分布在工作线程的关键路径上（对账每 10 张一条、每次备份 2-3 条）。
+   建议：持有一个 `StreamWriter`（`AutoFlush` 关、按行 `Flush` 或定时 flush），或改成后台队列单写线程。
+   预期收益：单行成本约降一个量级；日志风暴（连续失败）时不再拖慢对账。当前稳态日志量很低（12-05 仅 1,201 B），属"防患"而非当前瓶颈。
+   验证方式：压 1000 行日志，对比总耗时与文件句柄数。
+
+3. [确认] `src/WallpaperGuard.App/CleanupForm.cs:36-37` + `:230-261` — 清理窗口在 **UI 线程同步** 扫全部备份
+   原因：构造函数直接 `LoadItems()` → `_engine.ListBackups()` → `BackupCleaner.List` 对每个备份目录 `MeasureTree`（350 文件 33-69 ms）；`OnRecycle`(`:333-382`) 完成后又在 UI 线程重扫一次。
+   建议：改成 `await Task.Run(...)` + 列表先出、体积回填（或显示"统计中"）。
+   预期收益：窗口打开与删后刷新各少卡 33-69 ms；备份涨到几千个文件后是线性放大项。
+   验证方式：备份文件数 ×10 的隔离夹具，量窗口出现与刷新耗时。
+
+4. [确认] `src/WallpaperGuard.App/DashboardForm.cs:614-689` — `UpdateStatus` 无脏检查，每次全量刷控件
+   原因：无条件 `_phasePill.SetStatus`、3 个 Label 文本、2 处行高、**6 次 `SetToolTip`**、`_backupPathRow.Caption`、`ApplyBannerPalette`、`_root.RowStyles[2].Height` 赋值。`ApplyBannerPalette`(`:692-706`) 有颜色短路，其余没有。
+   建议：按 `GuardStatus` 的字段分组做差量（Phase/文案/行高各判一次），`SetToolTip` 只在文本变化时调。
+   预期收益：单次刷新成本下降；当前只在状态变化时触发（非周期），属"顺手做"。
+   验证方式：对账期间 100 次状态刷新，对比 `UpdateStatus` 总耗时（临时 Stopwatch）。
+
+5. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:609-621` — 判断"备份已存在"时逐文件 `MeasureDirectory`
+   原因：`content` 里没有该 id 且没有影子时，若备份目录存在就 `_shadows.MeasureDirectory(existingDest).Files > 0` 来区分"已备份"与"无法恢复"（对账每张这种候选一次全量 stat）。
+   建议：改用 `first-file-wins`（`EnumerateFiles(...).Any()` 或 `EnumerateFiles` 取首个即停）。
+   预期收益：该分支从 O(文件数) 降到 O(1)；当前真实库此分支几乎不命中，属边界优化。
+   验证方式：造 1 万文件的备份目录，对比判定耗时。
+
+6. [疑似] `src/WallpaperGuard.Core/GuardEngine.cs:538-568`（`:550`）— `ProcessPendingUpdatesAsync` 每 2 s 全表遍历 `_pendingUpdates`
+   原因：`foreach (var pair in _pendingUpdates)` 无早退，表里只要有一条未来到期的刷新就会每 tick 扫一遍。稳态下该表通常为空（实测空转无相关日志），但**夜间批量更新的峰值条目数未采到**，故判疑似。
+   建议：维护"最早到期时刻"，未到点直接返回；或改用 `PriorityQueue`。
+   预期收益：稳态可忽略；若一次 Steam 更新涉及上百张，省 100 次字典遍历/2 s（仍属微秒级），价值主要在语义清晰。
+   验证方式：隔离配置注入 200 条 `ChangedCached` 事件，观察刷新期间的 tick 耗时。
+
+7. [疑似] `src/WallpaperGuard.Core/Logger.cs:12-17` + `:42-64` — 日志 30 天保留只在**构造函数**执行一次
+   原因：`Cleanup()` 仅 `Logger` 构造时调用；常驻进程（实测连续运行数天）期间不清理，跨日也不会触发。日志按天分文件，长期不重启会积累超过 30 天。当前量级极小（12-01 也才 250 KB），故列疑似/低优先。
+   建议：在 `CurrentLogPath` 跨日切换点顺带跑一次 `Cleanup()`，或每日一次。
+   预期收益：磁盘占用可控（按当前速率 < 0.5 MB/天，收益低）。
+   验证方式：改系统日期跨日，或直接单测 `Cleanup` 的触发条件。
+
+#### 低危（可选）
+
+1. [确认] `src/WallpaperGuard.Core/SteamWorkshop.cs:155` — `result.Values.OrderBy(x => x.Id).ToList()` 排序结果无人依赖（调用方 `RefreshIndex` 直接塞字典）。删掉即可，1085 项约 0.1 ms。
+2. [确认] `src/WallpaperGuard.Core/GuardEngine.cs:338-352` — `StopAsync` 只 `Cancel()`，从不 `Dispose()` 的 `_stop`(`:117`)。进程随即退出，实际影响为 0；顺手补 `using`/`Dispose` 更干净。
+3. [确认] `src/WallpaperGuard.App/UiControls.cs:254-267`、`:378-390`（`RoundedButton.OnPaint` / `StatusPill.OnPaint`）— 每帧新建 `GraphicsPath`/`SolidBrush`/`Pen`。**均已 `using` 释放，不泄漏**；窗口无定时器、只按需重绘，实测无热点。若将来加动画，应缓存路径。
+4. [确认] `src/WallpaperGuard.Core/KeyValues.cs:15-21` + `:59-120` — 把整份 ACF（377,828 B / 16,295 行）分词成 `List<string>` 再建树。只在 `RefreshIndex` 时跑（启动对账 + 手动对账），Node 侧同尺寸读+split 为 1.15 ms，C# 分词估计 10-30 ms 量级；不值得改，除非对账频率提高。
+5. [确认] `src/WallpaperGuard.App/DashboardForm.cs` 全文无 `Timer`（全项目唯一定时器是 `Program.cs:100-109` 的冒烟计时器）— 「最近更新 xx 前」只在状态变化时重算，界面会停在旧相对时间。这是功能缺口不是性能问题，登记在此避免重复排查。
+
+#### 未知（需人工确认）
+
+1. **WS 91.2 MB 的构成未做堆快照**：沙箱下 `dotnet-dump`/`dotnet-counters` 未跑，只能说"2 分钟不增长、无泄漏"，无法判断其中多少是 `.NET + WinForms` 基线、多少是索引/日志缓存。若要做内存优化，需先允许提权采集。
+2. **冷启全量建 1085 张影子的真实耗时未测**：会写 54 GB 硬链接，本机真实库受"只读"约束不能执行；高危第 1 项的量级是按每张 1.62 ms 全量重写 + 索引线性增长**推算**的，不是实测。
+3. **真实下架/取消订阅触发备份时的峰值 IO 未测**：从未在真实库执行过删除事件（安全约束），备份路径的磁盘争用只能靠 P2/P4 沙箱等价测试推断。
+
+#### 优化计划（按收益/成本排序）
+
+- [ ] 第一步：高危 1 —— `index.json` 批量化落盘（`ShadowStore` 加脏标记，对账循环尾/节流落盘）；改完跑 `--phase all`。
+- [ ] 第二步：高危 2 —— `StateStore` 脏检查，offset/ticks 未变不写；复测 `state.json` mtime。
+- [ ] 第三步：高危 3 —— 合并 `GetLogLength`/`GetLogCreationTicks` 为一次 `FileInfo`，`ReadFrom` 先比 size 再开流；复测空转 CPU。
+- [ ] 第四步：高危 4 —— `ProtectedCount` 改用索引计数、`ShadowIds()` 移出 `_statusGate`。
+- [ ] 第五步：高危 5 —— 体检移出启动关键路径（先切"监控中"，后台体检再刷状态）；复测「对账中→监控中」。
+- [ ] 之后按中危 1-5 逐条评估，低危与未知项暂不动。
 
 0. ~~**v1.1.14 收尾**~~ **已全部完成（2026-12-04 19:40）**：代码 / dist / 提交 / 部署 / 托盘目视证据均已在 18:36 前完成；**清理窗口的成功路径 GUI 端到端也已在 19:30 补完**——隔离数据两轮（`%TEMP%` 与 `D:\WallpaperGuard\probe`，后者与真实备份同卷）跑通「点清理 → 全选 → 确认 → 已把 3 张备份（1.51 KB）移入回收站。」并从回收站原样还原（文件/字节逐项相同），真实库只做打开与取消、42 目录 / 359 文件 / 3,567,262,318 B 未变。证据 `VERIFICATION.md` 第 22 节。**没有对真实备份执行删除**（那需要用户在聊天里单独授权；回收站可写性由 20.5 节用户亲手跑的 `verify-recycle.cmd` 单独证明）。
 0.1 **下一步候选（未开工）**：① 若要对真实库做一次清理演练，需用户明确授权并指定具体作品 id，流程照第 22 节；② 其余见下面 2 / 5 / 6 三条。

@@ -97,11 +97,33 @@ public sealed class WorkshopLogReader
         if (!File.Exists(path))
             return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, 0, false);
 
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var length = stream.Length;
+        // 先只取长度：轮询绝大多数时候没有新内容，这时不该开句柄（阶段一高危 #1：空转也白开一次流）。
+        long length;
+        try
+        {
+            length = new FileInfo(path).Length;
+        }
+        catch (FileNotFoundException)
+        {
+            return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, 0, false);
+        }
+
         var reset = false;
 
         if (offset < 0 || offset > length)
+        {
+            offset = 0;
+            reset = true;
+        }
+
+        if (offset == length)
+            return new LogReadResult(Array.Empty<WorkshopLogEvent>(), length, length, reset);
+
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+        // stat 与 open 之间文件可能被截断，以开流后的长度为准再判一次。
+        length = stream.Length;
+        if (offset > length)
         {
             offset = 0;
             reset = true;

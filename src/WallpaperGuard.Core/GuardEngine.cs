@@ -133,6 +133,7 @@ public sealed class GuardEngine
     private BackupInventory? _backupUsage;
     private DiskSpace? _diskSpace;
     private ShadowHealth? _shadowHealth;
+    private int _healthScanning;
     private readonly IRecycler _recycler;
 
     public GuardEngine(
@@ -447,8 +448,7 @@ public sealed class GuardEngine
 
         EnsurePrimed();
 
-        var length = GetLogLength();
-        var ticks = GetLogCreationTicks();
+        var (length, ticks) = ProbeLog();
         if (length < _offset ||
             (_logCreationTicks != 0 && ticks != 0 && ticks != _logCreationTicks))
         {
@@ -498,9 +498,15 @@ public sealed class GuardEngine
             }
         }
 
+        // 脏检查：没有新字节时偏移没变，不该每 2 秒重写一次 state.json（阶段一高危 #2：
+        // 实测空转每 2.0 s 写 170 B，等于磁盘永不空闲）。
+        var offsetChanged = result.NextOffset != _offset;
+        var ticksChanged = ticks != _logCreationTicks;
         _offset = result.NextOffset;
         _logCreationTicks = ticks;
-        SaveState();
+        if (offsetChanged || ticksChanged)
+            SaveState();
+
         return result.Events.Count;
     }
 
@@ -663,9 +669,11 @@ public sealed class GuardEngine
             }
         }
 
-        // 对账结束顺手重算一次备份容量、磁盘余量与影子体检，保证主界面数字与磁盘一致。
-        RefreshEnvironment();
+        // 对账结束重算备份容量与磁盘余量（轻量），体检改到后台跑：
+        // 实测 1085 张影子 / 18,498 文件要 1345 ms，压在启动关键路径上会让“监控中”迟到（阶段一高危 #4）。
+        RefreshEnvironment(includeHealth: false);
         UpdateStatus("监控中", clearError: summary.Failed == 0, error: summary.Failed > 0 ? _lastError : null);
+        ScheduleHealthScan();
         var result = new ReconcileSummary(
             summary.Built,
             summary.Refreshed,
@@ -1002,8 +1010,7 @@ public sealed class GuardEngine
                 return;
 
             var state = _stateStore.Load();
-            var length = GetLogLength();
-            var ticks = GetLogCreationTicks();
+            var (length, ticks) = ProbeLog();
             var reset = false;
 
             if (state != null)
@@ -1064,35 +1071,73 @@ public sealed class GuardEngine
         });
     }
 
-    private long GetLogLength()
+    /// <summary>
+    /// 一次 stat 同时取长度与创建时刻。以前是 GetLogLength + GetLogCreationTicks 两次独立 FileInfo，
+    /// 每轮轮询多付一次系统调用（阶段一高危 #1）。
+    /// </summary>
+    private (long Length, long Ticks) ProbeLog()
     {
         try
         {
-            return File.Exists(_logPath) ? new FileInfo(_logPath).Length : 0;
-        }
-        catch
-        {
-            return 0;
-        }
-    }
+            if (!File.Exists(_logPath))
+                return (0, 0);
 
-    private long GetLogCreationTicks()
-    {
-        try
-        {
-            return File.Exists(_logPath) ? new FileInfo(_logPath).CreationTimeUtc.Ticks : 0;
+            var info = new FileInfo(_logPath);
+            return (info.Length, info.CreationTimeUtc.Ticks);
         }
         catch
         {
-            return 0;
+            return (0, 0);
         }
     }
 
     private object GetItemLock(uint id) => _itemLocks.GetOrAdd(id, _ => new object());
 
     /// <summary>
+    /// 后台跑一次影子体检（逐目录实测文件数，影子多时要秒级）。同一时间只跑一次；
+    /// 结果写进状态后 UI 下次刷新就能看到，不阻塞对账与轮询循环。
+    /// </summary>
+    private void ScheduleHealthScan()
+    {
+        if (Interlocked.Exchange(ref _healthScanning, 1) != 0)
+            return;
+
+        var token = _stop.Token;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var health = _shadows.InspectHealth(token);
+                _shadowHealth = health;
+                if (!health.Clean)
+                {
+                    _log.Warn(
+                        $"影子体检发现异常：索引 {health.Indexed} 张，不符 {health.Mismatched}，缺失 {health.Missing}，无记录 {health.Untracked}");
+                }
+
+                UpdateStatus(Status.Phase);
+            }
+            catch (OperationCanceledException)
+            {
+                // 退出中，体检结果没有意义。
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"影子体检失败：{ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _healthScanning, 0);
+            }
+        });
+        // 不把 token 传给 Task.Run：任务若在开跑前就被取消，委托根本不会执行，
+        // finally 也就不会复位 _healthScanning，之后的体检会被永久挡在门外。
+        // 取消改由 InspectHealth(token) 自己观察（它在循环里 ThrowIfCancellationRequested）。
+    }
+
+    /// <summary>
     /// 重算备份容量与备份盘余量（都是轻量扫描），并可选地做一次影子体检
-    /// （逐目录实测文件数，影子多时开销明显，所以只在启动对账与手动对账时跑）。
+    /// （逐目录实测文件数，影子多时开销明显，所以只在需要同步结论时传 includeHealth: true）。
     /// </summary>
     private void RefreshEnvironment(bool includeHealth = true)
     {
@@ -1142,7 +1187,7 @@ public sealed class GuardEngine
                 phase = "已暂停";
 
             status = new GuardStatus(
-                _shadows.ShadowIds().Count,
+                _shadows.IndexedCount,
                 phase,
                 _lastError,
                 _lastBackupPath,
