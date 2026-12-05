@@ -18,7 +18,7 @@ public static class SteamWorkshop
 
         try
         {
-            var parsed = KeyValues.Parse(File.ReadAllText(libraryFile));
+            var parsed = KeyValues.Parse(PathUtil.ReadAllTextLimited(libraryFile, 4 * 1024 * 1024));
             var folders = parsed.Child("libraryfolders");
             if (folders == null)
                 return result;
@@ -72,7 +72,7 @@ public static class SteamWorkshop
         if (!File.Exists(acfPath))
             return result;
 
-        var root = KeyValues.Parse(File.ReadAllText(acfPath));
+        var root = KeyValues.Parse(PathUtil.ReadAllTextLimited(acfPath, 4 * 1024 * 1024));
         var app = root.Child("AppWorkshop");
         if (app == null)
             return result;
@@ -108,7 +108,7 @@ public static class SteamWorkshop
             if (!File.Exists(project))
                 return null;
 
-            using var document = JsonDocument.Parse(File.ReadAllText(project));
+            using var document = JsonDocument.Parse(PathUtil.ReadAllTextLimited(project, 4 * 1024 * 1024));
             if (document.RootElement.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String)
             {
                 var value = title.GetString();

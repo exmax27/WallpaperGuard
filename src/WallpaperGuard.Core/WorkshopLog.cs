@@ -82,8 +82,18 @@ public sealed class WorkshopLogReader
         _lineNumber = 0;
     }
 
+    /// <summary>单次读取的上限：一次启动最多读这么多字节，超出的部分从该位置继续（工坊日志正常只有几 MB）。</summary>
+    public const int MaxReadBytes = 8 * 1024 * 1024;
+
+    /// <summary>被上限截断时为 true：调用方应当尽快再读一次，把剩余部分补齐。</summary>
+    public bool LastReadTruncated { get; private set; }
+
+    /// <summary>累计跳过的“超长且无换行”的字节数（只可能是日志损坏；跳过是为了不卡死在这一行）。</summary>
+    public long SkippedOversizeLines { get; private set; }
+
     public LogReadResult ReadFrom(string path, long offset)
     {
+        LastReadTruncated = false;
         if (!File.Exists(path))
             return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, 0, false);
 
@@ -100,8 +110,13 @@ public sealed class WorkshopLogReader
         if (offset == length)
             return new LogReadResult(Array.Empty<WorkshopLogEvent>(), length, length, reset);
 
+        // 一次最多读 MaxReadBytes：日志涨到 GB 级时，按剩余长度整块 new 会直接 OOM（阶段二 #4）。
+        var available = length - offset;
+        var limit = (int)Math.Min(available, MaxReadBytes);
+        LastReadTruncated = available > MaxReadBytes;
+
         stream.Seek(offset, SeekOrigin.Begin);
-        var buffer = new byte[length - offset];
+        var buffer = new byte[limit];
         var read = 0;
         while (read < buffer.Length)
         {
@@ -116,7 +131,17 @@ public sealed class WorkshopLogReader
 
         var lastNewline = Array.LastIndexOf(buffer, (byte)'\n', read - 1, read);
         if (lastNewline < 0)
+        {
+            if (read == limit && LastReadTruncated)
+            {
+                // 读满一整块仍没有换行（超长单行）：跳过，否则下一轮会从同一位置无限重读。
+                // 注意必须同时满足“还有剩余未读”：文件末尾的半行不该推进偏移（RunP3 有断言）。
+                SkippedOversizeLines++;
+                return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset + read, length, reset);
+            }
+
             return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, length, reset);
+        }
 
         var text = Encoding.UTF8.GetString(buffer, 0, lastNewline + 1);
         if (offset == 0 && text.Length > 0 && text[0] == '\uFEFF')

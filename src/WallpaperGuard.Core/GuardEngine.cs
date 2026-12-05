@@ -62,7 +62,7 @@ internal sealed class StateStore
 
         try
         {
-            return JsonSerializer.Deserialize<GuardState>(File.ReadAllText(_path), JsonOptions);
+            return JsonSerializer.Deserialize<GuardState>(PathUtil.ReadAllTextLimited(_path, 4 * 1024 * 1024), JsonOptions);
         }
         catch (Exception ex)
         {
@@ -145,7 +145,10 @@ public sealed class GuardEngine
     {
         _config = config;
         _recycler = recycler ?? ShellRecycler.Instance;
-        _config.Normalize();
+        // 调用方可能直接把配置对象传进来（含手改后为空的路径）：同样只逐项退回默认值，不让构造抛异常。
+        var pathProblems = _config.NormalizePaths();
+        if (pathProblems.Count > 0)
+            log.Warn($"配置里的路径无效，已改用默认值：{string.Join("；", pathProblems)}");
         _log = log;
         _notifier = notifier ?? NullNotifier.Instance;
         _shadows = new ShadowStore(_config, log);
@@ -453,6 +456,7 @@ public sealed class GuardEngine
             _offset = 0;
         }
 
+        var skippedBefore = _reader.SkippedOversizeLines;
         var result = _reader.ReadFrom(_logPath, _offset);
         if (result.Reset)
         {
@@ -460,6 +464,21 @@ public sealed class GuardEngine
             _offset = 0;
             result = _reader.ReadFrom(_logPath, 0);
         }
+
+        // 日志超过单次上限时只读了一段：补一次读，免得积压到下一次轮询（最多补一轮，避免长任务卡住轮询）。
+        if (_reader.LastReadTruncated)
+        {
+            var rest = _reader.ReadFrom(_logPath, result.NextOffset);
+            if (rest.Events.Count > 0)
+                result = new LogReadResult(result.Events.Concat(rest.Events).ToList(), rest.NextOffset, rest.FileLength, result.Reset);
+            else
+                result = result with { NextOffset = rest.NextOffset };
+        }
+
+        var skipped = _reader.SkippedOversizeLines - skippedBefore;
+        if (skipped > 0)
+            _log.Warn($"工坊日志里有 {skipped} 段超长行（超过 {WorkshopLogReader.MaxReadBytes} 字节且无换行）已跳过，可能漏掉其中的事件。");
+
 
         foreach (var evt in result.Events)
         {

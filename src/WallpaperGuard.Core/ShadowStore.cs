@@ -466,7 +466,7 @@ public sealed class ShadowStore
 
         try
         {
-            var list = JsonSerializer.Deserialize<List<ShadowEntry>>(File.ReadAllText(_indexPath), JsonOptions);
+            var list = JsonSerializer.Deserialize<List<ShadowEntry>>(PathUtil.ReadAllTextLimited(_indexPath), JsonOptions);
             if (list == null)
                 return;
 
