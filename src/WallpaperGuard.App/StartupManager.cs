@@ -61,7 +61,11 @@ internal static class StartupManager
 
         var command = $"\"{executable}\" --minimized";
         if (!string.IsNullOrWhiteSpace(dataDir))
-            command += $" --data-dir \"{dataDir}\"";
+        {
+            // 注册表里的命令行会被 Windows 重新解析：数据目录来自用户输入，
+            // 去掉其中的双引号与换行，避免把额外参数写进开机启动项（阶段二 #6）。
+            command += " --data-dir " + PathUtil.QuotedArgument(dataDir.Trim());
+        }
 
         return command;
     }

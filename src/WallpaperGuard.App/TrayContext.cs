@@ -235,7 +235,7 @@ internal sealed class TrayContext : ApplicationContext
                 return;
             }
 
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("explorer.exe", PathUtil.QuotedArgument(path)) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -254,7 +254,7 @@ internal sealed class TrayContext : ApplicationContext
                 return;
             }
 
-            var arguments = selectFile ? $"/select,\"{path}\"" : $"\"{path}\"";
+            var arguments = selectFile ? "/select," + PathUtil.QuotedArgument(path) : PathUtil.QuotedArgument(path);
             Process.Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true });
         }
         catch (Exception ex)
