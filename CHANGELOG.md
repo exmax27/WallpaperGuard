@@ -29,7 +29,9 @@
 ### 门禁
 - 构建 Core + App + SelfTest：**0 警告 0 错误**（命令见 `AGENTS.md` 第 3 节）。
 - `SelfTest --phase all`：**实测 468 项、失败 0 项、退出码 0**（基线 421 + 新增 47：`RunP14` 29 / `RunP0` 8 / `RunP3` 9 / `RunP1` 1；`--phase p14` 可单跑这一组）。
-- 未 publish、未部署：本轮只改 Core/App 逻辑与断言，`dist` 与安装位仍是 1.1.16.0，等下次授权再发。
+- 发布：2026-12-05 12:19，`FileVersion 1.1.17.0`、ProductVersion `1.1.17+cddfbdfc…`、exe 533,504 B、`WallpaperGuard.dll` `83DFDD426DDE8C3A` / `WallpaperGuard.Core.dll` `58829663F26BF736`（SHA256 前 16 位）。
+- 部署：2026-12-05 12:20 覆盖 `D:\WallpaperGuard\app`，旧版 1.1.16.0 备份为 `app.bak-v1116`；停 PID 20524 → 重启 PID 12624，启动日志 WARN/ERROR 0、最终进入「监控中」，`config.json` 哈希前后不变（`22B4BDD7D5E0996B`）。
+- 未跑 96/144 截图：五条修复都在 Core/参数解析/启动链，没有改动布局、字号、行高或 `DashboardText` 文案。细节见 `VERIFICATION.md` 第 25 节。
 
 ## [1.1.16] — 2026-12-04
 

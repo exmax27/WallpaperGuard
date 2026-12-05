@@ -1,7 +1,7 @@
 # WallpaperGuard 验证记录
 
 版本：**v1.1.9**（v1.0.0 基线见第 1-7 节，v1.1.0 见第 8 节，v1.1.1 首次 UI 改版见第 9 节，v1.1.2 界面完善与盾牌 P 图标见第 10 节，v1.1.3 蓝色光泽盾牌图标见第 11 节，v1.1.4 直接使用用户提供的原图见第 12 节，v1.1.5 DPI 等比缩放见第 13 节，v1.1.6 备份触发详情见第 14 节，v1.1.7 暂停监控见第 15 节，v1.1.8 备份容量统计见第 16 节，第 17 节为 144 DPI 蓝线排查，v1.1.9 首次运行引导见第 18 节）  
-验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02，v1.1.9 节为 2026-12-03）  
+验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02，v1.1.9 节为 2026-12-03，v1.1.12 起的增量验证见第 19-25 节，最近一节为 2026-12-05）  
 环境：Windows 10/11 x64、.NET 8 SDK、Steam 库 D:\steam（Wallpaper Engine AppID 431960）
 
 ## 结论
@@ -1089,4 +1089,76 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - **未跑 96/144 截图**：只加了一条 `Notify` 调用与自检断言，没动任何布局、字号、行高或 `DashboardText` 函数，因此不需要重裁两档。
 - **气泡是否真被用户看见不由程序保证**：`WinNotifier` 只把标题/正文截到 63/255 字符后 `ShowBalloonTip(5000)`，最终显不显示还取决于系统通知设置与专注助手。所以这条失败同时留在状态行（`LastError`）与日志（WARN）里，气泡只是加速发现。
 - **没有做「影子目录整体消失」的额外探测**：`InspectHealth`(304) 只按 `index.json` 逐条实测已登记的 id，若磁盘上 `000999` 这类零填充目录存在，会归到「索引无记录」；本轮不改体检语义。
+
+## 25. v1.1.17 审计阶段二的 5 条修复、发布与部署（2026-12-05）
+
+起因：用户要求按 `AUDIT.md` 走两阶段审计。阶段一（只读）跑完全功能实测后列出 7 条问题，用户 m00840「确认报告后修复：执行阶段二，修复需要修复的」授权，并在询问中选「只修 5 条 Medium」——#5（索引损坏后重建可能删掉唯一副本）与 #7（命名事件/Mutex 可被同会话抢占）属 Low，按 AUDIT 阶段二规则 9 只登记不修。
+
+### 25.1 五条修复与各自的回归断言
+
+| 编号 | 问题 | 改法（文件:行号） | 回归断言 |
+|---|---|---|---|
+| #1 | 配置里任一路径为空/非法 → `Normalize()` 抛 → 整份配置被改名 `.invalid-*`，其它字段全丢 | `AppConfig.NormalizePaths()`(130) + `NormalizeOne`(141) 逐项回退默认值并收集 problems；`LoadOrCreateAt`(61) 据此记 ERROR 并把修好的配置回写；`Normalize()`(116) 保留抛异常语义供调用方显式校验 | `RunP0` 的 partial.json 场景（空 SteamPath 只重置该项、其余字段保留、文件被回写） |
+| #2 | `--config`/`--log-dir`/`--state`/`--data-dir` 不做归一化，相对路径落到进程 cwd | `CommandLineOptions.Parse(args, out errors, out warnings)`(36)，路径统一过 `PathUtil.Normalize` | `RunP14` 的归一化断言 |
+| #3 | 缺值 / 空串 / 非整数被静默跳过（`--smoke-ms abc` 让脚本永远等不到退出） | `ReadPath`(130)/`ReadInt`(166) 记进 errors 并回退一格；`Program.Main`(28-46) 弹「命令行参数有误，程序未启动」+ 参数速查表后 `return`；未知参数只记 WARN | `RunP14` 29 项（含 `--config --minimized`、`--smoke-ms --setup` 两条「值本身是参数」） |
+| #4 | `WorkshopLog.ReadFrom` 按 `length-offset` 整块 `new byte[]`，日志被替换成大文件即 OOM | `MaxReadBytes`(86)=8 MB、`LastReadTruncated`(89)、`SkippedOversizeLines`(92)；`ReadFrom`(94) 限长 + 截断补读；`PollOnceAsync`(436) 对账后补读并对跳过的超长段记 WARN | `RunP3` 9 项（含「超长且无换行的尾段不被当成完整行推进偏移」） |
+| #6 | explorer 与 HKCU Run 自启动命令行裸拼路径，引号/换行可注入 | `PathUtil.QuotedArgument`(46)（剥 `"`、`\r`、`\n` → Trim → `TrimEnd('\\')` → 补一对引号）用于 `ShellLauncher`(14/30-31)、`TrayContext`(238/257)、`StartupManager`(67) | `RunP14` 的 `QuotedArgument` 剥引号断言 |
+
+同类风险点（AUDIT 规则 5 要求逐个修）：全仓「整块读文件」与「拼命令行」两类点收敛到 `PathUtil.ReadAllTextLimited`(58) 与 `PathUtil.QuotedArgument`(46)——`GuardEngine.StateStore.Load`(65)、`ShadowStore` 索引写入、`SteamWorkshop`(21/75/111)、`SetupWizardForm`(537)。`ReadAllTextLimited` 对**缺失文件返回空串而非抛**，否则被删掉的 `state.json`/`index.json` 会误进「文件损坏」改名分支。
+
+### 25.2 构建与自检
+
+```
+dotnet build src/WallpaperGuard.Core/WallpaperGuard.Core.csproj -c Release             # 0 警告 0 错误
+dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release               # 0 警告 0 错误
+dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release   # 0 警告 0 错误
+WallpaperGuard.SelfTest.dll --phase all                                                # 检查 468 项，失败 0 项，退出码 0
+```
+
+基线 421 → **468**（+47：`RunP14` 新增 29、`RunP3` +9、`RunP0` +4、`RunP1` +1，余数并入既有子场景）。日志 `.test-temp/selftest-468.log`（grep `'  OK'` 计数 468、末行「检查 468 项，失败 0 项。」），复跑 `.test-temp/selftest-final.log` 同结果。
+
+测试工程链入 App 源码：`WallpaperGuard.App` 是 `WinExe` 不能被引用，故 `tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj:18` 用 `<Compile Include="..\..\src\WallpaperGuard.App\CommandLineOptions.cs" Link="Linked\CommandLineOptions.cs" />` 单文件链入（该文件只依赖 Core，不碰 WinForms）。
+
+### 25.3 提交（8 个）
+
+| commit | 内容 |
+|---|---|
+| `4b65bc4` | fix: 配置里单条路径为空不再让整份配置作废 (#1) |
+| `563aa98` | fix: 工坊日志单次读取加 8 MB 上限 (#4) |
+| `03a595a` | fix: explorer 与自启动命令行不再裸拼路径 (#6) |
+| `1520f37` | fix: 命令行参数写错不再静默继续 (#2, #3) |
+| `5acb16a` | test: 阶段二修复的回归断言，版本号升到 1.1.17 |
+| `3293a46` | docs: 记录 v1.1.17 审计阶段二修复与两条技术债 |
+| `6f93650` | docs: 回填 v1.1.17 的实测门禁与提交号 |
+| `cddfbdf` | docs: AGENTS.md 同步 468 项自检与 p14 阶段 |
+
+与「一个编号一个 commit」的偏离（当时已向用户说明）：#2 与 #3 是同一处 `switch` 重写，硬拆编译不过，合并为一个提交；`RunP14` 是单个方法同时断言 #2/#3/#6，故测试单独成一个提交。因此**中间 4 个 fix 提交单独 checkout 不可构建**，门禁在最终树 `cddfbdf` 上跑通。
+
+### 25.4 发布
+
+| 项 | 值 |
+|---|---|
+| FileVersion | **1.1.17.0**（ProductVersion `1.1.17+cddfbdfc46cc862d0400d44b15ceec3c4dd626eb`） |
+| exe | 533,504 B，`ExtractAssociatedIcon` 32x32 |
+| `WallpaperGuard.dll` | SHA256 前 16 位 **`83DFDD426DDE8C3A`** |
+| `WallpaperGuard.Core.dll` | SHA256 前 16 位 **`58829663F26BF736`** |
+
+脚本 `.test-temp/publish-v1117.ps1` → `.test-temp/publish-v1117.log`（`PUBLISH_EXIT=0`）。
+
+### 25.5 部署
+
+2026-12-05 12:20，用户授权「部署」。脚本 `.test-temp/deploy-v1117.ps1`（照 `deploy-v1116.ps1` 改 `$bak`/`$logfile`/版本预检三处）→ `.test-temp/deploy-v1117.log`：
+
+- 停运行中的 **PID 20524**（`D:\WallpaperGuard\app\WallpaperGuard.exe`），`ALIVE_AFTER_STOP=0`；
+- 旧版 1.1.16.0 整份备份为 `D:\WallpaperGuard\app.bak-v1116`（7 文件，`BAK_VERSION=1.1.16.0`）；
+- 覆盖后 7 文件、`FileVersion 1.1.17.0`、ProductVersion 与 dist 相同、`EXE_BYTES=533504`、两个 dll 的 SHA16 与 dist **逐位相同**、图标 32x32；
+- 以 `--minimized` 重启 **PID 12624**；
+- 当日日志 `guard-20261205.log` 14 行、**WARN/ERROR 0**，顺序「启动 → 界面缩放 DPI 120 / 系数 1.25 / 客户区 1125x850 → 已设置开机自启动 → 未加载(灰) → 启动对账 → 对账中 → 监控中(绿)」；
+- `config.json` 哈希前后同为 **`22B4BDD7D5E0996B`**（部署没动用户配置）。`RESULT=OK`。
+
+### 25.6 这次没做的部分（明确的边界）
+
+- **未跑 96/144 两档 UI 截图**：5 条修复都在 Core、参数解析与启动链上，没有改布局、字号、行高、配色或 `DashboardText` 文案；唯一沾 UI 的是「参数写错弹窗」，其文本由自检断言覆盖而不是像素比对。
+- **#5 / #7 未修**：AUDIT 阶段二规则 9 要求 Medium/Low 只登记。两条已写进 `PROGRESS.md` 第 8 节「技术债」，含改法建议（#5 在 `ShadowStore.Build`(137-139) 开头加「有无索引/ACF 依据」判定，无依据返回 `BuildOutcome.Blocked`；#7 用 `MutexSecurity` 把命名对象限定到当前用户 SID）。
+- **`CommandLineOptions` 已被链进测试工程**：以后改它的 public/internal 面时 `SelfTest` 会一起编译；反之若它哪天引入 WinForms 依赖，测试工程会直接编不过。
 
