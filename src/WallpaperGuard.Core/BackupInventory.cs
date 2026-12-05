@@ -16,6 +16,19 @@ public sealed record BackupInventory(
     public bool HasItems => Items > 0;
 
     /// <summary>
+    /// 增量累加一张刚备份成功的目录，省掉整份重扫（备份根 3.4 GB 时冷扫 68.73 ms、热扫 33.53 ms，
+    /// 每次备份成功都付一次没有意义）。只统计 <paramref name="itemId"/> 这一张的实测值。
+    /// 与其他目录的误差（外部删改备份）由下一次对账尾的整份 <see cref="Scan"/> 纠正。
+    /// </summary>
+    public BackupInventory AddItem(uint itemId, int itemFiles, long itemBytes) =>
+        new(
+            Items + 1,
+            Files + itemFiles,
+            Bytes + itemBytes,
+            itemBytes > LargestBytes || LargestItemId == null ? itemId : LargestItemId,
+            itemBytes > LargestBytes ? itemBytes : LargestBytes);
+
+    /// <summary>
     /// 扫描备份根目录。只读、不跟随重解析点；不可读的目录按 0 计，不抛异常。
     /// </summary>
     public static BackupInventory Scan(string backupRoot, CancellationToken ct = default)

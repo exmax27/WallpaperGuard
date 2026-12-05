@@ -404,6 +404,9 @@ public static class DashboardText
     /// <summary>确认对话框标题。</summary>
     public const string CleanupConfirmTitle = "确认清理";
 
+    /// <summary>列表正在后台统计时占位（备份根大时统计要几十毫秒到几秒，不能卡住界面）。</summary>
+    public const string CleanupLoading = "正在统计备份…";
+
     /// <summary>列表计数摘要：共几张、占多少。</summary>
     public static string CleanupSummary(int items, long bytes)
     {

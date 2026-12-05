@@ -345,6 +345,15 @@ internal sealed class StatusPill : Control
 
     public void SetStatus(string text, Color dotColor, Color fillColor, Color textColor)
     {
+        // 脏检查：状态轮询每 2 秒就可能回调一次，文字与配色都没变时重设 Text 会触发重排与重绘。
+        if (string.Equals(Text, text, StringComparison.Ordinal) &&
+            _dotColor == dotColor &&
+            _fillColor == fillColor &&
+            _textColor == textColor)
+        {
+            return;
+        }
+
         Text = text;
         _dotColor = dotColor;
         _fillColor = fillColor;
@@ -546,6 +555,7 @@ internal sealed class PathRow : Control
         BackColor = UiTheme.Surface;
         AccessibleName = caption;
         _tip = new ToolTip { AutoPopDelay = 12000, InitialDelay = 400, ReshowDelay = 200 };
+        _hint = value;
         _tip.SetToolTip(this, value);
 
         // 字体随控件持有并释放；每帧新建会泄漏 GDI 句柄。
@@ -576,6 +586,7 @@ internal sealed class PathRow : Control
     }
 
     private string _caption = string.Empty;
+    private string _hint = string.Empty;
 
     public string Caption
     {
@@ -599,7 +610,15 @@ internal sealed class PathRow : Control
     public event Action? ActionRequested;
 
     /// <summary>更新悬停提示（路径或容量明细），由外部状态刷新驱动。</summary>
-    public void SetHint(string text) => _tip.SetToolTip(this, text);
+    public void SetHint(string text)
+    {
+        // 备份根路径不变时提示文案也不会变，别每 2 秒重设一次（ToolTip 会重算布局）。
+        if (string.Equals(_hint, text, StringComparison.Ordinal))
+            return;
+
+        _hint = text;
+        _tip.SetToolTip(this, text);
+    }
 
     private int BlockHeight => Math.Max(_captionFont.Height + _valueFont.Height, UiScale.Px(36));
 

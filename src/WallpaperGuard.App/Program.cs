@@ -34,7 +34,9 @@ internal static class Program
                               "--smoke-ms <毫秒> --dpi-override <96|120|144> --setup --no-wizard --skip-startup --minimized";
                 try
                 {
-                    new Logger(options.LogDirectory).Error(message);
+                    using var tempLogger = new Logger(options.LogDirectory);
+                    tempLogger.Error(message);
+                    // 参数错误是退出前最后一次写日志；Logger 不常驻句柄，这里不必额外收尾。
                 }
                 catch
                 {
@@ -51,7 +53,7 @@ internal static class Program
             // 必须在创建任何窗体之前定好缩放系数：窗体用 AutoScaleMode.None，尺寸和字号都由它换算。
             var plan = UiScale.Initialize(options.DpiOverride);
 
-            var logger = new Logger(options.LogDirectory);
+            using var logger = new Logger(options.LogDirectory);
             logger.Info("WallpaperGuard 启动");
             foreach (var unknown in optionWarnings)
                 logger.Warn($"忽略无法识别的命令行参数：{unknown}");
@@ -122,7 +124,8 @@ internal static class Program
         {
             try
             {
-                new Logger().Error("WallpaperGuard 启动失败", ex);
+                using var fallbackLogger = new Logger();
+                fallbackLogger.Error("WallpaperGuard 启动失败", ex);
             }
             catch
             {

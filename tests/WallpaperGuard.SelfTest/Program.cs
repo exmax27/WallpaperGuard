@@ -371,6 +371,14 @@ internal static class Program
             Check(!store.HasShadow(321), "移动后影子清理");
             Equal(3, Directory.GetFiles(movedDest, "*", SearchOption.AllDirectories).Length, "移动目标文件数");
 
+            // 中危 5：判断“备份已存在”只需要确认有文件，不该逐文件 stat 整棵目录。
+            Check(ShadowStore.HasAnyFile(movedDest), "HasAnyFile：有文件的目录为真");
+            var emptyDir = Path.Combine(backupRoot, "empty-probe");
+            Directory.CreateDirectory(emptyDir);
+            Check(!ShadowStore.HasAnyFile(emptyDir), "HasAnyFile：空目录为假（空备份目录仍算可恢复）");
+            Check(!ShadowStore.HasAnyFile(Path.Combine(backupRoot, "no-such-dir")), "HasAnyFile：目录不存在为假");
+            Directory.Delete(emptyDir, true);
+
             var sourceCopy = Path.Combine(sourceRoot, "654");
             CreateShadowSource(sourceCopy);
             Check(store.Build(654, sourceCopy, "1", CancellationToken.None).Success, "复制测试影子建立");
@@ -663,6 +671,25 @@ internal static class Program
             Check(inventory.LargestItemId != null, "备份容量：能指出最大一张");
             Check(engine.Status.BackupUsage is { Items: 3 }, "对账后状态带备份容量");
 
+            // 中危 1：备份成功后按增量累加一张，不再整份重扫备份根（误差由下一次对账尾的 Scan 纠正）。
+            var grow = new BackupInventory(2, 4, 200, 20, 120);
+            var grew = grow.AddItem(901, 2, 1024);
+            Equal(3, grew.Items, "增量累加：张数 +1");
+            Equal(6, grew.Files, "增量累加：文件数累加");
+            Equal(1224L, grew.Bytes, "增量累加：字节数累加");
+            Equal(901u, grew.LargestItemId, "增量累加：新一张更大时更新最大项");
+            Equal(1024L, grew.LargestBytes, "增量累加：最大项字节数");
+
+            var smaller = grew.AddItem(902, 1, 10);
+            Equal(901u, smaller.LargestItemId, "增量累加：更小的一张不抢最大项");
+            Equal(1024L, smaller.LargestBytes, "增量累加：最大项字节数保持不变");
+            Equal(1234L, smaller.Bytes, "增量累加：小目录只加字节");
+
+            var first = BackupInventory.Empty.AddItem(903, 1, 5);
+            Equal(903u, first.LargestItemId, "增量累加：空摘要的第一张即最大项");
+            Equal(5L, first.LargestBytes, "增量累加：空摘要第一张记最大字节");
+            Equal(0L, BackupInventory.Empty.Bytes, "空摘要字节数为零");
+
             // 复制中的临时目录（.333.copying-xxx）不能算成一张备份。
             Directory.CreateDirectory(Path.Combine(config.BackupRoot, ".333.copying-temp"));
             File.WriteAllText(Path.Combine(config.BackupRoot, ".333.copying-temp", "junk.txt"), "junk");
@@ -787,6 +814,18 @@ internal static class Program
             Check(
                 notifier.Messages.Any(m => m.Contains("壁纸已备份") && m.Contains("777") && m.Contains("workshop_log.txt:2")),
                 "备份通知带触发日志行号");
+            // 中危 1：备份成功后容量是按增量累加的（不再整份重扫备份根），状态里立刻能读到这一张。
+            var usage777 = engine.Status.BackupUsage;
+            Check(usage777 != null, "备份成功后状态带备份容量");
+            Equal(1, usage777?.Items ?? -1, "增量累加：张数 +1");
+            Equal(2, usage777?.Files ?? -1, "增量累加：文件数与实测一致");
+            Equal(777u, usage777?.LargestItemId ?? 0u, "增量累加的最大一张是刚备份的作品");
+            Equal(
+                new FileInfo(Path.Combine(config.BackupRoot, "777", "wallpaper.png")).Length +
+                new FileInfo(Path.Combine(config.BackupRoot, "777", "project.json")).Length,
+                usage777?.Bytes ?? -1,
+                "增量累加的字节数与实测一致");
+
             Equal(0, engine.PollOnceAsync().GetAwaiter().GetResult(), "重复轮询不重放");
 
             var content888 = Path.Combine(steam, "steamapps", "workshop", "content", "431960", "888");

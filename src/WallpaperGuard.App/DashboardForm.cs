@@ -21,6 +21,9 @@ internal sealed class DashboardForm : Form
     private readonly Logger _log;
     private readonly ToolTip _tip = new() { AutoPopDelay = 12000, InitialDelay = 400 };
 
+    /// <summary>每个控件上一次的悬停文案：ToolTip 读不回旧值，只能自己记着做脏检查。</summary>
+    private readonly Dictionary<Control, string> _tips = new();
+
     private TableLayoutPanel _root = null!;
     private StatusPill _phasePill = null!;
     private RoundedPanel _errorPanel = null!;
@@ -618,24 +621,23 @@ internal sealed class DashboardForm : Form
 
         var palette = PhasePalette(status);
         _phasePill.SetStatus(DashboardText.Phase(status), palette.Dot, palette.Fill, palette.Text);
-        _protectedValue.Text = status.ProtectedCount.ToString("N0");
-        _backupValue.Text = DashboardText.LastBackup(status);
-        _updatedValue.Text = DashboardText.RelativeTime(status.UpdatedUtc, DateTime.UtcNow);
+        SetText(_protectedValue, status.ProtectedCount.ToString("N0"));
+        SetText(_backupValue, DashboardText.LastBackup(status));
+        SetText(_updatedValue, DashboardText.RelativeTime(status.UpdatedUtc, DateTime.UtcNow));
 
         var detail = status.LastBackupDetail;
         var hasDetail = detail != null;
-        _backupDetail.Text = hasDetail ? DashboardText.BackupDetailText(detail!) : string.Empty;
-        _backupDetail.Visible = hasDetail;
-        // 没有详情时把整行收起，避免卡片里留一条空白。
-        if (_backupDetailRow != null)
-            _backupDetailRow.Height = hasDetail ? _backupDetailHeight : 0;
-        _backupDetail.ForeColor = hasDetail && !detail!.Success
-            ? Color.FromArgb(185, 28, 28)
-            : Color.FromArgb(107, 114, 128);
         // 详情被省略号截断，悬停时把完整文案给出来（值标签与详情标签都挂）。
         var detailText = hasDetail ? DashboardText.BackupDetailText(detail!) : string.Empty;
-        _tip.SetToolTip(_backupValue, detailText);
-        _tip.SetToolTip(_backupDetail, detailText);
+        SetText(_backupDetail, detailText);
+        SetVisible(_backupDetail, hasDetail);
+        // 没有详情时把整行收起，避免卡片里留一条空白。
+        SetRowHeight(_backupDetailRow, hasDetail ? _backupDetailHeight : 0);
+        SetFore(_backupDetail, hasDetail && !detail!.Success
+            ? Color.FromArgb(185, 28, 28)
+            : Color.FromArgb(107, 114, 128));
+        SetTip(_backupValue, detailText);
+        SetTip(_backupDetail, detailText);
 
         // 备份目录行顺带显示容量：张数 + 总占用，完整明细走悬停提示。
         var usage = DashboardText.BackupUsage(status.BackupUsage);
@@ -654,22 +656,21 @@ internal sealed class DashboardForm : Form
         var health = status.Health;
         var healthText = DashboardText.ShadowHealthSummary(health);
         var hasHealth = healthText.Length > 0;
-        _protectedDetail.Text = healthText;
-        _protectedDetail.Visible = hasHealth;
-        if (_protectedDetailRow != null)
-            _protectedDetailRow.Height = hasHealth ? _protectedDetailHeight : 0;
-        _protectedDetail.ForeColor = health is { Clean: false }
+        SetText(_protectedDetail, healthText);
+        SetVisible(_protectedDetail, hasHealth);
+        SetRowHeight(_protectedDetailRow, hasHealth ? _protectedDetailHeight : 0);
+        SetFore(_protectedDetail, health is { Clean: false }
             ? Color.FromArgb(185, 28, 28)
-            : Color.FromArgb(107, 114, 128);
+            : Color.FromArgb(107, 114, 128));
         var healthDetail = DashboardText.ShadowHealthDetail(health);
-        _tip.SetToolTip(_protectedValue, healthDetail);
-        _tip.SetToolTip(_protectedDetail, healthDetail);
+        SetTip(_protectedValue, healthDetail);
+        SetTip(_protectedDetail, healthDetail);
 
         // 暂停状态在按钮与页脚提示里同步，避免用户以为还在监控。
         var pauseText = DashboardText.PauseStatus(status);
         var paused = pauseText.Length > 0;
-        _pauseButton.Text = paused ? "恢复监控" : "暂停监控";
-        _tip.SetToolTip(_pauseButton, paused
+        SetText(_pauseButton, paused ? "恢复监控" : "暂停监控");
+        SetTip(_pauseButton, paused
             ? pauseText + "；点击立即恢复并补一次对账"
             : "暂停 30 分钟：暂停期间不读工坊日志，恢复后自动补一次对账");
 
@@ -680,12 +681,51 @@ internal sealed class DashboardForm : Form
         var hasWarning = warning.Length > 0;
         var banner = hasError ? "最近错误：" + error : warning;
         var showBanner = hasError || hasWarning;
-        _errorLabel.Text = banner;
-        _errorLabel.Visible = showBanner;
-        _tip.SetToolTip(_errorLabel, hasError ? error : warning);
+        SetText(_errorLabel, banner);
+        SetVisible(_errorLabel, showBanner);
+        SetTip(_errorLabel, hasError ? error : warning);
         ApplyBannerPalette(hasError);
-        _errorPanel.Visible = showBanner;
-        _root.RowStyles[2].Height = showBanner ? UiScale.Px(52) + UiScale.Px(12) : 0;
+        SetVisible(_errorPanel, showBanner);
+        var bannerHeight = showBanner ? UiScale.Px(52) + UiScale.Px(12) : 0f;
+        if (Math.Abs(_root.RowStyles[2].Height - bannerHeight) > 0.01f)
+            _root.RowStyles[2].Height = bannerHeight;
+    }
+
+    /// <summary>
+    /// 带脏检查的赋值：状态每 2 秒轮询一次就回调一遍，逐字段无脑赋值会让整窗反复重排重绘。
+    /// </summary>
+    private static void SetText(Control control, string text)
+    {
+        if (!string.Equals(control.Text, text, StringComparison.Ordinal))
+            control.Text = text;
+    }
+
+    private static void SetVisible(Control control, bool visible)
+    {
+        if (control.Visible != visible)
+            control.Visible = visible;
+    }
+
+    private static void SetFore(Control control, Color color)
+    {
+        if (control.ForeColor != color)
+            control.ForeColor = color;
+    }
+
+    private static void SetRowHeight(RowStyle? style, float height)
+    {
+        if (style != null && Math.Abs(style.Height - height) > 0.01f)
+            style.Height = height;
+    }
+
+    private void SetTip(Control control, string text)
+    {
+        // ToolTip 没有廉价的读取接口，用一张表记上次的文案，避免重复 SetToolTip 触发重排。
+        if (_tips.TryGetValue(control, out var last) && string.Equals(last, text, StringComparison.Ordinal))
+            return;
+
+        _tips[control] = text;
+        _tip.SetToolTip(control, text);
     }
 
     /// <summary>告警条配色：错误红、磁盘告警琥珀；面板是自绘的，改完要 Invalidate。</summary>

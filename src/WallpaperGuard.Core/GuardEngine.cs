@@ -623,7 +623,9 @@ public sealed class GuardEngine
                     {
                         try
                         {
-                            if (_shadows.MeasureDirectory(existingDest).Files > 0)
+                            // 只判「有没有文件」：以前用 MeasureDirectory 逐文件 stat 整个备份目录，
+                            // 这里只需要区分“已备份”与“无法恢复”，first-file-wins 就够。
+                            if (ShadowStore.HasAnyFile(existingDest))
                                 continue;
                         }
                         catch
@@ -776,7 +778,8 @@ public sealed class GuardEngine
                     trigger,
                     DateTime.UtcNow,
                     _logPath);
-                RefreshEnvironment(includeHealth: false);
+                // 只累加这一张：备份根可能有好几 GB，整份重扫会让每次备份多付 33-69 ms。
+                RefreshEnvironment(includeHealth: false, addedBackupId: id);
                 UpdateStatus("监控中", backup: actualDest, detail: success);
                 _log.Info($"备份成功：{id} -> {actualDest}（{reason}；{DashboardText.BackupTrigger(success)}）。");
                 Notify(NotificationLevel.Info, "壁纸已备份",
@@ -1145,9 +1148,22 @@ public sealed class GuardEngine
     /// 重算备份容量与备份盘余量（都是轻量扫描），并可选地做一次影子体检
     /// （逐目录实测文件数，影子多时开销明显，所以只在需要同步结论时传 includeHealth: true）。
     /// </summary>
-    private void RefreshEnvironment(bool includeHealth = true)
+    /// <param name="addedBackupId">
+    /// 刚备份成功的作品 id。给了就只实测这一张并累加到现有快照上（<see cref="BackupInventory.AddItem"/>）；
+    /// 不给就整份重扫备份根。对账尾与清理后仍是整份重扫，外部删改带来的误差不会长期累积。
+    /// </param>
+    private void RefreshEnvironment(bool includeHealth = true, uint? addedBackupId = null)
     {
-        _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+        if (addedBackupId is { } added && _backupUsage is { } current)
+        {
+            var (itemFiles, itemBytes) = ShadowStore.MeasureTree(Path.Combine(_config.BackupRoot, added.ToString()));
+            _backupUsage = current.AddItem(added, itemFiles, itemBytes);
+        }
+        else
+        {
+            _backupUsage = BackupInventory.Scan(_config.BackupRoot);
+        }
+
         _diskSpace = DiskSpaceProbe.Check(_config.BackupRoot);
         if (!includeHealth)
             return;

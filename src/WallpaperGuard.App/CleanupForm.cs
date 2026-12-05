@@ -34,7 +34,9 @@ internal sealed class CleanupForm : Form
         _log = log;
 
         BuildLayout();
-        LoadItems();
+        // 统计备份要逐目录实测文件数（备份根 3.4 GB 时约 33-69 ms，更大时更久），
+        // 放到线程池里跑，窗口立刻可见、不再在构造函数里卡住 UI 线程。
+        _ = LoadItemsAsync();
     }
 
     /// <summary>本次窗口里是否真的清理掉了备份（供调用方决定要不要刷新界面/提示）。</summary>
@@ -214,7 +216,7 @@ internal sealed class CleanupForm : Form
 
         _refreshButton = UiTheme.Button(DashboardText.CleanupRefreshButton);
         _refreshButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
-        _refreshButton.Click += (_, _) => LoadItems();
+        _refreshButton.Click += (_, _) => _ = LoadItemsAsync();
 
         _selectAllButton = UiTheme.Button(DashboardText.CleanupSelectAllButton);
         _selectAllButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
@@ -227,12 +229,27 @@ internal sealed class CleanupForm : Form
         return footer;
     }
 
-    private void LoadItems()
+    /// <summary>
+    /// 重新统计备份列表。统计本身在线程池里跑（<see cref="GuardEngine.ListBackups"/> 会逐目录实测字节数），
+    /// 填表回到 UI 线程；过程中按钮与列表禁用，避免用户勾到一半时列表被清空。
+    /// </summary>
+    private async Task LoadItemsAsync()
     {
+        if (_busy || _loading)
+            return;
+
         _loading = true;
+        SetBusy(true);
+        SetStatus(DashboardText.CleanupLoading, false);
+
+        string? failure = null;
         try
         {
-            _items = _engine.ListBackups();
+            var items = await Task.Run(() => _engine.ListBackups());
+            if (IsDisposed)
+                return;
+
+            _items = items;
             _list.BeginUpdate();
             _list.Items.Clear();
 
@@ -250,14 +267,25 @@ internal sealed class CleanupForm : Form
         catch (Exception ex)
         {
             _log.Warn($"读取备份列表失败：{ex.Message}");
-            SetStatus("读取备份列表失败：" + ex.Message, true);
+            failure = "读取备份列表失败：" + ex.Message;
         }
         finally
         {
             _loading = false;
+            // 任务跑完时窗口可能已经关掉（Esc / 右上角），别再去碰已释放的控件。
+            if (!IsDisposed)
+                SetBusy(false);
         }
 
+        if (IsDisposed)
+            return;
+
+        // SetBusy(false) 会顺手刷一次摘要；仍在窗口里的清理结果与失败提示不能被它盖掉。
         UpdateSummary();
+        if (failure != null)
+            SetStatus(failure, true);
+        else if (_result != null)
+            SetStatus(DashboardText.CleanupResultText(_result), !_result.Ok);
     }
 
     private List<BackupItem> CheckedItems()
@@ -367,8 +395,8 @@ internal sealed class CleanupForm : Form
             if (_result.Recycled.Count > 0)
                 _changed = true;
 
+            // 结果文案先记住，重新统计完再回填（统计期间状态栏要让位给「正在统计…」）。
             SetStatus(DashboardText.CleanupResultText(_result), !_result.Ok);
-            LoadItems();
         }
         catch (Exception ex)
         {
@@ -379,6 +407,11 @@ internal sealed class CleanupForm : Form
         {
             SetBusy(false);
         }
+
+        // 删掉的目录已不在盘上，重新统计一遍才能让列表、张数与字节数对上（统计在后台跑，界面不卡）；
+        // 失败提示与清理结果由 LoadItemsAsync 末尾按 _result 回填。
+        if (!IsDisposed)
+            _ = LoadItemsAsync();
     }
 
     private void SetBusy(bool busy)

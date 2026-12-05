@@ -433,6 +433,24 @@ public sealed class ShadowStore
 
     public (int Files, long Bytes) MeasureDirectory(string path) => MeasureTree(path);
 
+    /// <summary>
+    /// 目录里是否至少有一个普通文件：找到第一个就返回，不把整棵目录统计完。
+    /// 「备份已存在」这类判断只关心有/没有，逐文件 stat 整个备份目录纯属浪费。
+    /// </summary>
+    public static bool HasAnyFile(string path, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(path))
+            return false;
+
+        foreach (var item in EnumerateFilesSafe(path, ct))
+        {
+            _ = item;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>只读统计目录内的文件数与字节数；静态版本供备份容量统计复用同一套安全遍历。</summary>
     public static (int Files, long Bytes) MeasureTree(string path, CancellationToken ct = default)
     {
