@@ -28,8 +28,15 @@ internal sealed record CommandLineOptions(
     public bool ShouldRunSetup => ForceSetup || (!NoWizard && SmokeMilliseconds == 0 && DpiOverride == 0 &&
         string.Equals(Path.GetFullPath(ConfigPath), Path.GetFullPath(AppConfig.ConfigPath), StringComparison.OrdinalIgnoreCase));
 
-    public static CommandLineOptions Parse(string[] args)
+    /// <summary>
+    /// 解析命令行。errors 里的项意味着“这个参数明确给了但没法用”（缺值/空路径/不是整数），
+    /// 调用方应当报错退出，而不是带着默认值继续跑——否则 --smoke-ms 写错会让自动化脚本一直挂着等退出。
+    /// warnings 只记录不认识的参数，行为与旧版一致（忽略）。
+    /// </summary>
+    public static CommandLineOptions Parse(string[] args, out IReadOnlyList<string> errors, out IReadOnlyList<string> warnings)
     {
+        var problems = new List<string>();
+        var unknown = new List<string>();
         // 便携模式：数据目录跟着 exe 走，换台机器整份文件夹拷过去就能跑。
         string? dataDir = null;
         string? configPath = null;
@@ -49,20 +56,20 @@ internal sealed record CommandLineOptions(
                 case "--portable":
                     dataDir = PathUtil.Normalize(Path.Combine(AppContext.BaseDirectory, PortableDataFolderName));
                     break;
-                case "--data-dir" when i + 1 < args.Length:
-                    dataDir = PathUtil.Normalize(args[++i]);
+                case "--data-dir":
+                    dataDir = ReadPath("--data-dir", args, ref i, problems);
                     break;
-                case "--config" when i + 1 < args.Length:
-                    configPath = args[++i];
+                case "--config":
+                    configPath = ReadPath("--config", args, ref i, problems);
                     break;
-                case "--log-dir" when i + 1 < args.Length:
-                    logDirectory = args[++i];
+                case "--log-dir":
+                    logDirectory = ReadPath("--log-dir", args, ref i, problems);
                     break;
-                case "--state" when i + 1 < args.Length:
-                    statePath = args[++i];
+                case "--state":
+                    statePath = ReadPath("--state", args, ref i, problems);
                     break;
-                case "--smoke-ms" when i + 1 < args.Length && int.TryParse(args[++i], out var ms):
-                    smokeMilliseconds = Math.Max(0, ms);
+                case "--smoke-ms":
+                    smokeMilliseconds = Math.Max(0, ReadInt("--smoke-ms", args, ref i, problems) ?? 0);
                     break;
                 case "--skip-startup":
                     skipStartup = true;
@@ -70,7 +77,8 @@ internal sealed record CommandLineOptions(
                 case "--minimized":
                     minimized = true;
                     break;
-                case "--dpi-override" when i + 1 < args.Length && int.TryParse(args[++i], out var dpi):
+                case "--dpi-override":
+                    var dpi = ReadInt("--dpi-override", args, ref i, problems) ?? 0;
                     dpiOverride = dpi > 0 ? dpi : 0;
                     break;
                 case "--setup":
@@ -79,16 +87,26 @@ internal sealed record CommandLineOptions(
                 case "--no-wizard":
                     noWizard = true;
                     break;
+                default:
+                    // 旧版静默忽略：启动脚本打错一个字会被当成“正常启动”，排查时毫无线索。
+                    unknown.Add(args[i]);
+                    break;
             }
         }
 
         if (statePath == null && logDirectory != null)
             statePath = Path.Combine(logDirectory, "state.json");
 
+        if (problems.Count > 0)
+            dataDir = null; // 数据目录本身不可用时不要落盘到别处，交给调用方报错
+
         // 先把数据目录落到 AppConfig 上，配置/状态/日志的默认位置才会跟着走；
         // 之后 Program 再调一次 UseDataDir 是幂等的。
         AppConfig.UseDataDir(dataDir);
         configPath ??= AppConfig.ConfigPath;
+
+        errors = problems;
+        warnings = unknown;
 
         return new CommandLineOptions(
             configPath,
@@ -101,5 +119,70 @@ internal sealed record CommandLineOptions(
             forceSetup,
             noWizard,
             dataDir);
+    }
+
+    /// <summary>
+    /// 读一个路径参数：缺值、空串、带引号残留都算错误并返回 null（该项退回默认值）。
+    /// 归一化交给 PathUtil.Normalize，相对路径会按当前目录展开成绝对路径。
+    /// </summary>
+    private static string? ReadPath(string name, string[] args, ref int i, List<string> problems)
+    {
+        if (i + 1 >= args.Length)
+        {
+            problems.Add($"{name} 缺少路径");
+            return null;
+        }
+
+        var value = args[++i];
+        // 值本身是另一个参数（"--config --minimized"）说明这里缺值：不能把它当路径吞掉，
+        // 否则会写出一份叫 "--minimized" 的配置文件，而那个开关悄悄失效。
+        if (value.StartsWith("--", StringComparison.Ordinal))
+        {
+            i--;
+            problems.Add($"{name} 缺少路径");
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            problems.Add($"{name} 的路径为空");
+            return null;
+        }
+
+        try
+        {
+            return PathUtil.Normalize(value);
+        }
+        catch (Exception ex)
+        {
+            problems.Add($"{name} 的路径无效：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>读一个整数参数：缺值或不是整数都算错误并返回 null。</summary>
+    private static int? ReadInt(string name, string[] args, ref int i, List<string> problems)
+    {
+        if (i + 1 >= args.Length)
+        {
+            problems.Add($"{name} 缺少数值");
+            return null;
+        }
+
+        var value = args[++i];
+        if (value.StartsWith("--", StringComparison.Ordinal))
+        {
+            i--;
+            problems.Add($"{name} 缺少数值");
+            return null;
+        }
+
+        if (!int.TryParse(value, out var parsed))
+        {
+            problems.Add($"{name} 的数值无效：{value}");
+            return null;
+        }
+
+        return parsed;
     }
 }

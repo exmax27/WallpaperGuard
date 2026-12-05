@@ -24,7 +24,26 @@ internal static class Program
             Application.SetCompatibleTextRenderingDefault(false);
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
 
-            var options = CommandLineOptions.Parse(args);
+            var options = CommandLineOptions.Parse(args, out var optionErrors, out var optionWarnings);
+            if (optionErrors.Count > 0)
+            {
+                // 参数明确给了却不可用时直接退出：带着默认值继续跑会让自动化脚本（--smoke-ms 等）永远等不到退出。
+                var message = "命令行参数有误，程序未启动：" + Environment.NewLine +
+                              string.Join(Environment.NewLine, optionErrors) + Environment.NewLine + Environment.NewLine +
+                              "可用参数：--config <路径> --log-dir <目录> --state <文件> --data-dir <目录> --portable " +
+                              "--smoke-ms <毫秒> --dpi-override <96|120|144> --setup --no-wizard --skip-startup --minimized";
+                try
+                {
+                    new Logger(options.LogDirectory).Error(message);
+                }
+                catch
+                {
+                    // 日志目录本身不可用时也要把错误弹出来。
+                }
+
+                MessageBox.Show(message, "WallpaperGuard", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             // Parse 内部已调过一次（配置/状态/日志的默认位置要跟着数据目录走）；这里再落一次是幂等的，
             // 万一将来 Parse 不再自己调用，启动链也不会退回 %APPDATA%。
             AppConfig.UseDataDir(options.DataDir);
@@ -34,6 +53,8 @@ internal static class Program
 
             var logger = new Logger(options.LogDirectory);
             logger.Info("WallpaperGuard 启动");
+            foreach (var unknown in optionWarnings)
+                logger.Warn($"忽略无法识别的命令行参数：{unknown}");
 
             // 界面线程未处理异常：先落日志（默认弹窗不带堆栈，事后无法定位），再照旧弹给用户。
             Application.ThreadException += (_, e) => logger.Error("界面线程未处理异常", e.Exception);
@@ -196,7 +217,7 @@ internal static class Program
             seed.SteamPath = detected;
             seed.ShadowRoot = SetupProbe.SuggestShadowRoot(detected);
             seed.BackupRoot = SetupProbe.SuggestBackupRoot(detected);
-            seed.Normalize();
+            seed.NormalizePaths();
         }
 
         using var wizard = new SetupWizardForm(
@@ -224,7 +245,7 @@ internal static class Program
             config.BackupRoot = SetupProbe.SuggestBackupRoot(detected);
         }
 
-        config.Normalize();
+        config.NormalizePaths();
         return config;
     }
 }
