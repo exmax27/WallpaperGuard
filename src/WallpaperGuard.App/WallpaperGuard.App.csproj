@@ -9,7 +9,7 @@
     <AssemblyName>WallpaperGuard</AssemblyName>
     <RootNamespace>WallpaperGuard.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.18</Version>
+    <Version>1.1.19</Version>
     <SelfContained>false</SelfContained>
     <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
   </PropertyGroup>

@@ -1,11 +1,13 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-05 18:15（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
+> 最后更新：2026-12-05 18:30（**v1.1.19 PERF 第三轮已 publish、已部署**：索引批量落盘 + 单次 stat + `Build` 目录去重，构建 0 警告 0 错误、自检 **483 项 / 0 失败**，安装位已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。此前（**v1.1.18 PERF 高危优化已 publish、已部署**：构建 0 警告 0 错误、自检 **468 项 / 0 失败**、安装位已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` **零写入**。上一版 v1.1.17 已提交（9 个 commit，最新提交号见 `git log`）、已 publish、已部署**：按 AUDIT 阶段二修 5 条 Medium，构建 0 警告 0 错误、自检 **468 项 / 0 失败**（已实测），安装位 12:20 已覆盖为 1.1.17.0（旧版备份 `app.bak-v1116`，新 PID 12624）。上一版 v1.1.16 已提交 `447f31c`、已部署**：补齐「影子缺失」这条唯一没有气泡提醒的备份失败分支；构建 0 警告 0 错误、自检 **421 项**；安装位 21:22 已覆盖为 1.1.16.0，新 PID 38288，日志 WARN/ERROR 0，旧版 1.1.15.0 整份备份为 `app.bak-v1115`）
 
 ## 1. 一句话状态
 
-**v1.1.18（PERF 阶段二 · 高危优化）已提交 `01bce51`、已发布、已部署（2026-12-05 18:13）**：按 `PERF.md` 阶段的优化报告做掉 4 条高危，**功能语义零变化、468 项自检全绿**，四条改动的实测收益是①空转 CPU 0.078 % → **0.000 %**；②`state.json` 每 2 秒重写 → **零写入**；③启动对账关键路径 1852.53 ms → **45.27 ms**（体检 1345.63 ms 移到后台）；④`UpdateStatus` 里枚举 1085 个影子目录（0.4961 ms）→ 读索引计数（0.00005 ms）。安装位 18:13 已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、句柄 327→320、工作集 87.2 MB。**下一步**：`index.json` 批量化落盘（见第 7 节合并计划第三步）。**上一版 v1.1.17（审计阶段二修复）已提交、已发布、已部署（2026-12-05 12:20）**：按 `AUDIT.md` 阶段二只修 5 条 Medium，每条独立可提交。①**#1 配置被误判损坏**——`AppConfig.LoadOrCreateAt`(61) 原本把 `config.Normalize()` 放在同一个 try 里，`ShadowRoot` 写成空白就抛 `ArgumentException`，被当成“JSON 坏了”而把整份配置改名 `config.invalid-*.json` 再用硬编码 `D:\steam` 重写，`IgnoreItemIds`/`AppId`/`BackupRoot` 一并丢；现在 `NormalizePaths()`(130) 逐项退回默认值 + 记 ERROR + 回写，`Normalize()`(116) 保留“显式调用才抛”的旧语义。②**#2/#3 命令行**——`CommandLineOptions.Parse(args, out errors, out warnings)`(38) 把缺值、空串、非法路径、非整数记成错误，`Program` 直接弹「命令行参数有误，程序未启动」并退出（`--smoke-ms abc` 以前会静默跳过整条 case，冒烟不开、脚本永远等不到退出）；未知参数仍只记 WARN。③**#4 日志整块读入**——`WorkshopLogReader.ReadFrom`(94) 不再 `new byte[length - offset]`，单次上限 `MaxReadBytes`=8 MB(86)，超出下一轮续读，无换行的超长行跳过并计数（`GuardEngine` 补一次读 + WARN）。④**#6 命令行引号注入**——`PathUtil.QuotedArgument`(46) 统一给 `ShellLauncher`/`TrayContext`/`StartupManager` 拼 explorer 参数与 HKCU Run。同类点（`index.json`、`libraryfolders.vdf`、`appworkshop_*.acf`、`project.json`、`state.json`）一并换成 `ReadAllTextLimited`。**测试**：SelfTest 以 `<Compile Include>` 链接 App 的 `CommandLineOptions.cs`，新增 `RunP14`(29 项) + `RunP0`(8 项) + `RunP3`(9 项) + `RunP1`(1 项)，基线 421 → **实测 468 项 / 0 失败**（29 + 8 + 9 + 1）；三个 csproj 构建 0 警告 0 错误。**#5、#7 不修**，登记在下面第 7 节技术债。
+**v1.1.19（PERF 阶段二 · 第三轮）已提交 `c5f49b0`、已发布、已部署（2026-12-05 18:27）**：把 `index.json` 从「每建一张影子重写一次」改成批量落盘（`BeginIndexBatch`/`EndIndexBatch` + 脏标记 + `File.Replace` 留 `.bak`），目录枚举一次就拿到 `FileInfo`（不再对同一文件 stat 两次），`Build` 只在父目录变化时建目录；实测 300 张连续建影子 **2433.1 → 907.9 ms**、索引写入 **200 → 2 次**，真实备份根 `BackupInventory.Scan` **33.5 → 19.3 ms**，真实影子根体检 **1345.63 → 中位 ≈1100 ms**；**483 项自检全绿**。安装位 18:27 已覆盖为 1.1.19.0（旧版备份 `app.bak-v1118`，新 PID 36248），部署后 60 秒空转 CPU 增量 **0 秒**、`state.json` 零写入、句柄 325→323、工作集 86.4 MB。
+
+**上一版 v1.1.18（PERF 阶段二 · 高危优化）已提交 `01bce51`、已发布、已部署（2026-12-05 18:13）**：按 `PERF.md` 阶段的优化报告做掉 4 条高危，**功能语义零变化、468 项自检全绿**，四条改动的实测收益是①空转 CPU 0.078 % → **0.000 %**；②`state.json` 每 2 秒重写 → **零写入**；③启动对账关键路径 1852.53 ms → **45.27 ms**（体检 1345.63 ms 移到后台）；④`UpdateStatus` 里枚举 1085 个影子目录（0.4961 ms）→ 读索引计数（0.00005 ms）。安装位 18:13 已覆盖为 1.1.18.0（旧版备份 `app.bak-v1117`，新 PID 35076），部署后 60 秒空转 CPU 增量 **0 秒**、句柄 327→320、工作集 87.2 MB。**下一步**：`index.json` 批量化落盘（见第 7 节合并计划第三步）。**上一版 v1.1.17（审计阶段二修复）已提交、已发布、已部署（2026-12-05 12:20）**：按 `AUDIT.md` 阶段二只修 5 条 Medium，每条独立可提交。①**#1 配置被误判损坏**——`AppConfig.LoadOrCreateAt`(61) 原本把 `config.Normalize()` 放在同一个 try 里，`ShadowRoot` 写成空白就抛 `ArgumentException`，被当成“JSON 坏了”而把整份配置改名 `config.invalid-*.json` 再用硬编码 `D:\steam` 重写，`IgnoreItemIds`/`AppId`/`BackupRoot` 一并丢；现在 `NormalizePaths()`(130) 逐项退回默认值 + 记 ERROR + 回写，`Normalize()`(116) 保留“显式调用才抛”的旧语义。②**#2/#3 命令行**——`CommandLineOptions.Parse(args, out errors, out warnings)`(38) 把缺值、空串、非法路径、非整数记成错误，`Program` 直接弹「命令行参数有误，程序未启动」并退出（`--smoke-ms abc` 以前会静默跳过整条 case，冒烟不开、脚本永远等不到退出）；未知参数仍只记 WARN。③**#4 日志整块读入**——`WorkshopLogReader.ReadFrom`(94) 不再 `new byte[length - offset]`，单次上限 `MaxReadBytes`=8 MB(86)，超出下一轮续读，无换行的超长行跳过并计数（`GuardEngine` 补一次读 + WARN）。④**#6 命令行引号注入**——`PathUtil.QuotedArgument`(46) 统一给 `ShellLauncher`/`TrayContext`/`StartupManager` 拼 explorer 参数与 HKCU Run。同类点（`index.json`、`libraryfolders.vdf`、`appworkshop_*.acf`、`project.json`、`state.json`）一并换成 `ReadAllTextLimited`。**测试**：SelfTest 以 `<Compile Include>` 链接 App 的 `CommandLineOptions.cs`，新增 `RunP14`(29 项) + `RunP0`(8 项) + `RunP3`(9 项) + `RunP1`(1 项)，基线 421 → **实测 468 项 / 0 失败**（29 + 8 + 9 + 1）；三个 csproj 构建 0 警告 0 错误。**#5、#7 不修**，登记在下面第 7 节技术债。
 
 **v1.1.16 已提交 `447f31c`、已部署（2026-12-04 21:26）**：**补上唯一一处「备份失败却不吭声」的分支**。`GuardEngine.BackupShadowLocked` 里五条备份结局——成功、目标已存在（完整/不完整）、空间不足、备份失败——本来都会弹气泡，唯独 `BackupOutcome.ShadowMissing`（影子目录在两次检查之间消失，TOCTOU 兜底）只往状态行写「影子缺失：{id}」并 `_log.Warn`，用户不看主界面就完全不知道这张壁纸连最后的影子也没了。现在该分支补一条 `Notify(NotificationLevel.Warning, "影子缺失，无法备份", …)`，文案带上 `DashboardText.BackupTrigger(missing)`（触发事件 + 工坊日志行号），与「壁纸已备份」同一口径。测试侧没有引入 `InternalsVisibleTo`/反射/可测性钩子：在影子根下建一个名为 `000999` 的目录，`ShadowIds()` 用 `uint.TryParse` 解析出 999 而 `ShadowItemPath(999)` 指向不存在的 `999` 目录，于是 `Backup(999, …)` 稳定返回 `ShadowMissing`；`RunP4` 尾部新增 6 项断言。构建 **0 警告 0 错误**，**421 项自检全通过**（v1.1.15 为 415 项），`dist` 已 publish 为 **1.1.16.0**（533,504 B，dll `EBFAFE337EC7A92C` / Core `5AD509415220924E`，图标 32x32）。只改通知调用与断言、**未动 UI**，因此没跑 96/144 截图。**21:22 已部署到安装位**（用户 m00359「部署」授权，脚本 `.test-temp/deploy-v1116.ps1`：旧版 1.1.15.0 整份备份为 `app.bak-v1115`（7 文件），覆盖后 `FileVersion=1.1.16.0`、dll `EBFAFE337EC7A92C` / Core `5AD509415220924E` 与 dist 逐位相同、图标 32x32，重启 **PID 38288**；日志 WARN/ERROR **0**，真实配置哈希前后同为 `22B4BDD7D5E0996B`）。
 
@@ -25,18 +27,18 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.18**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**（2026-12-05 18:13）） |
-| exe | `dist\WallpaperGuard.exe` = **v1.1.18.0**（533,504 B，2026-12-05 18:13 publish；ProductVersion `1.1.18+01bce51e5e07e136…`） |
-| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`A9E5494D3037C32B`**、`WallpaperGuard.Core.dll` **`04FCEDF86DD3C48D`**（v1.1.18 产物）；v1.1.17 为 `83DFDD426DDE8C3A` / `58829663F26BF736`，v1.1.16 为 `EBFAFE337EC7A92C` / `5AD509415220924E` |
+| 版本 | **v1.1.19**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已升、已 publish、**已部署**（2026-12-05 18:27）） |
+| exe | `dist\WallpaperGuard.exe` = **v1.1.19.0**（533,504 B，2026-12-05 18:27 publish；ProductVersion `1.1.19+c5f49b09f4b8da84…`） |
+| 校验 | dist 的 `WallpaperGuard.dll` SHA256 前 16 位 **`421D106C2C162261`**、`WallpaperGuard.Core.dll` **`4D0D7B7B1A0A5226`**（v1.1.19 产物，dist 与安装位逐位相同）；v1.1.18 为 `A9E5494D3037C32B` / `04FCEDF86DD3C48D`；v1.1.17 为 `83DFDD426DDE8C3A` / `58829663F26BF736`，v1.1.16 为 `EBFAFE337EC7A92C` / `5AD509415220924E` |
 | 提交 | **v1.1.17 审计修复：`4b65bc4`(#1) → `563aa98`(#4) → `03a595a`(#6) → `1520f37`(#2/#3) → `5acb16a`(断言+版本) → `3293a46`(文档) → `6f93650`(回填门禁) → `cddfbdf`(AGENTS 同步) → `e37d6c4`(VERIFICATION 第 25 节 + 发布部署记录)**；v1.1.15 功能 + 文档 `57b2ec1`（15 文件 / +627 −60）→ 进度记录 `7f9a829` → 部署记录 `6b0423d` → 交接文件同步（v1.1.15 快照）；v1.1.14 系列 功能 `91d682b`（14 文件 / +142 −34）→ 部署记录 `eb65bec` → 验证收尾 `b9eef8e` → 交接文件更新 `880bd5c` → 清理 GUI 验证 `76b8134`；v1.1.13 基线 `eed5529` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.18.0**，2026-12-05 18:13 部署，部署后 PID **35076**；旧版 1.1.17.0 整份备份为 `app.bak-v1117`（7 文件），再前的 1.1.15.0 为 `app.bak-v1115`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
+| **安装位** | `D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 v1.1.19.0**，2026-12-05 18:27 部署，部署后 PID **36248**；旧版 1.1.18.0 整份备份为 `app.bak-v1118`（7 文件），再前的 1.1.17.0 为 `app.bak-v1117`；PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否为 `D:\WallpaperGuard\app\*` 为准） |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`） |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
 | 日志 | `%APPDATA%\WallpaperGuard\logs\guard-yyyyMMdd.log` |
 
-## 3. 门禁现状（最近一次实测，2026-12-05 v1.1.18 PERF 高危优化轮）
+## 3. 门禁现状（最近一次实测，2026-12-05 v1.1.19 PERF 第三轮）
 
 | 门禁 | 结果 |
 |---|---|
@@ -45,7 +47,8 @@
 | 构建（Core + App + SelfTest，v1.1.18） | **0 警告 0 错误**（2026-12-05 18:12 实测；只改了 Core 三个文件与版本号，接口零变化） |
 | 自检 `--phase all`（v1.1.18） | **468 项 / 失败 0 / 退出码 0**（与 v1.1.17 同基线，本版未新增断言——4 条高危都是等价改造，行为契约不变） |
 | 构建 + 自检（PERF 第三轮，2026-12-05 19:0x） | App + SelfTest **0 警告 0 错误**；`--phase all` **483 项 / 失败 0 / 退出码 0**（v1.1.18 基线 468 + 新增 15：`.bak` 回退 4 + `RunP4IndexBatch` 11） |
-| 发布 / 部署（PERF 第三轮） | **未 publish、未部署**：安装位仍是 1.1.18.0（PID 35076），等验收后再决定是否发 1.1.19 |
+| 发布 / 部署（PERF 第三轮） | **已完成**（2026-12-05 18:27 publish + 部署）：`dist\WallpaperGuard.exe` FileVersion **1.1.19.0**、533,504 B、ProductVersion `1.1.19+c5f49b09f4b8da84…`、图标 32x32；dll `421D106C2C162261` / Core `4D0D7B7B1A0A5226`（dist 与安装位逐位相同）；停 PID 35076 → 1.1.18.0 备份 `app.bak-v1118`（7 文件）→ 覆盖 7 文件 → 重启 PID **36248**，日志 WARN/ERROR **0**，配置哈希前后同为 `22B4BDD7D5E0996B`；脚本 `.test-temp/deploy-v1119.ps1` → `.test-temp/deploy-v1119.log` |
+| 部署后实测 v1.1.19（空转 60 秒） | CPU 增量 **0 秒 / 0.000 %**；`state.json` mtime **未变化**；句柄 325→**323**、工作集 **86.4 MB**、私有 **42.3 MB**（内联只读采样，未落脚本） |
 | 发布 / 部署（v1.1.18） | **已完成**（2026-12-05 18:13 publish + 部署）：`dist\WallpaperGuard.exe` FileVersion **1.1.18.0**、533,504 B、图标 32x32；dll `A9E5494D3037C32B` / Core `04FCEDF86DD3C48D`（dist 与安装位逐位相同）；停 PID 12624 → 1.1.17.0 备份 `app.bak-v1117`（7 文件）→ 覆盖 7 文件 → 重启 PID **35076**，日志 WARN/ERROR **0**，配置哈希前后同为 `22B4BDD7D5E0996B`；脚本 `.test-temp/deploy-v1118.ps1` → `.test-temp/deploy-v1118.log` |
 | 部署后实测（空转 60 秒） | CPU 增量 **0 秒 / 0.000 %**（优化前 0.0469 秒 / 60 秒 ≈ 0.078 %）；`state.json` mtime **未变化**（优化前每 ~2.0 秒重写一次）；句柄 327→**320**、工作集 **87.2 MB**、私有 **43 MB**。脚本 `.test-temp/probe-v1118.ps1` |
 | 发布 / 部署（v1.1.17） | **已完成**（2026-12-05 12:19 publish / 12:20 部署）：`dist\WallpaperGuard.exe` FileVersion **1.1.17.0**、533,504 B、图标 32x32；dll `83DFDD426DDE8C3A` / Core `58829663F26BF736`；停 PID 20524 → 1.1.16.0 备份 `app.bak-v1116` → 覆盖 7 文件 → 重启 PID **12624**，日志 14 行、WARN/ERROR **0**，配置哈希前后同为 `22B4BDD7D5E0996B`；脚本 `.test-temp/publish-v1117.ps1` + `deploy-v1117.ps1`，记录同名 `.log` |
@@ -505,7 +508,8 @@
 - `dotnet build src/WallpaperGuard.App/...` + `dotnet build tests/WallpaperGuard.SelfTest/...`：**0 警告 0 错误**。
 - `SelfTest --phase all`：**483 项 / 失败 0 项 / 退出码 0**（v1.1.18 基线 468，本轮新增 15 项：`.bak` 回退 4 项 + `RunP4IndexBatch` 批量作用域 11 项）。
 - 未改 UI / 文案 / 配置格式 → 不跑 96 / 144 截图。
-- 尚未 publish、尚未部署（安装位仍是 1.1.18.0，PID 35076）。
+- **已 publish 为 1.1.19.0 并部署**（2026-12-05 18:27，用户 m01347「部署」授权）：`dist\WallpaperGuard.exe` 533,504 B、图标 32x32，dll `421D106C2C162261` / Core `4D0D7B7B1A0A5226`；旧版 1.1.18.0 整份备份 `app.bak-v1118`（7 文件），覆盖后重启 **PID 36248**，日志 WARN/ERROR **0**，真实配置哈希前后同为 `22B4BDD7D5E0996B`（脚本 `.test-temp/deploy-v1119.ps1` / `.log`）。
+- 部署后 60 秒空转复测：CPU 增量 **0 秒**、`state.json` mtime **未变化**（第三轮没碰轮询路径，与 v1.1.18 持平）、句柄 325→323、工作集 86.4 MB、私有 42.3 MB。
 
 #### 未做（留给后续）
 
