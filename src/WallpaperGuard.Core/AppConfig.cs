@@ -74,9 +74,24 @@ public sealed class AppConfig
 
         try
         {
-            var text = File.ReadAllText(configPath);
+            var text = PathUtil.ReadAllTextLimited(configPath, 4 * 1024 * 1024);
             var config = JsonSerializer.Deserialize<AppConfig>(text, JsonOptions) ?? new AppConfig();
-            config.Normalize();
+            // 单个路径为空/非法只退回该项默认值，绝不让整份配置被判为“无法解析”而改名重写：
+            // 那样会连 IgnoreItemIds、AppId 等用户设置一起丢掉（阶段二 #1）。
+            var problems = config.NormalizePaths();
+            if (problems.Count > 0)
+            {
+                log.Error($"配置里的路径无效，已改用默认值并回写：{string.Join("；", problems)}");
+                try
+                {
+                    config.SaveAt(configPath);
+                }
+                catch (Exception saveEx)
+                {
+                    log.Warn($"回写修复后的配置失败：{saveEx.Message}");
+                }
+            }
+
             return config;
         }
         catch (Exception ex)
@@ -100,12 +115,40 @@ public sealed class AppConfig
 
     public void Normalize()
     {
-        SteamPath = PathUtil.Normalize(SteamPath);
-        ShadowRoot = PathUtil.Normalize(ShadowRoot);
-        BackupRoot = PathUtil.Normalize(BackupRoot);
+        var problems = NormalizePaths();
+        if (problems.Count > 0)
+            throw new ArgumentException(string.Join("；", problems), nameof(AppConfig));
+
         if (UpdateRefreshDelaySeconds < 1) UpdateRefreshDelaySeconds = 1;
         if (PollSeconds < 1) PollSeconds = 1;
+    }
+
+    /// <summary>
+    /// 只归一化三处路径：单个路径为空或非法时退回该类默认值并记录问题，不抛异常。
+    /// 加载已有配置走这里——一条路径写错不该让整份配置被判为“损坏”而改名重写。
+    /// </summary>
+    public List<string> NormalizePaths()
+    {
+        var defaults = new AppConfig();
+        var problems = new List<string>();
+        SteamPath = NormalizeOne(nameof(SteamPath), SteamPath, defaults.SteamPath, problems);
+        ShadowRoot = NormalizeOne(nameof(ShadowRoot), ShadowRoot, defaults.ShadowRoot, problems);
+        BackupRoot = NormalizeOne(nameof(BackupRoot), BackupRoot, defaults.BackupRoot, problems);
         IgnoreItemIds ??= new List<uint>();
+        return problems;
+    }
+
+    private static string NormalizeOne(string name, string? value, string fallback, List<string> problems)
+    {
+        try
+        {
+            return PathUtil.Normalize(value ?? string.Empty);
+        }
+        catch
+        {
+            problems.Add($"{name} 为空或非法，本次改用 {fallback}");
+            return fallback;
+        }
     }
 
     /// <summary>
@@ -115,7 +158,8 @@ public sealed class AppConfig
     {
         var text = JsonSerializer.Serialize(this, JsonOptions);
         var clone = JsonSerializer.Deserialize<AppConfig>(text, JsonOptions) ?? new AppConfig();
-        clone.Normalize();
+        // 副本只用来编路径，不该因为原配置里有一条坏路径就抛异常（阶段二 #1）。
+        clone.NormalizePaths();
         return clone;
     }
 

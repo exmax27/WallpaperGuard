@@ -534,7 +534,7 @@ internal sealed class SetupWizardForm : Form
         _config.SteamPath = inspection.SteamPath;
         _config.ShadowRoot = inspection.ShadowRoot;
         _config.BackupRoot = inspection.BackupRoot;
-        _config.Normalize();
+        _config.NormalizePaths();
 
         try
         {
