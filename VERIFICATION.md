@@ -1433,9 +1433,20 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 
 截图：`.test-temp/shot-v1124-main-96.png` / `-144.png` / `shot-v1124-help-96.png` / `-144.png`；脚本日志 `.test-temp/v1124-shots-b.log`。**144 DPI「退出程序」左上 1px 蓝线**仍在（已知外观问题，见第 17 节，本轮未修）。
 
-### 28.8 这次没做的部分
+### 28.8 部署（2026-12-06 18:14，用户 m00484「部署」授权）
 
-- **未部署**：安装位仍是 v1.1.23.0，等用户在聊天里说「部署」。
+脚本 `.test-temp/deploy-v1124.ps1` → `.test-temp/deploy-v1124.log`：`DIST_VERSION=1.1.24.0` / `APP_VERSION_BEFORE=1.1.23.0` → `STOP PID=39756` → `BACKUP_OK 7 files`（`BAK_VERSION=1.1.23.0` → `app.bak-v1123`）→ `COPIED 7 files` → `NEW_VERSION=1.1.24.0`、533,504 B、图标 32x32 → dll `D5C6A7F26330F31A` / Core `5BA700D80ACC327A` 与 `dist` **逐位相同** → `RUN_PID=37972`、`RUN_VERSION=1.1.24.0`。
+
+启动日志 18:14:31 走完「WallpaperGuard 启动 → DPI 120 系数 1.25 客户区 1125x850 → 已设置开机自启动 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」。当日日志 46 行、**ERROR 0**、WARN 3 条，全部是 v1.1.24 新增的预期告警：
+
+- `... 部分工坊扫描不完整，未读取的库：E:\SteamLibrary，目录不存在或不可访问，本轮只补建影子，不回收暴露影子。` ×2
+- `... 扫描不完整，本轮跳过孤儿影子回收，只做补建，避免把还在的壁纸影子误搬进备份。` ×1
+
+成因核对：`D:\steam\steamapps\libraryfolders.vdf` 的 `"1"` 节声明 `path = E:\SteamLibrary`，而 `Test-Path 'E:\SteamLibrary'` = **False**（E: 盘存在但该目录不在）。真配置 `%APPDATA%\WallpaperGuard\config.json` 哈希前后同为 `22B4BDD7D5E0996B`，未被改动。
+
+### 28.9 这次没做的部分
+
+- **没有对真实库做写操作**：全部验证在 `.test-temp` 的隔离根里完成（部署只是覆盖程序目录，未触碰真实影子与备份）。
 - **没有对真实库做写操作**：全部验证在 `.test-temp` 的隔离根里完成，真实影子目录与备份目录本轮未触碰。
 - 三项判定不修的（日志 UTF-8 编码兜底 / `TaskbarCreated` 重建托盘 / 极小屏 MinScale 抬回）理由见 `PROGRESS.md` 第 7 节。
 

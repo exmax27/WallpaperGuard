@@ -52,7 +52,7 @@
 - `SelfTest --phase all` → **642 项 / 0 失败 / 退出码 0**（v1.1.23 基线 588 + `RunP17` 49 项 + `RunP14` 盘符根 2 项 + 收尾的老影子根向导断言 3 项）；`--phase p17` 单跑 49 项 / 0 失败。
 - `RunP17`（`tests/WallpaperGuard.SelfTest/Program.cs:2145`）八组断言：归属标记（新建 / 空目录 / 陌生目录 / 老影子根四种）、残留临时目录清理、`IsDestinationComplete` 严格相等、日志清理只动自己的文件、`ApplyRuntimeLimits` 钳位、向导两类新拒绝 + 文案、`Scan` 完整性四种成因，以及「扫描不完整时不回收 / 恢复后照旧回收」的整轮门控。
 - **已 publish**（2026-12-06 18:05 最终版）：`dist\WallpaperGuard.exe` = 1.1.24.0、533,504 B、图标 32x32，dll **`D5C6A7F26330F31A`** / Core **`5BA700D80ACC327A`**；**两种安装包已重出**（`4,265,984 B` / `72,345,088 B`，FileVersion 均 1.1.24.0，自包含包 `COREHOST_TRACE` 实证 `Executing as a self-contained app` 且 `dotnet\shared` 0 引用）。
-- **UI 已复核 96 / 144 两档**（2026-12-06 18:09，用户 m00335「停实例截屏」）：主界面 918x727 / 1277x998、说明窗口 898x667 / 1249x914，与 v1.1.23 基准一致，无裁剪；截图时发现内嵌《使用说明.md》第 3 行仍写「适用版本：v1.1.23」，已改 v1.1.24 并重跑发布链。**未部署**（等用户授权）。
+- **UI 已复核 96 / 144 两档**（2026-12-06 18:09，用户 m00335「停实例截屏」）：主界面 918x727 / 1277x998、说明窗口 898x667 / 1249x914，与 v1.1.23 基准一致，无裁剪；截图时发现内嵌《使用说明.md》第 3 行仍写「适用版本：v1.1.23」，已改 v1.1.24 并重跑发布链。**已部署**（2026-12-06 18:14，用户 m00484「部署」）：停 PID 39756 → 1.1.23.0 整份备份为 `app.bak-v1123` → 覆盖 7 文件 → 重启 PID 37972，`FileVersion=1.1.24.0`、dll/Core 哈希与 dist 逐位相同、日志 ERROR 0（3 条 WARN 是 `E:\SteamLibrary` 已声明但目录不存在触发的「扫描不完整 → 只补建不回收」预期告警），真实配置未变。
 
 ### 坑
 - 长路径前缀必须两端一致：`ShadowItemPath` 改走 `PathUtil.Long` 后，若 `Build` 的 temp 仍是普通路径，`Directory.Move` 会报「Source and destination path must have identical roots」。现已统一用 `PathUtil.Long` 构造 temp/old/destFull，对外的 `destPath` 仍是普通路径（界面与日志要用）。
