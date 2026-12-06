@@ -213,7 +213,8 @@ internal sealed class TrayContext : ApplicationContext
         _reconcileItem.Enabled = false;
         try
         {
-            var summary = await _engine.ReconcileAsync();
+            // 用户亲手点的对账不受「暂停监控」限制（v1.1.25 审计 P2 #9）。
+            var summary = await _engine.ReconcileAsync(ignorePause: true);
             _log.Info($"手动对账完成：建 {summary.ShadowsBuilt}，刷新 {summary.ShadowsRefreshed}，备份 {summary.Backups}，清理 {summary.Cleaned}。");
             _icon.ShowBalloonTip(3000, "对账完成", $"备份 {summary.Backups} 张，保护 {_engine.Status.ProtectedCount} 张。", ToolTipIcon.Info);
         }

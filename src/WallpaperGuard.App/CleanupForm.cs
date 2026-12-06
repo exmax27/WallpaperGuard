@@ -21,6 +21,7 @@ internal sealed class CleanupForm : Form
     private RoundedButton _recycleButton = null!;
     private RoundedButton _refreshButton = null!;
     private RoundedButton _selectAllButton = null!;
+    private RoundedButton _cancelButton = null!;
 
     private bool _busy;
     private bool _loading;
@@ -210,9 +211,9 @@ internal sealed class CleanupForm : Form
         _recycleButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
         _recycleButton.Click += OnRecycle;
 
-        var cancel = UiTheme.Button(DashboardText.CleanupCancelButton);
-        cancel.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
-        cancel.Click += (_, _) => Close();
+        _cancelButton = UiTheme.Button(DashboardText.CleanupCancelButton);
+        _cancelButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
+        _cancelButton.Click += (_, _) => Close();
 
         _refreshButton = UiTheme.Button(DashboardText.CleanupRefreshButton);
         _refreshButton.Margin = new Padding(UiScale.Px(10), 0, 0, 0);
@@ -223,7 +224,7 @@ internal sealed class CleanupForm : Form
         _selectAllButton.Click += (_, _) => ToggleAll();
 
         footer.Controls.Add(_recycleButton);
-        footer.Controls.Add(cancel);
+        footer.Controls.Add(_cancelButton);
         footer.Controls.Add(_refreshButton);
         footer.Controls.Add(_selectAllButton);
         return footer;
@@ -419,6 +420,9 @@ internal sealed class CleanupForm : Form
         _busy = busy;
         _recycleButton.Enabled = !busy;
         _refreshButton.Enabled = !busy;
+        // v1.1.25：统计/清理进行中不允许关窗。旧实现只有 Esc 挡了 _busy，
+        // 「取消」按钮照旧能点——清理请求已经发出去，窗口却没了，用户看不到结果。
+        _cancelButton.Enabled = !busy;
         _selectAllButton.Enabled = !busy && _items.Count > 0;
         _list.Enabled = !busy;
         if (!busy)

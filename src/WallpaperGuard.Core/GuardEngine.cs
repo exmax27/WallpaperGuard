@@ -127,6 +127,17 @@ public sealed class GuardEngine
     private bool _firstReconcile = true;
     private int _started;
     private Task? _loop;
+
+    // v1.1.25 审计 P2 #7：建影子失败时不再逐条 UpdateStatus + 弹气泡。
+    // 一千张壁纸同时失败会变成一千次 UI 投递和一千个气泡，界面直接卡死；改成只发首例、收尾汇总。
+    private string? _buildErrorNotice;
+    private int _buildErrorCount;
+
+    // v1.1.25 审计 P2 #8：记住自动对账自己写下的错误，成功一轮后只清自己那条。
+    private string? _autoReconcileError;
+
+    // v1.1.25 审计 P2 #3：刷新失败的待办不再被摘掉，但要避免每轮都记一条同样的警告。
+    private readonly HashSet<uint> _refreshWarned = new();
     private volatile bool _paused;
     private DateTime? _pauseUntilUtc;
     private volatile bool _resumeReconcilePending;
@@ -424,6 +435,11 @@ public sealed class GuardEngine
                 contentIds.Add(item.Id);
             }
 
+            // v1.1.25 审计 P2 #8：这一轮扫得动，说明磁盘是好的，把自己上一轮留下的错误清掉。
+            // 以前只有「有影子要补建」才会走到 UpdateStatus，没有待建时直接 return，
+            // 于是卷一时不可用之后红色错误态会一直挂着，用户以为还在坏。
+            ClearAutoReconcileError();
+
             var missing = AutoReconcilePolicy.MissingShadows(contentIds, _shadows.ShadowIds(), _config.IgnoreItemIds);
             if (missing.Count == 0)
                 return;
@@ -447,6 +463,7 @@ public sealed class GuardEngine
         {
             // 自动对账失败不能打断监控循环：记日志、记状态，下一轮还会再试。
             _log.Error("自动对账失败", ex);
+            _autoReconcileError = ex.Message;
             UpdateStatus("监控中", error: ex.Message);
         }
         finally
@@ -508,11 +525,11 @@ public sealed class GuardEngine
                     }
 
                     failed++;
-                    UpdateStatus("监控中", error: build.Error);
-                    _log.Warn($"自动对账补建影子失败：{id}：{build.Error}");
-                    Notify(NotificationLevel.Warning, "影子建立失败", $"{id}：{build.Error}");
+                    NoteBuildFailure(id, build.Error);
                 }
             }
+
+            FlushBuildFailures();
 
             // 与整轮对账一样刷新容量与磁盘余量；体检仍旧交给后台，别压在轮询循环上。
             RefreshEnvironment(includeHealth: false);
@@ -526,13 +543,30 @@ public sealed class GuardEngine
         }
     }
 
-    public async Task<ReconcileSummary> ReconcileAsync(CancellationToken ct = default)
+    /// <param name="ct">取消令牌。</param>
+    /// <param name="ignorePause">
+    /// 用户在主界面/托盘亲手点了「立即对账」时传 true（v1.1.25 审计 P2 #9）。
+    /// 否则暂停期间排队的对账（启动对账、恢复后补对账、自动对账）一律跳过：
+    /// 暂停的语义是「这段时间别动影子」，而排队中的对账拿的是暂停前的快照。
+    /// </param>
+    public async Task<ReconcileSummary> ReconcileAsync(CancellationToken ct = default, bool ignorePause = false)
     {
         await _reconcileGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
-            return ReconcileCore(ct);
+
+            if (!ignorePause && IsPaused)
+            {
+                _log.Info("已暂停监控，跳过本轮对账（暂停期间不动影子）。");
+                return new ReconcileSummary(0, 0, 0, 0, 0, 0, 0);
+            }
+
+            // v1.1.25 审计 P1 #1：WaitAsync 在信号量空闲时是同步完成的，于是 ReconcileCore 会
+            // 直接在调用线程上跑完整轮磁盘作业——「立即对账」的调用方正是 UI 线程
+            // （DashboardForm.OnReconcile / 托盘菜单），上千张影子时界面会卡住好几秒甚至十几秒。
+            // 这里统一切到线程池；等待期间 UI 线程仍然可以重绘、可以取消。
+            return await Task.Run(() => ReconcileCore(ct), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -567,13 +601,17 @@ public sealed class GuardEngine
         await _reconcileGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var result = BackupCleaner.Recycle(
-                _config.BackupRoot,
-                ids,
-                _recycler,
-                _log,
-                dryRun || _config.DryRun,
-                ct);
+            // 与 ReconcileAsync 同理（v1.1.25 审计 P1 #1）：清理要逐个目录走回收站并实测，
+            // 几百张备份时耗时以秒计，绝不能压在 UI 线程上。
+            var result = await Task.Run(
+                () => BackupCleaner.Recycle(
+                    _config.BackupRoot,
+                    ids,
+                    _recycler,
+                    _log,
+                    dryRun || _config.DryRun,
+                    ct),
+                ct).ConfigureAwait(false);
 
             if (!result.DryRun)
             {
@@ -640,9 +678,13 @@ public sealed class GuardEngine
             result = _reader.ReadFrom(_logPath, 0);
         }
 
-        // 日志超过单次上限时只读了一段：补一次读，免得积压到下一次轮询（最多补一轮，避免长任务卡住轮询）。
-        if (_reader.LastReadTruncated)
+        // 日志超过单次上限时只读了一段（v1.1.25 审计 P2 #6：原来只补读一轮，
+        // 积压超过 16 MB 时剩下的要靠下一次轮询，而轮询一旦被暂停/退出打断就会把整段积压
+        // 当成「已处理」推过去）。现在在轮次内把积压读完，最多 MaxDrainRounds 轮防止长任务卡住轮询。
+        const int MaxDrainRounds = 16;
+        for (var round = 0; round < MaxDrainRounds && _reader.LastReadTruncated; round++)
         {
+            ct.ThrowIfCancellationRequested();
             var rest = _reader.ReadFrom(_logPath, result.NextOffset);
             if (rest.Events.Count > 0)
                 result = new LogReadResult(result.Events.Concat(rest.Events).ToList(), rest.NextOffset, rest.FileLength, result.Reset);
@@ -650,27 +692,57 @@ public sealed class GuardEngine
                 result = result with { NextOffset = rest.NextOffset };
         }
 
+        if (_reader.LastReadTruncated)
+            _log.Warn($"工坊日志积压超过本轮读取上限（{WorkshopLogReader.MaxReadBytes} 字节 × {MaxDrainRounds}），剩余部分留到下一次轮询。");
+
         var skipped = _reader.SkippedOversizeLines - skippedBefore;
         if (skipped > 0)
             _log.Warn($"工坊日志里有 {skipped} 段超长行（超过 {WorkshopLogReader.MaxReadBytes} 字节且无换行）已跳过，可能漏掉其中的事件。");
 
 
+        // v1.1.25 审计 P2 #4：取消点原来在事件循环里，退出时既不推进偏移也不 SaveState，
+        // 重启后会从旧偏移把整批事件重放一遍——重放的 RemovalUnknown 在内容已消失时会显示「无法恢复」。
+        // 现在的做法：取消时不再抛，而是把已经处理完的事件数对应的偏移先落盘，再退出循环。
+        var handled = 0;
+        var cancelled = false;
         foreach (var evt in result.Events)
         {
-            ct.ThrowIfCancellationRequested();
+            if (ct.IsCancellationRequested)
+            {
+                cancelled = true;
+                break;
+            }
+
             try
             {
                 await HandleEventAsync(evt, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                throw;
+                cancelled = true;
+                break;
             }
             catch (Exception ex)
             {
                 _log.Error($"处理工坊日志事件失败：{evt.Kind} {evt.ItemId}", ex);
                 UpdateStatus("错误", error: ex.Message);
             }
+
+            handled++;
+        }
+
+        if (cancelled)
+        {
+            // 只把已处理的那部分事件推过去；剩下的事件留给下一次轮询重新读。
+            var resumeOffset = AdvanceOffsetByEvents(result.Events, _offset, result.NextOffset, handled);
+            if (resumeOffset != _offset)
+            {
+                _offset = resumeOffset;
+                SaveState();
+            }
+
+            _log.Info($"读取工坊日志被取消：已处理 {handled} 条，偏移推进到 {_offset}，其余留到下次。");
+            ct.ThrowIfCancellationRequested();
         }
 
         // 脏检查：没有新字节时偏移没变，不该每 2 秒重写一次 state.json（阶段一高危 #2：
@@ -735,14 +807,26 @@ public sealed class GuardEngine
             if (!force && pair.Value > now)
                 continue;
 
-            if (!_pendingUpdates.TryRemove(pair.Key, out _))
-                continue;
-
             ct.ThrowIfCancellationRequested();
+            bool refreshed;
             lock (GetItemLock(pair.Key))
             {
-                RefreshItemLocked(pair.Key, ct);
+                refreshed = RefreshItemLocked(pair.Key, ct);
             }
+
+            // v1.1.25 审计 P2 #3：以前先 TryRemove 再刷新，刷新失败（内容目录一时读不到、
+            // 文件被占用）这条待办就永久消失，影子会一直停在旧版本，直到下次整轮对账比较 ACF。
+            // 现在只有真刷新成功才摘除；失败则留着重排，下一轮自动重试。
+            if (refreshed)
+            {
+                _pendingUpdates.TryRemove(pair.Key, out _);
+                _refreshWarned.Remove(pair.Key);
+            }
+            else if (!force)
+            {
+                _pendingUpdates[pair.Key] = DateTime.UtcNow.AddSeconds(Math.Max(1, _config.UpdateRefreshDelaySeconds));
+            }
+
             count++;
         }
 
@@ -877,11 +961,12 @@ public sealed class GuardEngine
                 else
                 {
                     summary.Failed++;
-                    UpdateStatus("对账中", error: build.Error);
-                    Notify(NotificationLevel.Warning, "影子建立失败", $"{id}：{build.Error}");
+                    NoteBuildFailure(id, build.Error);
                 }
             }
         }
+
+        FlushBuildFailures();
 
         // 对账结束重算备份容量与磁盘余量（轻量），体检改到后台跑：
         // 实测 1085 张影子 / 18,498 文件要 1345 ms，压在启动关键路径上会让“监控中”迟到（阶段一高危 #4）。
@@ -923,19 +1008,26 @@ public sealed class GuardEngine
         var removal = _reader.LastRemoval(id);
         if (removal == LogEventKind.RemovalUnsubscribed)
         {
-            summary.Cleaned++;
             if (_config.DryRun)
             {
                 _log.Info($"演练：将清理用户取消订阅的影子 {id}。");
+                summary.Cleaned++;
                 return true;
             }
+
+            // v1.1.25 审计 P2 #5：以前先 ClearRemoval 再 Remove，删除一失败删除历史就没了，
+            // 下一轮这张影子会变成「内容消失且无日志记录」被搬进备份——把用户主动取消订阅的壁纸备份出来。
+            // 现在只在真的删掉之后才作废历史，并回填计数。
+            if (!_shadows.Remove(id))
+                return true;
+
+            summary.Cleaned++;
 
             // 删除历史用一次就作废（v1.1.24）：它描述的是"上一次内容怎么没的"，
             // 只能用来说明这一次影子为什么还在。若一直留着，同一张壁纸将来真的被作者下架时，
             // 会被这条陈旧记录判成"用户取消订阅"，于是只删影子、不备份——静默丢一张壁纸。
             _reader.ClearRemoval(id);
-            if (_shadows.Remove(id))
-                Notify(NotificationLevel.Info, "已忽略取消订阅", $"{id} 为用户主动取消订阅，已清理影子，不备份。");
+            Notify(NotificationLevel.Info, "已忽略取消订阅", $"{id} 为用户主动取消订阅，已清理影子，不备份。");
             return true;
         }
 
@@ -1133,19 +1225,21 @@ public sealed class GuardEngine
         _log.Info($"工坊更新：{id}，将在 {delay} 秒后刷新影子。");
     }
 
-    private void RefreshItemLocked(uint id, CancellationToken ct)
+    /// <summary>刷新一张作品的影子。返回 true 表示这条待办可以摘掉（成功，或本来就是演练/无需重试）。</summary>
+    private bool RefreshItemLocked(uint id, CancellationToken ct)
     {
         var contentPath = FindContentPath(id);
         if (contentPath == null)
         {
-            _log.Warn($"工坊更新无法刷新：{id} 的内容目录不存在。");
-            return;
+            // 内容目录暂时读不到不等于永远没有：这条待办留着，等下一轮再试（v1.1.25 审计 P2 #3）。
+            _log.Warn($"工坊更新无法刷新：{id} 的内容目录不存在，稍后重试。");
+            return false;
         }
 
         if (_config.DryRun)
         {
             _log.Info($"演练：将刷新影子 {id}。");
-            return;
+            return true;
         }
 
         var build = _shadows.Build(id, contentPath, GetAcfTime(id), ct);
@@ -1153,13 +1247,15 @@ public sealed class GuardEngine
         {
             _log.Info($"工坊更新已刷新影子：{id}，{build.FileCount} 个文件。");
             UpdateStatus("监控中", clearError: true);
+            return true;
         }
-        else
-        {
-            _log.Warn($"工坊更新刷新失败：{id}：{build.Error}");
-            UpdateStatus("监控中", error: build.Error);
+
+        _log.Warn($"工坊更新刷新失败：{id}：{build.Error}");
+        UpdateStatus("监控中", error: build.Error);
+        // 同一张反复失败也只提醒一次，避免每轮轮询都弹一个气泡。
+        if (_refreshWarned.Add(id))
             Notify(NotificationLevel.Warning, "影子刷新失败", $"{id}：{build.Error}");
-        }
+        return false;
     }
 
     private (Dictionary<uint, WorkshopItem> Content, Dictionary<uint, string?> Acf, WorkshopScan Scan) RefreshIndex()
@@ -1170,6 +1266,9 @@ public sealed class GuardEngine
             content[item.Id] = item;
 
         var acf = new Dictionary<uint, string?>();
+        // v1.1.25：ACF 读不出来时这一轮的"内容是否有新版本"完全失效，
+        // 必须把 scan 降级成不完整，否则对账会拿一份空时间表去比对，把影子当孤儿回收。
+        var incomplete = new List<string>();
         foreach (var library in SteamWorkshop.FindLibraries(_config.SteamPath))
         {
             var acfPath = SteamWorkshop.FindAcfPath(library, _config.AppId);
@@ -1184,7 +1283,14 @@ public sealed class GuardEngine
             catch (Exception ex)
             {
                 _log.Warn($"读取 ACF 失败：{acfPath}：{ex.Message}");
+                incomplete.Add($"{library}（ACF 读取失败：{ex.Message}）");
             }
+        }
+
+        if (incomplete.Count > 0 && scan.Complete)
+        {
+            scan = new WorkshopScan(scan.Items, false, scan.SkippedLibraries.Concat(incomplete).ToList());
+            _log.Warn($"本轮工坊扫描不完整（ACF 读取失败），只补建影子，不回收孤儿影子：{string.Join("；", incomplete)}");
         }
 
         lock (_indexGate)
@@ -1301,12 +1407,20 @@ public sealed class GuardEngine
     {
         try
         {
-            // 文件不存在 = 真的没有日志（Steam 轮转掉了），按「确知为空」处理：调用方该把偏移归零。
-            if (!File.Exists(_logPath))
-                return (0, 0, true);
-
             var info = new FileInfo(_logPath);
-            return (info.Length, info.CreationTimeUtc.Ticks, true);
+            if (info.Exists)
+                return (info.Length, info.CreationTimeUtc.Ticks, true);
+
+            // 文件不存在有两种含义，不能混为一谈（v1.1.25 审计 P2 #10）：
+            //  ① Steam 把日志轮转掉了——日志目录还在，此时按「确知为空」处理，偏移该归零；
+            //  ② 整个卷/目录读不到（移动硬盘拔了、网络盘离线）——目录也不存在，这时是「不知道」。
+            // 旧实现直接用 File.Exists 一律当 ①，卷一离线就 ResetHistory() + 偏移归零，
+            // 磁盘回来后把整份日志重放一遍：老的下架事件已经备份过，重放只会刷出「无法恢复」。
+            var dir = Path.GetDirectoryName(_logPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                return (0, 0, false);
+
+            return (0, 0, true);
         }
         catch
         {
@@ -1315,6 +1429,66 @@ public sealed class GuardEngine
             // 删除历史一起清空，之后重读整个日志、把老事件当新事件再处理一遍。
             return (0, 0, false);
         }
+    }
+
+    /// <summary>
+    /// 记一次建影子失败（v1.1.25 审计 P2 #7）。只把第一例写进状态与通知，
+    /// 其余只计数——一轮里失败几百上千张时，逐条 UpdateStatus 会把 UI 消息队列灌满。
+    /// </summary>
+    private void NoteBuildFailure(uint id, string? error)
+    {
+        _buildErrorCount++;
+        if (_buildErrorNotice != null)
+            return;
+
+        _buildErrorNotice = $"{id}：{error}";
+        UpdateStatus("对账中", error: error);
+        Notify(NotificationLevel.Warning, "影子建立失败", _buildErrorNotice);
+        _log.Warn($"建影子失败：{_buildErrorNotice}（本轮后续同类失败只计数）");
+    }
+
+    /// <summary>收尾：把去抖掉的失败数量补一条汇总，并复位计数。</summary>
+    private void FlushBuildFailures()
+    {
+        var count = _buildErrorCount;
+        _buildErrorCount = 0;
+        _buildErrorNotice = null;
+        if (count > 1)
+            _log.Warn($"本轮共 {count} 张影子建立失败，首例已单独记录。");
+    }
+
+    /// <summary>成功扫完一轮后，清掉自动对账自己写下的错误态（v1.1.25 审计 P2 #8）。</summary>
+    private void ClearAutoReconcileError()
+    {
+        if (_autoReconcileError == null)
+            return;
+
+        _autoReconcileError = null;
+        // 只清自己那条：别的路径（对账失败、清理失败）写下的错误不该被这里顺手抹掉。
+        UpdateStatus("监控中", clearError: true);
+    }
+
+    /// <summary>
+    /// 取消时算「已处理到哪」的偏移（v1.1.25 审计 P2 #4）：一条没处理就退回原偏移，
+    /// 否则用最后一条已处理事件的 <see cref="WorkshopLogEvent.LineEnd"/>。
+    /// 拿不到具体行号（LineEnd 为 0，理论上不会发生）时也退回原偏移，宁可重放也不跳事件。
+    /// </summary>
+    public static long AdvanceOffsetByEvents(
+        IReadOnlyList<WorkshopLogEvent> events,
+        long currentOffset,
+        long nextOffset,
+        int handled)
+    {
+        // 一条都没处理：偏移保持原样，下次从头再来（重放是安全的，跳过事件才是危险的）。
+        if (handled <= 0)
+            return currentOffset;
+
+        // 全部处理完：直接用读取结果给的偏移（它包含末尾未成行的半行不进位的处理）。
+        if (handled >= events.Count)
+            return nextOffset;
+
+        var lineEnd = events[handled - 1].LineEnd;
+        return lineEnd > 0 ? lineEnd : currentOffset;
     }
 
     private object GetItemLock(uint id) => _itemLocks.GetOrAdd(id, _ => new object());

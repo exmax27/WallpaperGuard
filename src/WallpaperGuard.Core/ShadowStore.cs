@@ -14,7 +14,11 @@ public sealed class ShadowEntry
     public long TotalBytes { get; set; }
 }
 
-public sealed record BuildResult(bool Success, int FileCount, long TotalBytes, string? Error);
+/// <param name="Incomplete">
+/// 影子没建成是因为源目录里有读不到的文件（或一个文件都没有），不是"没有源目录"。
+/// 调用方必须按失败处理：这种影子既不能顶掉旧影子，更不能搬进备份根当成"已备份"（v1.1.25 审计 P1 #2）。
+/// </param>
+public sealed record BuildResult(bool Success, int FileCount, long TotalBytes, string? Error, bool Incomplete = false);
 
 public enum BackupOutcome
 {
@@ -400,11 +404,22 @@ public sealed class ShadowStore
 
             ct.ThrowIfCancellationRequested();
 
-            if (skipped > 0)
+            // v1.1.25 审计 P1 #2：不完整的影子绝不能当成功。
+            // 以前只记一条 WARN 就继续往下走，结果是：残缺影子（甚至 0 个文件）顶掉了旧影子，
+            // 之后内容消失时又把这份残缺品搬进备份根并报「壁纸已备份」——
+            // 而备份根「绝不覆盖已存在目录」，这张壁纸从此永远只剩那残缺的一份。
+            // 现在：临时目录直接删掉、旧影子原封不动、按失败返回（Incomplete=true 让调用方区分成因）。
+            var incompleteReason = skipped > 0
+                ? $"影子不完整：{files} 个文件已链接，{skipped} 个路径不可读"
+                : files == 0
+                    ? "影子不完整：源目录里没有可链接的文件"
+                    : null;
+
+            if (incompleteReason != null)
             {
-                // 影子是"创作者下架后唯一还能用的副本"，缺文件必须让日志里留痕，
-                // 不能像以前那样悄悄少几个文件然后报告成功。
-                _log.Warn($"影子不完整：{id} 有 {skipped} 个路径不可读已跳过（源目录仍在，下次对账会重试）。");
+                TryDeleteDirectory(temp);
+                _log.Warn($"{incompleteReason}（{id}，源目录 {source}）。本次不替换现有影子，也不算成功；内容仍在，下次对账会重试。");
+                return new BuildResult(false, files, bytes, incompleteReason, true);
             }
 
             // 替换旧影子时绝不"先删后改名"：删完再崩就没有影子也没有内容了。
@@ -457,7 +472,7 @@ public sealed class ShadowStore
             }
 
             _log.Info($"影子建立完成：{id}，{files} 个文件，{FormatBytes(bytes)}");
-            return new BuildResult(true, files, bytes, null);
+            return new BuildResult(true, files, bytes, null, false);
         }
         catch (Exception ex)
         {

@@ -85,10 +85,10 @@ public sealed class AppConfig
         {
             text = PathUtil.ReadAllTextLimited(configPath, 4 * 1024 * 1024);
         }
-        catch (Exception readEx) when (readEx is IOException or UnauthorizedAccessException)
+        catch (Exception readEx) when (readEx is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            // 读不出来（文件被占用/权限不足）不等于内容损坏：改名重写会连用户设置一起丢。
-            // 本次用默认配置继续跑，原文件留在原地等下次启动再读（v1.1.24）。
+            // 读不出来（文件被占用/权限不足/超过 4 MB 上限）不等于内容损坏：改名重写会连用户设置一起丢。
+            // 本次用默认配置继续跑，原文件留在原地等下次启动再读（v1.1.24；v1.1.25 纳入超限）。
             log.Error($"配置文件读取失败，本次使用默认配置（原文件保持不变）：{configPath}", readEx);
             var fallback = new AppConfig();
             fallback.ApplyRuntimeLimits();
@@ -132,7 +132,16 @@ public sealed class AppConfig
             log.Error($"配置文件无法解析，已保留为 {bad}，本次使用默认配置。", ex);
             var created = new AppConfig();
             created.ApplyRuntimeLimits();
-            created.SaveAt(configPath);
+            try
+            {
+                created.SaveAt(configPath);
+            }
+            catch (Exception saveEx)
+            {
+                // 这条分支本意就是"配置坏了也继续跑"，写不进去不该冒到 Main 弹窗退出。
+                log.Warn($"写回默认配置失败，本次只在内存里用默认配置：{saveEx.Message}");
+            }
+
             return created;
         }
     }
@@ -147,15 +156,16 @@ public sealed class AppConfig
     }
 
     /// <summary>
-    /// 把运行期参数抬到安全下限，不抛异常、不动路径。
+    /// 把运行期参数夹到安全区间（下限与上限），不抛异常、不动路径。
     /// 加载链必须调它：手改 config.json 写成 <c>"PollSeconds": 0</c> 会让
     /// <c>Task.Delay(TimeSpan.FromSeconds(0))</c> 抛 ArgumentOutOfRange，
     /// 被轮询循环当成“日志监听失败”吞掉，保护从此静默停摆（v1.1.24）。
     /// </summary>
     public void ApplyRuntimeLimits()
     {
-        if (UpdateRefreshDelaySeconds < 1) UpdateRefreshDelaySeconds = 1;
-        if (PollSeconds < 1) PollSeconds = 1;
+        // 上限与下限一样要紧：手写一个超大值等于让轮询静默停摆，DateTime.AddSeconds 还会溢出。
+        UpdateRefreshDelaySeconds = Math.Clamp(UpdateRefreshDelaySeconds, 1, 3600);
+        PollSeconds = Math.Clamp(PollSeconds, 1, 300);
         AutoReconcileSeconds = AutoReconcilePolicy.Clamp(AutoReconcileSeconds);
     }
 
@@ -212,6 +222,24 @@ public sealed class AppConfig
         File.Move(tmp, configPath, true);
     }
 
+    /// <summary>
+    /// 两个目录相等，或其中一个以另一个 + 分隔符开头（互相包含）。
+    /// 只比较已归一化、去掉尾部分隔符的路径，不碰磁盘。
+    /// </summary>
+    private static bool IsSameOrNested(string a, string b)
+    {
+        var left = Path.TrimEndingDirectorySeparator(PathUtil.Normalize(a));
+        var right = Path.TrimEndingDirectorySeparator(PathUtil.Normalize(b));
+        if (string.Equals(left, right, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 卷根（D:\）本身带尾部分隔符，直接拼会变成双斜杠、匹配不上子目录。
+        var leftPrefix = left.EndsWith('\\') ? left : left + "\\";
+        var rightPrefix = right.EndsWith('\\') ? right : right + "\\";
+        return left.StartsWith(rightPrefix, StringComparison.OrdinalIgnoreCase)
+               || right.StartsWith(leftPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
     public void Validate(Logger log)
     {
         if (!Directory.Exists(SteamPath))
@@ -219,6 +247,29 @@ public sealed class AppConfig
 
         if (!PathUtil.SameVolume(ShadowRoot, SteamPath))
             log.Warn($"影子目录 {ShadowRoot} 与 Steam 不在同一磁盘卷；硬链接会失败。");
+
+        // 备份根与影子根重合（或互相包含）是致命配置：备份的 dest 就是影子目录本身，
+        // IsDestinationComplete 拿自己量自己必然"相等"，于是会删掉唯一副本。必须在建目录之前纠正。
+        try
+        {
+            if (IsSameOrNested(BackupRoot, ShadowRoot))
+            {
+                var shadowParent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(PathUtil.Normalize(ShadowRoot)));
+                if (string.IsNullOrEmpty(shadowParent))
+                {
+                    log.Error($"备份目录 {BackupRoot} 与影子目录 {ShadowRoot} 重合，且影子目录是磁盘根目录，请手动改成别的备份目录。");
+                }
+                else
+                {
+                    BackupRoot = Path.Combine(shadowParent, "WallpaperGuardBackup");
+                    log.Error($"备份目录与影子目录重合，已自动改用 {BackupRoot}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"无法校验备份目录与影子目录是否重合：{ex.Message}");
+        }
 
         try
         {

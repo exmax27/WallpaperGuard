@@ -19,24 +19,83 @@ internal static class StartupManager
                 return;
             }
 
+            var desired = BuildCommand();
+            var existing = key.GetValue(ValueName) as string;
+
             if (enabled)
             {
-                key.SetValue(ValueName, BuildCommand(), RegistryValueKind.String);
+                // v1.1.25：不要无条件覆盖。测试脚本偶尔会从 dist / .test-temp 直接双击起一次，
+                // 旧实现把 HKCU Run 改成那个临时副本，正式安装位从此开不了机自启（而且用户毫不知情）。
+                // 只有在"指向同一个 exe（参数可能变）"或"旧指向的文件已经不存在（残留项）"时才改写。
+                if (existing != null)
+                {
+                    var oldExe = ExtractExecutable(existing);
+                    var newExe = ExtractExecutable(desired);
+                    var sameExe = oldExe != null && newExe != null &&
+                                  string.Equals(oldExe, newExe, StringComparison.OrdinalIgnoreCase);
+
+                    if (!sameExe && oldExe != null && File.Exists(oldExe))
+                    {
+                        log.Warn($"开机自启动已指向 {oldExe}，本次从 {newExe ?? "未知路径"} 启动，保持原值；" +
+                                 "如需改指向请在「路径设置」里重设。");
+                        return;
+                    }
+                }
+
+                if (string.Equals(existing, desired, StringComparison.Ordinal))
+                {
+                    log.Info("开机自启动已是当前命令，无需改写。");
+                    return;
+                }
+
+                key.SetValue(ValueName, desired, RegistryValueKind.String);
                 log.Info("已设置开机自启动。");
                 return;
             }
 
-            var existing = key.GetValue(ValueName) as string;
-            if (existing != null && existing.Contains(ValueName, StringComparison.OrdinalIgnoreCase))
+            // 关闭同理：只删指向自己的那一项，别把别的安装位的自启动顺手删了。
+            if (existing == null)
+                return;
+
+            var existingExe = ExtractExecutable(existing);
+            var currentExe = ExtractExecutable(desired);
+            var pointsToSelf = existingExe == null ||
+                               (currentExe != null && string.Equals(existingExe, currentExe, StringComparison.OrdinalIgnoreCase)) ||
+                               !File.Exists(existingExe);
+
+            if (!pointsToSelf)
             {
-                key.DeleteValue(ValueName, false);
-                log.Info("已关闭开机自启动。");
+                log.Warn($"开机自启动指向 {existingExe}，不是本次运行的实例，未删除；如需关闭请在对应安装位的「路径设置」里操作。");
+                return;
             }
+
+            key.DeleteValue(ValueName, false);
+            log.Info("已关闭开机自启动。");
         }
         catch (Exception ex)
         {
             log.Error("更新开机自启动失败", ex);
         }
+    }
+
+    /// <summary>
+    /// 从注册表里的命令行取出 exe 路径（"C:\a b\WallpaperGuard.exe" --minimized）。
+    /// 取不到返回 null——此时宁可不动那一项。
+    /// </summary>
+    internal static string? ExtractExecutable(string command)
+    {
+        var text = command.Trim();
+        if (text.Length == 0)
+            return null;
+
+        if (text[0] == '"')
+        {
+            var end = text.IndexOf('"', 1);
+            return end > 1 ? text.Substring(1, end - 1) : null;
+        }
+
+        var space = text.IndexOf(' ');
+        return space < 0 ? text : text.Substring(0, space);
     }
 
     internal static string BuildCommand() => BuildCommand(AppConfig.UsesCustomDataDir ? AppConfig.DataDir : null);

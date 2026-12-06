@@ -55,8 +55,16 @@ public static class SteamWorkshop
             foreach (var child in folders.Children.Values)
             {
                 var path = child.Child("path")?.Value;
-                if (!string.IsNullOrWhiteSpace(path))
-                    AddLibrary(libraries, missing, path);
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    // v1.1.25：库块里没有 path 说明这份清单没读全（键名变了 / 文件被截断）。
+                    // 旧实现静默跳过 → 那个库里的壁纸被当成"内容已删除"，影子会被误搬进备份。
+                    configReadable = false;
+                    log?.Warn("库配置 libraryfolders.vdf 里有一个库块没有 path 字段，本轮按「扫描不完整」处理。");
+                    continue;
+                }
+
+                AddLibrary(libraries, missing, path);
             }
         }
         catch (Exception ex)
@@ -117,9 +125,12 @@ public static class SteamWorkshop
         if (app == null)
             return result;
 
+        // v1.1.25：两节按 id 逐个合并，而不是"前一节为空才看后一节"。
+        // 实际 ACF 里 WorkshopItemsInstalled 常常只有一部分 id（只列有新版本信息的），
+        // 另一部分只出现在 WorkshopItemDetails；旧实现会让后半部分作品的时间戳恒为 null，
+        // 于是每次对账都判成"内容有新版本"，无限重建影子。
         AddItemSection(result, app.Child("WorkshopItemsInstalled"));
-        if (result.Count == 0)
-            AddItemSection(result, app.Child("WorkshopItemDetails"));
+        AddItemSection(result, app.Child("WorkshopItemDetails"));
 
         return result;
     }
@@ -136,6 +147,12 @@ public static class SteamWorkshop
 
             var timeUpdated = pair.Value.Child("timeupdated")?.Value
                 ?? pair.Value.Child("latest_timeupdated")?.Value;
+
+            // 合并顺序即优先级：前一节（WorkshopItemsInstalled）已有的时间戳一律不许被后一节覆盖，
+            // 后一节只补它的空缺（别的 id 或时间戳为 null 的条目）。
+            if (result.TryGetValue(id, out var existing) && existing != null)
+                continue;
+
             result[id] = timeUpdated;
         }
     }
@@ -174,7 +191,7 @@ public static class SteamWorkshop
     /// 壁纸从此失去保护（这是本项目唯一会破坏数据状态的一类缺陷）。现在：缺库、读目录异常、库配置损坏、
     /// 空内容目录都记成不完整，并把原因写进日志。
     /// </remarks>
-    public static WorkshopScan Scan(uint appId, string steamPath, Logger log)
+    public static WorkshopScan Scan(uint appId, string steamPath, Logger log, CancellationToken ct = default)
     {
         var result = new Dictionary<uint, WorkshopItem>();
         var libraries = ResolveLibraries(steamPath, log);
@@ -190,15 +207,23 @@ public static class SteamWorkshop
 
         foreach (var library in libraries.Libraries)
         {
+            ct.ThrowIfCancellationRequested();
+
             var contentDir = FindContentDir(library, appId);
             if (contentDir == null)
             {
-                // 这个库里没有本 AppID 的内容目录：可能真的一张都没订阅，也可能是库被动走了。
-                // 两种情况在文件系统上无法区分，因此一律保守处理成"没读全"：
-                // 宁可少回收几个孤儿影子（只占空间、不丢数据），也不能把还在的壁纸搬进备份。
-                skipped.Add($"{library}（没有本 AppID 的内容目录）");
+                // 这个库里没有本 AppID 的内容目录：可能真的一张都没订阅（多库是常态，另一个库只装别的游戏），
+                // 也可能是库被动走了。两种情况在文件系统上无法区分，因此一律保守处理成"没读全"：
+                // 宁可少回收几个孤儿影子（只占空间、不丢数据），也不能把还在的壁纸搬进备份——这是本项目的底线。
+                // 有 ACF 的库是更强的异常信号（清单说这里有内容，目录却没了），单独点名。
+                var acfPath = FindAcfPath(library, appId);
+                skipped.Add(acfPath == null
+                    ? $"{library}（没有本 AppID 的内容目录）"
+                    : $"{library}（有 ACF 但没有本 AppID 的内容目录）");
                 complete = false;
-                log.Warn($"扫描工坊内容：{library} 下没有 AppID {appId} 的内容目录，本轮按「扫描不完整」处理。");
+                log.Warn(acfPath == null
+                    ? $"扫描工坊内容：{library} 下没有 AppID {appId} 的内容目录，本轮按「扫描不完整」处理。"
+                    : $"扫描工坊内容：{library} 下有 ACF 却没有 AppID {appId} 的内容目录，本轮按「扫描不完整」处理。");
                 continue;
             }
 
@@ -216,9 +241,11 @@ public static class SteamWorkshop
                         result[id] = new WorkshopItem(id, dir, null);
                 }
 
-                // 目录在、但一张都没枚举到：多半是用户把订阅清空了（这是正常状态，影子该被回收）。
-                // 库被动走的典型表现是整条 content 路径不存在（上面已按不完整处理），
-                // 所以这里不再升级成"扫描不完整"，否则取消全部订阅后影子会永远留在磁盘上。
+                // 目录在、但一张都没枚举到：这是正常状态（用户把订阅清空了，影子该被回收）。
+                // v1.1.25 一度想用「ACF 里还列着条目」把它升级成"扫描不完整"（挂载点掉线 / 杀软隔离目录内容），
+                // 但 ACF 的条目滞后于内容删除：Steam 删完内容时 ACF 往往还留着旧 id，
+                // 于是每次正常删除都会永久关掉孤儿回收。真正的"看不见"已由下面三条覆盖：
+                // 库目录缺失、FindContentDir 返回 null、枚举目录抛异常。这里只记一条日志。
                 if (found == 0)
                     log.Info($"扫描工坊内容：{contentDir} 里没有订阅的壁纸。");
             }

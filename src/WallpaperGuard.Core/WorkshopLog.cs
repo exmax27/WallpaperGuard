@@ -19,7 +19,14 @@ public sealed record WorkshopLogEvent(
     DateTime? Timestamp,
     string Message,
     long LineNumber,
-    string? Detail);
+    string? Detail)
+{
+    /// <summary>
+    /// 这一行在日志文件里的结束偏移（v1.1.25 审计 P2 #4）。取消时靠它把偏移推进到
+    /// 「已处理事件」的边界，重启后不必整批重放；0 表示未知（旧构造点不填）。
+    /// </summary>
+    public long LineEnd { get; init; }
+}
 
 public sealed record LogReadResult(
     IReadOnlyList<WorkshopLogEvent> Events,
@@ -67,11 +74,20 @@ public sealed class WorkshopLogReader
     }
 
     /// <summary>该 id 最近一次删除事件的类型（只读，不影响后续判定）。</summary>
-    public LogEventKind? LastRemoval(uint id) => _lastRemoval.TryGetValue(id, out var kind) ? kind : null;
+    public LogEventKind? LastRemoval(uint id)
+    {
+        // v1.1.25：这两张表由轮询线程写、对账线程读，必须和写侧同一把锁，
+        // 否则 Dictionary 在扩容瞬间被读会抛 InvalidOperationException（"集合已修改"）。
+        lock (_historyLock)
+            return _lastRemoval.TryGetValue(id, out var kind) ? kind : null;
+    }
 
     /// <summary>最后一次删除事件的完整记录（行号/时间/原因），用于备份触发详情。</summary>
-    public WorkshopLogEvent? LastRemovalEvent(uint id) =>
-        _lastRemovalEvent.TryGetValue(id, out var evt) ? evt : null;
+    public WorkshopLogEvent? LastRemovalEvent(uint id)
+    {
+        lock (_historyLock)
+            return _lastRemovalEvent.TryGetValue(id, out var evt) ? evt : null;
+    }
 
     /// <summary>
     /// 忘掉该 id 的删除历史（v1.1.24）。
@@ -103,14 +119,18 @@ public sealed class WorkshopLogReader
     /// <summary>删除历史的互斥锁：读日志在轮询线程，清理在事件/对账线程，两个都可能碰到这几张表。</summary>
     private readonly object _historyLock = new();
 
+    /// <summary>清空全部日志历史（重新读日志 / 日志被截断重写时调用）；与读写侧共用同一把锁。</summary>
     public void ResetHistory()
     {
-        _lastFailure.Clear();
-        _lastUnsubscribeLine.Clear();
-        _lastRemoval.Clear();
-        _lastRemovalEvent.Clear();
-        _lastAppId = 0;
-        _lineNumber = 0;
+        lock (_historyLock)
+        {
+            _lastFailure.Clear();
+            _lastUnsubscribeLine.Clear();
+            _lastRemoval.Clear();
+            _lastRemovalEvent.Clear();
+            _lastAppId = 0;
+            _lineNumber = 0;
+        }
     }
 
     /// <summary>单次读取的上限：一次启动最多读这么多字节，超出的部分从该位置继续（工坊日志正常只有几 MB）。</summary>
@@ -195,11 +215,14 @@ public sealed class WorkshopLogReader
         var lastNewline = Array.LastIndexOf(buffer, (byte)'\n', read - 1, read);
         if (lastNewline < 0)
         {
-            if (read == limit && LastReadTruncated)
+            // v1.1.25：判据从 LastReadTruncated 改成"窗口本身是满的"。
+            // 旧写法漏掉一种情况：文件正好在 MaxReadBytes 处结束且没有换行，
+            // 此时 available == MaxReadBytes，LastReadTruncated 为 false，但这一行确实超长，
+            // 于是每一轮都从同一偏移重读 8MB、永远不推进（空转 IO，日志永久卡住）。
+            // 反过来不能只写 read == limit：文件末尾的短半行也满足 read == limit
+            // （limit = available < MaxReadBytes），那种必须不推进偏移（RunP3 有断言）。
+            if (read == limit && limit == MaxReadBytes)
             {
-                // 读满整个窗口仍没有换行：这一行本身就超过 MaxReadBytes，跳过它，
-                // 否则每一轮轮询都会重读同一段 8MB 并从同一位置返回（永久卡死 + 空转 IO）。
-                // 短半行永远填不满窗口，所以"文件末尾未写完的行"仍然不推进偏移（RunP3 有断言）。
                 SkippedOversizeLines++;
                 return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset + read, length, reset);
             }
@@ -207,18 +230,27 @@ public sealed class WorkshopLogReader
             return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, length, reset);
         }
 
-        var text = Encoding.UTF8.GetString(buffer, 0, lastNewline + 1);
-        if (offset == 0 && text.Length > 0 && text[0] == '\uFEFF')
-            text = text[1..];
-
+        // v1.1.25 审计 P2 #4：改成按字节扫换行，这样每个事件都带上"这一行在文件里的结束偏移"，
+        // 取消时才能把偏移推进到已处理事件之后，而不是整批回退重放。
         var events = new List<WorkshopLogEvent>();
-        using var reader = new StringReader(text);
-        while (reader.ReadLine() is { } line)
+        var lineStart = 0;
+        for (var i = 0; i <= lastNewline; i++)
         {
+            if (buffer[i] != (byte)'\n')
+                continue;
+
+            var lineEnd = i + 1;
+            var line = Encoding.UTF8.GetString(buffer, lineStart, lineEnd - lineStart);
+            if (offset == 0 && lineStart == 0 && line.Length > 0 && line[0] == '\uFEFF')
+                line = line[1..];
+
+            line = line.TrimEnd('\r', '\n');
+            lineStart = lineEnd;
+
             _lineNumber++;
             var parsed = ParseLine(line);
             if (parsed != null)
-                events.Add(parsed);
+                events.Add(parsed with { LineEnd = offset + lineEnd });
         }
 
         return new LogReadResult(events, offset + lastNewline + 1, length, reset);

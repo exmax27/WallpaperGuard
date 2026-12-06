@@ -542,6 +542,17 @@ internal static class Program
             Check(first.Events.Any(x => x.Kind == LogEventKind.RemovalUnknown && x.ItemId == 222), "识别下架移除");
             Check(first.Events.Any(x => x.Kind == LogEventKind.ChangedCached && x.ItemId == 333 && x.Detail == "abc"), "识别工坊更新");
             Equal("Access Denied", first.Events.First(x => x.Kind == LogEventKind.RemovalUnknown).Detail, "下架原因来自失败详情");
+            // v1.1.25 审计 P2 #4：每个事件都带「本行结束偏移」，取消时才能只推进已处理的那部分。
+            Check(first.Events.All(x => x.LineEnd > 0), "每个事件都带行结束偏移");
+            Check(first.Events.Zip(first.Events.Skip(1)).All(p => p.First.LineEnd < p.Second.LineEnd), "行结束偏移严格递增");
+            // 首个事件不是文件第一行（前两行属于别的 AppID，被过滤掉了）：偏移必须指到它自己那一行的行尾。
+            var rawLines = File.ReadAllText(logPath).Split('\n');
+            var firstEventLine = Array.FindIndex(rawLines, l => l.Contains("Unsubscribed from item 111"));
+            var expectedLineEnd = rawLines
+                .Take(firstEventLine + 1)
+                .Sum(l => System.Text.Encoding.UTF8.GetByteCount(l) + 1);
+            Equal((long)expectedLineEnd, first.Events[0].LineEnd, "行结束偏移等于该行在文件里的字节位置");
+
             Equal(LogEventKind.RemovalUnsubscribed, reader.LastRemoval(111), "历史原因：取消订阅");
             Equal(LogEventKind.RemovalUnknown, reader.LastRemoval(222), "历史原因：下架");
             Check(!first.Events.Any(x => x.ItemId == 1), "其他 AppID 事件被忽略");
@@ -1748,8 +1759,24 @@ private static void RunP9()
         Check(unknownWarnings[0].Contains("--minimised"), "警告里带上原始参数");
         Check(unknownOptions.NoWizard, "未知参数不影响其余参数解析");
 
+        // v1.1.25：负数/零值不再静默当成"没给"，按参数错误处理（脚本写错时要能看出来）。
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--smoke-ms", "-5" }, out var smokeErrors, out _);
+        Check(smokeErrors.Count > 0, "负数冒烟时长报错");
         Equal(0, WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--smoke-ms", "-5" }, out _, out _).SmokeMilliseconds,
-            "负数冒烟时长归零");
+            "负数冒烟时长不生效（保持 0）");
+
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--dpi-override", "0" }, out var dpiZeroErrors, out _);
+        Check(dpiZeroErrors.Count > 0, "DPI 覆盖为 0 报错");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--dpi-override", "-96" }, out var dpiNegErrors, out _);
+        Check(dpiNegErrors.Count > 0, "DPI 覆盖为负数报错");
+
+        // --portable 与 --data-dir 都写数据目录，同时给会让后者静默覆盖前者（顺序无关，两种顺序都要报）。
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--portable", "--data-dir", "C:\\wg" }, out var conflictA, out _);
+        Check(conflictA.Count > 0, "--portable 与 --data-dir 同时给报错（portable 在前）");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--data-dir", "C:\\wg", "--portable" }, out var conflictB, out _);
+        Check(conflictB.Count > 0, "--portable 与 --data-dir 同时给报错（data-dir 在前）");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--portable" }, out var portableOnly, out _);
+        Equal(0, portableOnly.Count, "只给 --portable 不报错");
 
         // 路径里的引号会被拿去拼 explorer / 开机启动项，必须剥掉（阶段二 #6）。
         Equal("\"C:\\a b\"", PathUtil.QuotedArgument("C:\\a b"), "普通路径加引号");
@@ -1857,6 +1884,8 @@ private static void RunP9()
         Check(AutoReconcilePolicy.IsDue(now, now.AddSeconds(-600), 120), "超过间隔时到点");
         Check(!AutoReconcilePolicy.IsDue(now, now.AddSeconds(-600), 0), "关闭时永远不到点");
         Check(!AutoReconcilePolicy.IsDue(now, null, 0), "关闭时即使从未扫描也不到点");
+        // 系统时间被往回调（last 在未来）时 (now - last) 是负数，旧实现永远不到点、自动对账静默停摆。
+        Check(AutoReconcilePolicy.IsDue(now, now.AddSeconds(3600), 120), "系统时间回拨后仍按到点处理");
 
         // ---- 该补哪些影子：内容有、影子没有、且不在忽略表 ----
         var content = new uint[] { 1, 2, 3, 4, 5 };
@@ -2280,6 +2309,50 @@ private static void RunP9()
             Equal(1, clamped.UpdateRefreshDelaySeconds, "ApplyRuntimeLimits：刷新延迟下限");
             Equal(0, clamped.AutoReconcileSeconds, "ApplyRuntimeLimits：0 表示关闭自动对账，不被夹成 5");
 
+            // v1.1.25：上限也要夹住。手写超大值等于静默停摆——轮询几乎不跑、界面还显示「监控中」；
+            // 刷新延迟过大还会让 DateTime.UtcNow.AddSeconds 溢出抛异常，反复进「错误」。
+            var huge = new AppConfig { PollSeconds = 4000000, UpdateRefreshDelaySeconds = 2000000000 };
+            huge.ApplyRuntimeLimits();
+            Equal(300, huge.PollSeconds, "ApplyRuntimeLimits：轮询间隔上限");
+            Equal(3600, huge.UpdateRefreshDelaySeconds, "ApplyRuntimeLimits：刷新延迟上限");
+
+            // ---- 备份目录与影子目录重合是致命配置：会把唯一副本当成"备份已存在"删掉 ----
+            var overlapRoot = Path.Combine(root, "overlap");
+            var overlapShadow = Path.Combine(overlapRoot, "shadow");
+            var overlapLog = new Logger(Path.Combine(overlapRoot, "logs"));
+            var overlapConfig = new AppConfig
+            {
+                SteamPath = overlapRoot,
+                ShadowRoot = overlapShadow,
+                BackupRoot = overlapShadow,
+                Notify = false
+            };
+            overlapConfig.Validate(overlapLog);
+            Equal(Path.Combine(overlapRoot, "WallpaperGuardBackup"), overlapConfig.BackupRoot,
+                "备份目录与影子目录相同时被改到影子目录的兄弟位置");
+
+            var nestedConfig = new AppConfig
+            {
+                SteamPath = overlapRoot,
+                ShadowRoot = overlapShadow,
+                BackupRoot = Path.Combine(overlapShadow, "backup"),
+                Notify = false
+            };
+            nestedConfig.Validate(overlapLog);
+            Equal(Path.Combine(overlapRoot, "WallpaperGuardBackup"), nestedConfig.BackupRoot,
+                "备份目录嵌在影子目录里时同样被改掉");
+
+            var fineConfig = new AppConfig
+            {
+                SteamPath = overlapRoot,
+                ShadowRoot = overlapShadow,
+                BackupRoot = Path.Combine(overlapRoot, "backup"),
+                Notify = false
+            };
+            fineConfig.Validate(overlapLog);
+            Equal(Path.Combine(overlapRoot, "backup"), fineConfig.BackupRoot,
+                "两个目录互不包含时保持原值");
+
             // ---- 向导必须拒绝「磁盘根」与「已有别人内容又没有标记」的目录 ----
             var probeSteam = Path.Combine(root, "probe-steam");
             Directory.CreateDirectory(Path.Combine(probeSteam, "steamapps", "workshop", "content", "431960"));
@@ -2332,6 +2405,24 @@ private static void RunP9()
             Equal("目录里已有其他内容且没有本程序的标记，可能填错了路径", DashboardText.SetupIssueText(SetupIssue.ForeignDirectory),
                 "问题码 ForeignDirectory 文案");
 
+            // ---- ACF 两节按 id 合并：WorkshopItemsInstalled 只列一部分时，另一半要从 WorkshopItemDetails 补齐 ----
+            var acfRoot = Path.Combine(root, "acf-merge");
+            var acfWorkshop = Path.Combine(acfRoot, "steamapps", "workshop");
+            Directory.CreateDirectory(acfWorkshop);
+            File.WriteAllText(Path.Combine(acfWorkshop, "appworkshop_431960.acf"),
+                "\"AppWorkshop\"\n{\n" +
+                "  \"WorkshopItemsInstalled\"\n  {\n" +
+                "    \"11\" { \"size\" \"100\" \"timeupdated\" \"111\" }\n" +
+                "  }\n" +
+                "  \"WorkshopItemDetails\"\n  {\n" +
+                "    \"11\" { \"timeupdated\" \"999\" }\n" +
+                "    \"22\" { \"timeupdated\" \"222\" }\n" +
+                "  }\n}\n");
+            var merged = SteamWorkshop.ReadInstalledItems(Path.Combine(acfWorkshop, "appworkshop_431960.acf"));
+            Equal(2, merged.Count, "ACF 两节的 id 合并后共两张");
+            Equal<string?>("111", merged[11], "前一节的时间戳不被后一节覆盖");
+            Equal<string?>("222", merged[22], "只出现在后一节的 id 也被读到（旧实现会漏）");
+
             // ---- 扫描完整性：读不到的库必须如实报告，而不是静默跳过 ----
             var scanRoot = Path.Combine(root, "scan");
             var scanLib1 = Path.Combine(scanRoot, "lib1");
@@ -2359,6 +2450,26 @@ private static void RunP9()
             Directory.CreateDirectory(scanContent2);
             var emptyContent = SteamWorkshop.Scan(431960, scanLib1, log);
             Check(emptyContent.Complete, "内容目录还在但为空仍算完整（用户清空订阅是正常状态，影子要能被回收）");
+            Directory.Delete(scanContent2, false);
+            Directory.Move(scanAway, scanContent2);
+
+            // v1.1.25：ACF 里还列着作品、内容目录却没了 → 必须仍判不完整（底线：宁可不回收，不能误备份）。
+            var scanAcf2 = Path.Combine(scanLib2, "steamapps", "workshop", "appworkshop_431960.acf");
+            Directory.Move(scanContent2, scanAway);
+            WriteAcf(scanLib2, new uint[] { 52 });
+            var acfOnly = SteamWorkshop.Scan(431960, scanLib1, log);
+            Check(!acfOnly.Complete, "有 ACF 却没有内容目录时仍判扫描不完整");
+            Check(acfOnly.SkippedLibraries.Any(s => s.Contains(scanLib2, StringComparison.OrdinalIgnoreCase)),
+                "跳过的原因里点名那个有 ACF 的库");
+
+            // 内容目录为空、ACF 里却还列着作品：ACF 的条目滞后于内容删除（Steam 删完内容时往往还留着 id），
+            // 拿它当"内容被吞了"的证据会让每次正常删除都永久关掉孤儿回收，所以仍判完整。
+            Directory.CreateDirectory(scanContent2);
+            var emptyWithAcf = SteamWorkshop.Scan(431960, scanLib1, log);
+            Check(emptyWithAcf.Complete, "内容目录为空但 ACF 还有条目时仍算完整（ACF 滞后不等于内容被吞）");
+
+            // 收拾干净：删掉 ACF 与空内容目录，把真内容放回去，后面的用例仍是"两库完整"。
+            File.Delete(scanAcf2);
             Directory.Delete(scanContent2, false);
             Directory.Move(scanAway, scanContent2);
 
@@ -2415,6 +2526,68 @@ private static void RunP9()
             finally
             {
                 gateEngine.StopAsync().GetAwaiter().GetResult();
+            }
+
+            // ---- v1.1.25 审计修复（引擎侧） ----
+            Section("P17 v1.1.25 审计修复（引擎侧）");
+
+            var a1 = new WorkshopLogEvent(LogEventKind.ChangedCached, 1, null, "", 1, null) { LineEnd = 40 };
+            var a2 = new WorkshopLogEvent(LogEventKind.ChangedCached, 2, null, "", 2, null) { LineEnd = 90 };
+            var a3 = new WorkshopLogEvent(LogEventKind.ChangedCached, 3, null, "", 3, null) { LineEnd = 120 };
+            var listed = new[] { a1, a2, a3 };
+
+            // 取消时「已处理到哪」：一条没处理就原地不动，全处理完用读取结果给的偏移，
+            // 处理了一部分只用最后一条已处理事件的行尾——重启后既不会重放已备份的，也不会跳过没处理的。
+            Equal(7L, GuardEngine.AdvanceOffsetByEvents(listed, 7, 150, 0), "取消时一条没处理：偏移保持原样");
+            Equal(150L, GuardEngine.AdvanceOffsetByEvents(listed, 7, 150, 3), "取消时全部处理完：用读取结果给的偏移");
+            Equal(90L, GuardEngine.AdvanceOffsetByEvents(listed, 7, 150, 2), "取消时处理了两条：偏移停在第 2 条行尾");
+            // LineEnd 为 0（理论上不会发生）时退回原偏移：宁可重放也不跳事件。
+            var noLineEnd = new[]
+            {
+                new WorkshopLogEvent(LogEventKind.ChangedCached, 4, null, "", 4, null),
+                new WorkshopLogEvent(LogEventKind.ChangedCached, 5, null, "", 5, null) { LineEnd = 200 }
+            };
+            Equal(7L, GuardEngine.AdvanceOffsetByEvents(noLineEnd, 7, 250, 1),
+                "取消时拿不到行结束偏移：宁可重放也不跳事件");
+
+            // 暂停期间排队的对账不该动影子（v1.1.25 审计 P2 #9）；用户亲手点的对账例外。
+            var pauseSteam = Path.Combine(root, "pause-steam");
+            var pauseConfig = new AppConfig
+            {
+                SteamPath = pauseSteam,
+                ShadowRoot = Path.Combine(root, "pause-shadow"),
+                BackupRoot = Path.Combine(root, "pause-backup")
+            };
+            Directory.CreateDirectory(pauseSteam);
+            WriteAcf(pauseSteam, new uint[] { 808 });
+            CreateContent(pauseSteam, 808);
+
+            var pauseEngine = new GuardEngine(pauseConfig, new Logger(Path.Combine(root, "pause-logs")),
+                new TestNotifier(), Path.Combine(root, "pause-state.json"));
+            try
+            {
+                pauseEngine.Pause(TimeSpan.FromMinutes(5));
+                var skippedReconcile = pauseEngine.ReconcileAsync().GetAwaiter().GetResult();
+                Equal(0, skippedReconcile.ShadowsBuilt, "暂停期间排队的对账被跳过（一张都不建）");
+                Check(!Directory.Exists(Path.Combine(pauseConfig.ShadowRoot, "808")), "暂停期间没有建出影子");
+
+                var manualReconcile = pauseEngine.ReconcileAsync(ignorePause: true).GetAwaiter().GetResult();
+                Equal(1, manualReconcile.ShadowsBuilt, "用户亲手点的对账在暂停期间照常执行");
+                Check(Directory.Exists(Path.Combine(pauseConfig.ShadowRoot, "808")), "手动对账建出了影子");
+
+                pauseEngine.Resume("自检恢复");
+
+                // 刷新失败不能把待办摘掉（v1.1.25 审计 P2 #3）：内容目录暂时读不到时，
+                // 旧实现先 TryRemove 再刷新，这条待办永久消失、影子永远停在旧版本。
+                Directory.Delete(Path.Combine(pauseSteam, "steamapps", "workshop", "content", "431960", "808"), true);
+                pauseEngine.HandleEventAsync(
+                    new WorkshopLogEvent(LogEventKind.ChangedCached, 808, null, "", 1, null)).GetAwaiter().GetResult();
+                Equal(1, pauseEngine.ProcessPendingUpdatesAsync(force: true).GetAwaiter().GetResult(), "刷新失败时这一条仍被处理一次");
+                Equal(1, pauseEngine.ProcessPendingUpdatesAsync(force: true).GetAwaiter().GetResult(), "刷新失败后待办留着，下一轮还会重试");
+            }
+            finally
+            {
+                pauseEngine.StopAsync().GetAwaiter().GetResult();
             }
         }
         finally

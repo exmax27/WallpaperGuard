@@ -251,12 +251,21 @@ namespace WallpaperGuard.Setup
             var log = new StringBuilder();
             var target = Path.GetFullPath(targetDir);
 
+            // 安全闸（v1.1.25）：--dir 可能来自旧版注册表里写错的卸载命令，也可能是用户手输。
+            // 目录里连一个属于本程序的 exe 都没有时，一个文件都别碰——卸载器删错目录是不可挽回的。
+            if (Directory.Exists(target) && !LooksLikeInstallDir(target))
+            {
+                log.AppendLine("目标目录里没有 " + Program.AppExe + " / " + Program.UninstallExe + "，判断不是安装目录，已取消卸载。");
+                log.AppendLine("目录：" + target);
+                return log.ToString();
+            }
+
             var stopped = StopRunning(target);
             if (stopped > 0)
                 log.AppendLine("已结束正在运行的实例：" + stopped + " 个");
 
             DeleteShortcuts(target, log);
-            DeleteUninstallEntry(log);
+            DeleteUninstallEntry(target, log);
 
             if (!Directory.Exists(target))
             {
@@ -290,6 +299,13 @@ namespace WallpaperGuard.Setup
 
             foreach (var dir in Directory.EnumerateDirectories(target))
             {
+                // 便携模式（--portable）把配置/状态/日志放在 <安装目录>\data，那是用户数据，不能跟着程序一起删。
+                if (string.Equals(Path.GetFileName(dir), PortableDataFolderName, StringComparison.OrdinalIgnoreCase))
+                {
+                    log.AppendLine("  保留目录 " + Path.GetFileName(dir) + "（便携模式的数据，请自行确认后再处理）");
+                    continue;
+                }
+
                 try
                 {
                     Directory.Delete(dir, true);
@@ -330,7 +346,10 @@ namespace WallpaperGuard.Setup
                     if (command == null)
                         return;
 
-                    if (command.IndexOf(target, StringComparison.OrdinalIgnoreCase) < 0)
+                    // v1.1.25：老实现用 command.IndexOf(target) 做子串判断，C:\WallpaperGuard\app 会命中
+                    // C:\WallpaperGuard\app2 里的同名项。改成先取出 exe 路径再按目录边界比较。
+                    var launchPath = ExtractExecutablePath(command);
+                    if (launchPath == null || !IsUnder(target, launchPath))
                     {
                         log.AppendLine("  跳开机自启动清理（该项指向别处：" + command + "）");
                         return;
@@ -356,7 +375,7 @@ namespace WallpaperGuard.Setup
                 try
                 {
                     var path = process.MainModule == null ? null : process.MainModule.FileName;
-                    if (path == null || !path.StartsWith(target, StringComparison.OrdinalIgnoreCase))
+                    if (path == null || !IsUnder(target, path))
                         continue;
 
                     process.Kill();
@@ -394,8 +413,7 @@ namespace WallpaperGuard.Setup
                         continue;
 
                     var linked = Shortcut.ReadTarget(path);
-                    if (!string.IsNullOrEmpty(linked) &&
-                        !linked.StartsWith(target, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(linked) && !IsUnder(target, linked))
                     {
                         log.AppendLine("  跳过快捷方式 " + path + "（指向 " + linked + "）");
                         continue;
@@ -442,7 +460,7 @@ namespace WallpaperGuard.Setup
             }
         }
 
-        private static void DeleteUninstallEntry(StringBuilder log)
+        private static void DeleteUninstallEntry(string target, StringBuilder log)
         {
             try
             {
@@ -450,6 +468,15 @@ namespace WallpaperGuard.Setup
                 {
                     if (key == null)
                         return;
+
+                    // v1.1.25：登记项可能是另一次安装写的（同时存在两份），别把别人的卸载入口删了。
+                    if (key.GetValue("InstallLocation") is string location &&
+                        !string.IsNullOrWhiteSpace(location) &&
+                        !string.Equals(Path.GetFullPath(location), target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        log.AppendLine("  跳过「应用和功能」登记清理（该登记指向 " + location + "）");
+                        return;
+                    }
                 }
 
                 Registry.CurrentUser.DeleteSubKeyTree(Program.UninstallKey, false);
@@ -459,6 +486,63 @@ namespace WallpaperGuard.Setup
             {
                 log.AppendLine("  跳过注册表清理（" + ex.Message + "）");
             }
+        }
+
+        /// <summary>便携模式（--portable）把配置/状态/日志放在 exe 同级的 data 目录。</summary>
+        private const string PortableDataFolderName = "data";
+
+        /// <summary>
+        /// 卸载前的安全闸：目录里至少要有一个属于本程序的 exe（主程序或卸载器）。
+        /// 只看顶层文件——目录可能只被装了一半（用户中途取消），或干脆是 --dir 写错的别处目录。
+        /// </summary>
+        internal static bool LooksLikeInstallDir(string dir)
+        {
+            try
+            {
+                return File.Exists(Path.Combine(dir, Program.AppExe)) ||
+                       File.Exists(Path.Combine(dir, Program.UninstallExe));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>path 是否落在 dir 里面（或就是 dir）；按目录边界比较，不做子串匹配。</summary>
+        internal static bool IsUnder(string dir, string path)
+        {
+            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(path))
+                return false;
+
+            var root = dir.TrimEnd('\\');
+            if (root.Length == 0)
+                return false;
+
+            if (string.Equals(path, dir, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(path, root, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 从注册表里的自启动命令行取出 exe 路径：形如 "C:\a b\WallpaperGuard.exe" --minimized。
+        /// 取不到返回 null（宁可不动那一项）。
+        /// </summary>
+        internal static string? ExtractExecutablePath(string command)
+        {
+            var text = command.Trim();
+            if (text.Length == 0)
+                return null;
+
+            if (text[0] == '"')
+            {
+                var end = text.IndexOf('"', 1);
+                return end > 1 ? text.Substring(1, end - 1) : null;
+            }
+
+            var space = text.IndexOf(' ');
+            return space < 0 ? text : text.Substring(0, space);
         }
 
         private const int MoveFileDelayUntilReboot = 0x4;
@@ -487,7 +571,7 @@ namespace WallpaperGuard.Setup
             {
                 var version = Assembly.GetExecutingAssembly().GetName().Version;
                 return version == null
-                    ? "1.1.24"
+                    ? "1.1.25"
                     : version.Major + "." + version.Minor + "." + version.Build;
             }
         }

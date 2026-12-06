@@ -47,6 +47,12 @@ public static class AutoReconcilePolicy
         if (lastScanUtc is not { } last)
             return true;
 
+        // v1.1.25：系统时间被往回调时 (now - last) 是负数，永远到不了点，
+        // 自动对账会静默停摆（界面照旧显示"监控中"）。时间倒退一律按"该扫一次"处理：
+        // 多扫一次只是重算一遍缺失影子，不会动已有数据。
+        if (last > nowUtc)
+            return true;
+
         return (nowUtc - last).TotalSeconds >= seconds;
     }
 

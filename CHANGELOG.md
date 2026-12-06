@@ -3,6 +3,99 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.25] — 2026-12-06（第二轮审计：19 条修复，含 3 条数据安全）
+
+**用户 m00046「按优先级把能做的都做了」：这一版同样不新增功能，只修 2026-12-06 第二轮审计报告里判定的 19 条问题。三条是数据安全性质——①影子建立时若有文件链接不上，旧实现只 WARN 就把残缺目录当成功（内容一消失，这个残缺品会被搬进备份并报「壁纸已备份」，而备份根「绝不覆盖已存在目录」，这张壁纸从此只剩残缺副本）②备份根与影子根重合/互相包含时，备份目标就是原目录，完整性比对是自己跟自己比必然相等，于是删掉唯一副本③清理旧备份被中断时直接返回「已取消」，跳过了逐目录实测，已经进回收站的备份被报成「没有清理任何备份」。其余是「某条路径静默失效」与边界收口。**
+
+### 修复
+
+**① P1 影子不完整不再算成功（数据安全，`src/WallpaperGuard.Core/ShadowStore.cs`）**
+- `BuildResult` 加第 5 个参数 `bool Incomplete = false`（带默认值，15 处 `store.Build(...)` 调用点无需改）；`Build` 里 `skipped > 0` 或 `files == 0` 时删掉临时目录、记 WARN、返回 `new BuildResult(false, files, bytes, incompleteReason, true)`——**不替换旧影子、不进备份**。
+- 引擎侧 `GuardEngine` 的三处建影子调用按 `build.Success` 走失败分支（记入 `summary.Failed`、不 `ClearRemoval`、不 `BackupShadowLocked`）。
+
+**② P1 备份根与影子根重合/互相包含（数据安全，`src/WallpaperGuard.Core/AppConfig.cs`）**
+- 新增私有 `IsSameOrNested(a, b)`（`PathUtil.Normalize` + `TrimEndingDirectorySeparator` + `OrdinalIgnoreCase`）；`Validate` 在建目录**之前**判定两向包含，重合时把 `BackupRoot` 改成「影子根的父目录 / WallpaperGuardBackup」并记 ERROR；影子根本身是卷根时只报 ERROR 不改（改也改不出安全位置）。
+- 不这么改的后果：`ShadowStore.Backup` 的 dest 就是源目录，`IsDestinationComplete` 自己跟自己比必然相等 → 走「已有完整备份」分支 → 影子被删、备份就是那个影子。
+
+**③ P1 清理被中断不再跳过实测（数据安全，`src/WallpaperGuard.Core/BackupCleaner.cs`）**
+- `Recycle` 里 `fAnyOperationsAborted` 的处理从「立刻返回『已取消』」改成置 `aborted = true` 后 `break`；收尾阶段对**所有** `attempted` 的目录逐目录实测：消失的记 `Recycled`、还在的记 `Failed`；只有「出现了目录消失」才跑 `VolumesWithoutGrowth` 复查。
+- 旧实现下用户点了取消、回收站里其实已经躺了几张，界面却报「没有清理任何备份」，`CleanupResult.Bytes` 也是 0。
+
+**④ P1 备份根不再接受卷根（`BackupCleaner.List` / `Recycle`）**
+- 新增 `IsVolumeRoot`；`List` 遇到卷根直接返回空表，`Recycle` 返回失败文案「备份目录是磁盘根目录，为安全起见不处理」。理由：三重校验（`Directory.Exists` + 目录名可 `uint.TryParse` + 父目录等于备份根）对 `D:\` 完全成立，`D:\2024` 这类目录会被当成一张备份列出来、还能被送进回收站。
+
+**⑤ P1 对账与清理不再跑在 UI 线程（`src/WallpaperGuard.Core/GuardEngine.cs`）**
+- `ReconcileAsync` 的 `return ReconcileCore(ct);` → `return await Task.Run(() => ReconcileCore(ct), ct)`；`CleanupBackupsAsync` 的 `BackupCleaner.Recycle(...)` 同样包进 `Task.Run`。
+- 旧实现里 `SemaphoreSlim.WaitAsync` 在锁空闲时会**同步完成**，于是整轮磁盘作业直接跑在调用线程上——主界面「立即对账」、托盘菜单、清理窗口都会把界面卡住（实测 1,085 张影子的整轮对账以秒计）。
+
+**⑥ P2 其余引擎侧收口**
+- **刷新失败不再丢待办**：`RefreshItemLocked` 改返回 `bool`（内容路径解析不出来 → WARN + `false`），`ProcessPendingUpdatesAsync` 只在成功时 `TryRemove`，失败则按 `UpdateRefreshDelaySeconds` 重新排期。旧实现先摘待办再刷新，一次瞬时读不到内容目录就让这张壁纸的影子永久停在旧版本。
+- **取消时保留偏移**：`PollOnceAsync` 事件循环捕获取消后调新增的 `public static long AdvanceOffsetByEvents(events, currentOffset, nextOffset, handled)`——一条没处理就原地不动，全处理完用读取结果给的偏移，处理了一部分只用最后一条已处理事件的 `LineEnd`（拿不到就退回原偏移，宁可重放也不跳事件），然后 `SaveState()`。为此 `WorkshopLogEvent` 加 `long LineEnd { get; init; }`，`ReadFrom` 尾部由 `StringReader` 改按字节扫换行。旧实现把取消检查放在循环开头，退出时不推进偏移也不存盘，重启后整批重放，重放的 `RemovalUnknown` 会显示「无法恢复」。
+- **孤儿清理先删后清历史**：`ProcessOrphanShadowLocked` 的取消订阅分支改为 `if (!_shadows.Remove(id)) return true;` 之后才 `summary.Cleaned++` 与 `_reader.ClearRemoval(id)`，`Cleaned` 也只在 DryRun 分支里加。旧顺序是「先清日志历史、再删影子」，删除失败后下一轮会把这张**取消订阅**的壁纸当「内容消失且无日志记录」搬进备份。
+- **日志积压读完**：`_reader.LastReadTruncated` 时补读从「只补一轮」改成最多 `MaxDrainRounds = 16` 轮，仍读不完就 WARN 说明剩余留到下一次轮询。旧实现一轮之后直接把偏移推过没读的部分 = 静默丢事件。
+- **建影子失败去抖**：新增 `NoteBuildFailure(id, error)` / `FlushBuildFailures()`——只有首例 `UpdateStatus` + 气泡，其余只计数，收尾一条 WARN「本轮共 N 张影子建立失败」。旧实现逐条 `UpdateStatus` + `Notify`，1,000 张失败就是 1,000 次 UI 投递。
+- **自动对账失败的错误态能清**：新增 `ClearAutoReconcileError()`，`AutoReconcileIfDueAsync` 在扫描之前调用。旧实现在 `missing.Count == 0` 时直接 return，红字永远挂着。
+- **暂停期间不再动影子**：`ReconcileAsync(ct, ignorePause)` 在拿到锁后、`Task.Run` 之前判 `IsPaused` 并直接返回空 summary；主界面「立即对账」与托盘菜单传 `ignorePause: true`（暂停的语义是「别自动动影子」，用户亲手点的按钮仍要能救急）。
+- **卷离线不再等同日志轮转**：`ProbeLog` 改用 `FileInfo`（存在就取长度），不存在时再看日志目录：目录还在 = Steam 轮转（偏移归零），目录也没了 = 卷/网络盘离线，返回「不知道」（`false`）。旧实现 `File.Exists` 判空，卷离线时返回 false 而不抛 → 误判轮转 → `ResetHistory()` + 偏移归零 → 磁盘回来后整份日志重放。
+
+**⑦ P2 配置与清理侧收口（`AppConfig` / `BackupCleaner` / `BackupInventory`）**
+- 配置损坏的兜底分支自身包 `try/catch`（只 WARN），不再在「配置读不了」时二次抛出。
+- `> 4 MB` 抛出的 `InvalidDataException` 进 `catch` 白名单（原先只捕 `IOException` / `UnauthorizedAccessException`）。
+- `ApplyRuntimeLimits` 从「只钳下限」改成 `Math.Clamp` 上下限：`PollSeconds` 1–300、`UpdateRefreshDelaySeconds` 1–3600（旧实现里 `AddSeconds(2e9)` 会溢出）。
+- `BackupCleaner.List` 与 `Recycle` 的长路径前缀统一：新增 `StripLongPrefix`（UNC 还原成 `\\server\share`，因为 `SHQueryRecycleBin` 不认 `\\?\`），删除前的存在性判定改走 `PathUtil.Long`，修掉「看得到删不掉」并误报「不在磁盘上」。
+- `BackupInventory.Scan` 统计前先 `Directory.Exists(PathUtil.Long(dir))`，目录已消失不计入 items（旧实现把「读不到/已删」记成 0 张 0 字节）。
+
+**⑧ 命令行参数（`src/WallpaperGuard.App/CommandLineOptions.cs`）**
+- `--smoke-ms` 负数、`--dpi-override` 非正整数（`0` / `-96`）从「静默纠正」改成进 `problems`（弹「命令行参数有误」后退出）。
+- `--portable` 与 `--data-dir` 同时出现即报错（两个 case 只置标志，循环结束后统一判定，与参数顺序无关）。
+
+**⑨ 启动与退出（`src/WallpaperGuard.App/Program.cs` / `StartupManager.cs`）**
+- `ShowDashboardSignal.CreateListener(scope)` 提到 `if (!createdNew)` 之后：第二个实例发出的唤醒信号不会再落在「监听器还没建好」的窗口里（`AutoReset` 保证晚注册也能补触发）。
+- `Application.Run(tray)` 包 `try/finally`：退出时 `showRegistration.Unregister`、`smokeTimer.Dispose`、`engine.StopAsync()` 各自兜异常，最后一定写「WallpaperGuard 退出」。旧实现里 `engine.StopAsync()` 抛异常会跳过最后一行日志。
+- `StartupManager.Apply` 不再无条件覆盖注册表：新增 `ExtractExecutable(command)`，若旧值指向另一个仍存在的 exe，保持原值并 WARN；关闭自启动时也只删指向自己的项。修的是「从 dist/.test-temp 起一次就把 HKCU Run 改成临时副本、正式安装位从此开不了机自启」。
+
+**⑩ 工坊扫描（`src/WallpaperGuard.Core/SteamWorkshop.cs`）**
+- 库块 `path` 为空 → `configReadable = false` + WARN（旧实现静默跳过这个库，等于少扫一个库还当完整）。vdf 整体缺失仍保持「完整」：现代 Steam 多库必有 vdf，判不完整会永久关掉孤儿回收。
+- `ReadInstalledItems` 的两节（`WorkshopItemsInstalled` / `WorkshopItemDetails`）改为**无条件合并**，且前一节已有的时间戳不被后节覆盖（旧实现只在第一节为空时才看第二节）。
+- `Scan` 加可选 `CancellationToken`（每库检查一次），`ScanItems` 签名不变。
+
+**⑪ 日志读取（`src/WallpaperGuard.Core/WorkshopLog.cs`）**
+- `LastRemoval` / `LastRemovalEvent` / `ResetHistory` 补 `lock (_historyLock)`（原先是裸读裸清，与 `ParseLine` 的写入并发）。
+- 超长行判据由 `read == limit && LastReadTruncated` 改成 `read == limit && limit == MaxReadBytes`：文件正好 8 MB 且结尾没有换行时旧判据永不推进偏移（每次轮询把同一段读一遍）。
+
+**⑫ 安装器（`tools/Setup/Installer.cs`）**
+- `Uninstall` 开头加安全闸：目标目录存在但既没有 `WallpaperGuard.exe` 也没有 `WallpaperGuard-Uninstall.exe` 时直接拒绝（新增 `LooksLikeInstallDir`）。旧实现可以对任意目录执行「删掉所有文件与子目录」。
+- 卸载保留便携数据目录 `data`（`PortableDataFolderName`）：`--portable` 模式下配置/状态/日志都在这里，旧实现连它一起删。
+- `DeleteUninstallEntry` 读 `InstallLocation` 与本机目标不符则跳过（别删别的安装位登记的卸载入口）。
+- 路径前缀判定统一走新增的 `IsUnder(dir, path)`（等值或 `dir + 分隔符` 前缀），用在 `TryRemoveAutoStart`（配合 `ExtractExecutablePath` 从命令行取 exe）、`StopRunning`、`DeleteShortcuts` 的 .lnk 判定——旧实现是裸 `StartsWith`，`D:\WallpaperGuard\app2` 会被当成 `D:\WallpaperGuard\app` 的子路径。
+- 版本号兜底串 `1.1.25`。
+
+**⑬ 清理窗口（`src/WallpaperGuard.App/CleanupForm.cs`）**
+- 「取消」按钮提成字段 `_cancelButton` 并在 `SetBusy` 里禁用：统计/清理进行中不允许关窗（旧实现只有 `ProcessCmdKey` 的 Esc 挡了 `_busy`，点按钮仍能关）。
+
+**⑭ 时钟回拨（`src/WallpaperGuard.Core/AutoReconcilePolicy.cs`）**
+- `IsDue` 在 `last > now` 时返回 `true`：系统时间被往回调之后自动对账不再永久停摆。
+
+### 不修（登记以免下一轮又当新问题挖）
+- **回收站条目增长校验按整卷条目数**（`BackupCleaner`）：触顶清最旧、并发增删都会让「条目数是否严格增加」判错。要修得改成按文件枚举比对，成本高于收益；现有的「读不到就一张不删」+「逐目录实测」两道闸已经把「以为可还原其实没有」挡在外面。
+
+### 门禁
+- 构建 **0 警告 0 错误**（`src/WallpaperGuard.App` 与 `tests/WallpaperGuard.SelfTest` 两个 csproj；输出 `.test-temp/build-app-v1125f.out` / `build-test-v1125g.out`）。
+- `SelfTest --phase all` → **673 项 / 0 失败 / 退出码 0**（v1.1.24 基线 642 + 31 项：命令行 7 + 日志行偏移 4 + `RunP17` 引擎侧 9 + 扫描完整性/ACF 合并/限位/目录重合等 11）；输出 `.test-temp/all-v1125g.out`。
+
+### 发布与安装包（2026-12-06 19:22，用户 m01568「授权 publish + 出两种安装包」）
+- `dotnet publish … -o dist` → `dist\WallpaperGuard.exe` **1.1.25.0**、533,504 B、图标 32x32；`WallpaperGuard.dll` `04666C2A27E53AFC`、`WallpaperGuard.Core.dll` `6F805104AB384A34`、`WallpaperGuard.exe` `665DCF82AE003611`。dll 内嵌说明实测为「适用版本：v1.1.25（2026-12-06）」。
+- `installer\WallpaperGuard-Setup-1.1.25.exe` **4,274,688 B**、`-selfcontained.exe` **72,349,184 B**，FileVersion 均 1.1.25.0、图标 32x32。
+- 自包含包静默解到 `.test-temp\sc1125\app`：**245 文件 / 217.2 MB**，安装退出码 0、冒烟退出码 0；`COREHOST_TRACE` = `Executing as a self-contained app` ×1、framework-dependent **0**、`dotnet\shared` **0**；解出的 exe 图标 32x32、dll 内嵌说明与 `使用说明.md` 均为 v1.1.25。
+- 框架依赖包解到 `.test-temp\fd1125\app`：7 文件，`WallpaperGuard.dll` / `Core.dll` / `exe` 与 dist 逐位相同，另含 `WallpaperGuard-Uninstall.exe`（与整个框架包同哈希 `9CFDD5B9F09714D2`）与 `使用说明.md` 7879 B。
+- **本轮踩到的坑**：冒烟脚本返回退出码 0 但 `.test-temp\sc1125\logs` 为空——真实实例（PID 45004）正持有 `Global\WallpaperGuard.SingleInstance`，新进程只唤醒旧窗口后退出。自包含验证只看 `COREHOST_TRACE` 与环境断言即可，不必等日志。另：`bash ... > .test-temp\xxx.log` 在 Git Bash 里会把路径解析成 `.test-tempxxx.log`，日志要么用绝对路径重定向，要么事后用 Node `renameSync` 挪回。
+
+### 坑
+- **首个事件的 `LineEnd` 不等于「文件第一行字节数 + 1」**：日志前两行属于别的 AppID，被 `ParseLine` 过滤掉了，所以 `Events[0]` 对应的是第三行。断言要先用 `Array.FindIndex` 找到那一行再累加字节数（第一次写成 59 vs 实际 213）。
+- **`AdvanceOffsetByEvents` 的「拿不到行尾」用例必须让第 1 条事件的 `LineEnd` 保持默认 0**：如果只给一条事件且 `handled == 1`，会走「全部处理完」分支返回 `nextOffset`，测不到退化路径。
+- **暂停期间的对账测试要先 `Resume`**：`ProcessPendingUpdatesAsync` 在暂停时直接返回 0，会让人误以为「待办被摘掉了」。
+- **`dotnet build` 的中文输出在 bash 管道里是 GBK**：要干净读结果就重定向到文件再用 Node 的 `TextDecoder("gbk")` 解码。
+
 ## [1.1.24] — 2026-12-06（审计修复：不再误搬还在的壁纸影子 / 目录归属标记 / 鲁棒性收口）
 
 **用户 m00496「把能修的都修了」：这一版不新增任何功能，只修 2026-12-06 审计报告里能修的问题。20 项分三档：两个 P0 是数据安全性质（会把还在的壁纸影子搬进备份、会借旧证据把影子直接删掉），六个 P1 是「某条路径静默失效」，其余是边界与清理。三项经复核判定不修，登记在 PROGRESS.md 第 7 节。备份/回收的总策略（硬链接建影子、内容消失转备份、取消订阅只删）一行未动。**

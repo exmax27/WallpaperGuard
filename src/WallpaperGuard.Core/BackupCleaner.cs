@@ -95,9 +95,15 @@ public sealed class ShellRecycler : IRecycler
         // 按卷分批调用：SHFileOperation 是非事务 API，一次传多卷时只要最后一卷失败就返回
         // 错误码，前几卷其实已经删掉了，调用方却会把整批都当失败（备份"还在"的错觉）。
         // 分批后每卷的结果互不影响，实测判定也按卷独立。
+        // 中断（用户点取消）时不再立刻返回：先把已经动过的目录记下来，增长校验跳过——
+        // 取消不等于"可能被永久删除"，不该报成回收站异常。
+        var aborted = false;
+        var attempted = new List<string>();
+
         foreach (var path in paths)
         {
             var volume = Path.GetPathRoot(path) ?? string.Empty;
+            attempted.Add(path);
 
             // SHFileOperation 不认 \\?\ 前缀，也不接受超过 MAX_PATH 的路径；
             // 调用方必须传普通绝对路径，失败也只报错，绝不改成永久删除。
@@ -124,10 +130,41 @@ public sealed class ShellRecycler : IRecycler
             }
 
             if (op.fAnyOperationsAborted)
-                return new RecycleResult(false, true, "已取消");
+            {
+                aborted = true;
+                break;
+            }
 
             if (code != 0)
                 return new RecycleResult(false, false, $"Windows 回收站操作失败（代码 {code}，磁盘 {volume}）");
+        }
+
+        if (aborted)
+        {
+            // 取消也要看住"可能已被永久删除"：只对真正交给 shell 过的卷复查，
+            // 且只有确有目录从盘上消失时才值得判——否则取消本身就会让条目数不变（误报）。
+            if (attempted.Exists(p => !Directory.Exists(PathUtil.Long(p))))
+            {
+                var attemptedVolumes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                foreach (var path in attempted)
+                {
+                    var volume = Path.GetPathRoot(path);
+                    if (volume != null && volumes.TryGetValue(volume, out var count))
+                        attemptedVolumes[volume] = count;
+                }
+
+                var suspicious = VolumesWithoutGrowth(attemptedVolumes, _binProbe);
+                if (suspicious.Count > 0)
+                {
+                    return new RecycleResult(
+                        false,
+                        true,
+                        $"已取消；但实测磁盘 {string.Join("、", suspicious)} 的回收站条目没有增加，" +
+                        "已消失的备份可能已被永久删除、无法还原。请立刻检查回收站。");
+                }
+            }
+
+            return new RecycleResult(false, true, "已取消");
         }
 
         // 第二步：shell 说成功不算数，实测回收站条目有没有真的变多。
@@ -182,6 +219,11 @@ public static class BackupCleaner
         if (string.IsNullOrWhiteSpace(backupRoot) || !Directory.Exists(backupRoot))
             return items;
 
+        // 备份根被手改成卷根（D:\ 或 \\server\share）时，根下 2024 / 123 这类数字目录都会被当成备份，
+        // 清一下就可能是用户自己的数据。直接不列、不处理。
+        if (IsVolumeRoot(backupRoot))
+            return items;
+
         List<string> dirs;
         try
         {
@@ -227,6 +269,44 @@ public static class BackupCleaner
         return items;
     }
 
+    /// <summary>
+    /// 去掉 \\?\ 长路径前缀，还原成 shell 认得的普通绝对路径；
+    /// UNC 形式 \\?\UNC\server\share 要还原成 \\server\share。
+    /// </summary>
+    private static string StripLongPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+            return @"\\" + path.Substring(8);
+
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            return path.Substring(4);
+
+        return path;
+    }
+
+    /// <summary>
+    /// 是不是卷根（<c>D:\</c> 或 <c>\\server\share</c>）：去掉尾部分隔符后与自身卷根相同。
+    /// 这种根下所有数字名目录都会被当成备份，清一下就可能删掉用户自己的数据，一律不处理。
+    /// </summary>
+    private static bool IsVolumeRoot(string path)
+    {
+        try
+        {
+            var full = StripLongPrefix(path.Trim());
+            var volumeRoot = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(volumeRoot))
+                return false;
+
+            return string.Equals(
+                Path.TrimEndingDirectorySeparator(full),
+                Path.TrimEndingDirectorySeparator(volumeRoot),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// 把指定作品的备份移入回收站。演练模式只统计不删除；
@@ -253,7 +333,9 @@ public static class BackupCleaner
         string root;
         try
         {
-            root = PathUtil.Normalize(backupRoot);
+            // SHQueryRecycleBin / SHFileOperation 都不认 \\?\ 前缀，统一还原成普通绝对路径再做卷根探测；
+            // 内部遍历仍然用 PathUtil.Long 现拼。
+            root = StripLongPrefix(PathUtil.Normalize(backupRoot));
         }
         catch (Exception ex)
         {
@@ -261,8 +343,17 @@ public static class BackupCleaner
                 "备份目录路径无效：" + ex.Message);
         }
 
+        // 卷根下任何数字名目录都会被当成备份，用户手改 config.json 写个 D:\ 就等于把整盘暴露给清理窗口。
+        // 直接拒绝，一个都不删。
+        if (IsVolumeRoot(root))
+        {
+            log?.Warn($"备份目录是磁盘根目录 {root}，为安全起见不处理。");
+            return new CleanupResult(requested.Count, Array.Empty<uint>(), Array.Empty<uint>(), requested.ToArray(), 0, false, dryRun,
+                "备份目录是磁盘根目录，为安全起见不处理");
+        }
+
         var skipped = new List<uint>();
-        var targets = new List<(uint Id, string Path)>();
+        var targets = new List<(uint Id, string Path, long Bytes)>();
         long bytes = 0;
 
         foreach (var id in requested)
@@ -273,9 +364,9 @@ public static class BackupCleaner
 
             // 双重保险：名字必须是刚才拼的 id，父目录必须就是备份根（防止配置里带 .. 之类跑出去）。
             var parent = Path.GetDirectoryName(path) ?? string.Empty;
-            if (!Directory.Exists(path)
+            if (!Directory.Exists(PathUtil.Long(path))
                 || !string.Equals(Path.GetFileName(path), name, StringComparison.Ordinal)
-                || !string.Equals(PathUtil.Normalize(parent), root, StringComparison.OrdinalIgnoreCase))
+                || !string.Equals(StripLongPrefix(PathUtil.Normalize(parent)), root, StringComparison.OrdinalIgnoreCase))
             {
                 skipped.Add(id);
                 continue;
@@ -298,7 +389,7 @@ public static class BackupCleaner
 
             var (_, itemBytes) = ShadowStore.MeasureTree(path, ct);
             bytes += itemBytes;
-            targets.Add((id, path));
+            targets.Add((id, path, itemBytes));
         }
 
         if (targets.Count == 0)
@@ -321,26 +412,49 @@ public static class BackupCleaner
         }
 
         var outcome = recycler.Recycle(targets.Select(t => t.Path).ToList());
-        if (!outcome.Ok)
+        if (!outcome.Ok && !outcome.Aborted)
         {
             var failedAll = targets.Select(t => t.Id).Concat(skipped).ToArray();
             log?.Warn($"清理备份未完成：{outcome.Error}（{string.Join(", ", failedAll)}）");
-            return new CleanupResult(requested.Count, Array.Empty<uint>(), skipped, failedAll, 0, outcome.Aborted, false, outcome.Error);
+            return new CleanupResult(requested.Count, Array.Empty<uint>(), skipped, failedAll, 0, false, false, outcome.Error);
         }
 
         // 不信 shell 的返回值：逐目录实测，还在磁盘上的算失败。
+        // 取消（fAnyOperationsAborted）也照这条实测走：用户点取消前可能已有几张进了回收站，
+        // 直接当成"全部失败"会把它们误报成"没有清理任何备份"。
         var gone = new List<uint>();
         var stillThere = new List<uint>(skipped);
-        foreach (var (id, path) in targets)
+        long goneBytes = 0;
+        foreach (var (id, path, itemBytes) in targets)
         {
-            if (Directory.Exists(path))
+            if (Directory.Exists(PathUtil.Long(path)))
+            {
                 stillThere.Add(id);
+            }
             else
+            {
                 gone.Add(id);
+                goneBytes += itemBytes;
+            }
+        }
+
+        if (outcome.Aborted)
+        {
+            var detail = string.IsNullOrEmpty(outcome.Error) ? "已取消" : outcome.Error;
+            log?.Warn($"清理备份被取消：已移入回收站 {gone.Count} 张，仍在磁盘上 {stillThere.Count - skipped.Count} 张。{detail}");
+            return new CleanupResult(
+                requested.Count,
+                gone,
+                skipped,
+                stillThere.Except(skipped).ToArray(),
+                goneBytes,
+                true,
+                false,
+                detail);
         }
 
         var error = stillThere.Count == skipped.Count ? null : (stillThere.Count > 0 ? "部分备份仍在磁盘上" : null);
-        log?.Info($"清理备份：移入回收站 {gone.Count} 张（{ShadowStore.FormatBytes(bytes)}），未清理 {stillThere.Count} 张。");
+        log?.Info($"清理备份：移入回收站 {gone.Count} 张（{ShadowStore.FormatBytes(goneBytes)}），未清理 {stillThere.Count} 张。");
 
         return new CleanupResult(
             requested.Count,

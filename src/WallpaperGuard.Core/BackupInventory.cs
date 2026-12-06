@@ -71,6 +71,11 @@ public sealed record BackupInventory(
                 continue;
             }
 
+            // 目录可能在这轮扫描里被外部删掉：MeasureTree 对不存在的路径返回 (0, 0)，
+            // 再 items++ 就会让界面长期显示"1 张 · 0 B"。没了就跳过，最大项同理。
+            if (!Directory.Exists(PathUtil.Long(dir)))
+                continue;
+
             var (dirFiles, dirBytes) = ShadowStore.MeasureTree(dir, ct);
             items++;
             files += dirFiles;

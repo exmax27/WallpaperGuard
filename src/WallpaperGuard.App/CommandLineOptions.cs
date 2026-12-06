@@ -48,15 +48,22 @@ internal sealed record CommandLineOptions(
         var dpiOverride = 0;
         var forceSetup = false;
         var noWizard = false;
+        // 只用来检测 --portable 与 --data-dir 的冲突（两者都写 dataDir，无法靠值区分）。
+        var portable = false;
+        var dataDirExplicit = false;
 
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
                 case "--portable":
+                    // v1.1.25：--portable 与 --data-dir 是同一件事的两种写法，同时给时旧实现后一个静默覆盖前一个，
+                    // 用户以为在数据目录 A，实际落在 B。现在当参数错误处理。
+                    portable = true;
                     dataDir = PathUtil.Normalize(Path.Combine(AppContext.BaseDirectory, PortableDataFolderName));
                     break;
                 case "--data-dir":
+                    dataDirExplicit = true;
                     dataDir = ReadPath("--data-dir", args, ref i, problems);
                     break;
                 case "--config":
@@ -69,7 +76,11 @@ internal sealed record CommandLineOptions(
                     statePath = ReadPath("--state", args, ref i, problems);
                     break;
                 case "--smoke-ms":
-                    smokeMilliseconds = Math.Max(0, ReadInt("--smoke-ms", args, ref i, problems) ?? 0);
+                    var smoke = ReadInt("--smoke-ms", args, ref i, problems);
+                    if (smoke is < 0)
+                        problems.Add("--smoke-ms 不能是负数");
+                    else if (smoke is > 0)
+                        smokeMilliseconds = smoke.Value;
                     break;
                 case "--skip-startup":
                     skipStartup = true;
@@ -78,8 +89,14 @@ internal sealed record CommandLineOptions(
                     minimized = true;
                     break;
                 case "--dpi-override":
-                    var dpi = ReadInt("--dpi-override", args, ref i, problems) ?? 0;
-                    dpiOverride = dpi > 0 ? dpi : 0;
+                    // 旧版把 0 / 负数静默当成"不覆盖"，脚本写错时表现成"看起来生效了其实没生效"。
+                    var dpi = ReadInt("--dpi-override", args, ref i, problems);
+                    if (dpi is null)
+                        break; // 缺值/非整数已经记进 problems
+                    if (dpi <= 0)
+                        problems.Add("--dpi-override 必须是正整数（如 96 / 120 / 144）");
+                    else
+                        dpiOverride = dpi.Value;
                     break;
                 case "--setup":
                     forceSetup = true;
@@ -93,6 +110,10 @@ internal sealed record CommandLineOptions(
                     break;
             }
         }
+
+        // 顺序无关的冲突检测：不管 --portable 和 --data-dir 谁先出现都要报错。
+        if (portable && dataDirExplicit)
+            problems.Add("--portable 不能与 --data-dir 同时使用");
 
         if (statePath == null && logDirectory != null)
             statePath = Path.Combine(logDirectory, "state.json");

@@ -18,6 +18,11 @@ internal static class Program
             return;
         }
 
+        // v1.1.25：唤醒事件在这里就建好。旧实现建在 dashboard 之后（要等向导、日志重建器都过了），
+        // 这段时间里用户第二次双击启动，RequestShow 发到一个还不存在的事件上，那次请求就丢了
+        // （表现为"双击没反应"）。AutoReset 事件会保留信号，等到后面 RegisterWait 注册上再补触发。
+        using var showEvent = ShowDashboardSignal.CreateListener(scope);
+
         try
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -107,7 +112,6 @@ internal static class Program
             tray.CleanupRequested += dashboard.OpenCleanup;
             tray.HelpRequested += dashboard.OpenHelp;
             dashboard.ExitRequested += tray.RequestExit;
-            using var showEvent = ShowDashboardSignal.CreateListener(scope);
             var showRegistration = ThreadPool.RegisterWaitForSingleObject(
                 showEvent,
                 (_, _) => dashboard.PostShowRequest(),
@@ -130,11 +134,28 @@ internal static class Program
             engine.Start();
             if (!options.Minimized)
                 dashboard.ShowDashboard();
-            Application.Run(tray);
-            showRegistration.Unregister(null);
-            smokeTimer?.Dispose();
-            engine.StopAsync().GetAwaiter().GetResult();
-            logger.Info("WallpaperGuard 退出");
+
+            // v1.1.25：消息循环抛异常时（第三方 shell 扩展、托盘重建失败等）也要走到收尾，
+            // 否则引擎的后台对账任务和等待注册都留着，异常路径上还会重复弹窗。
+            try
+            {
+                Application.Run(tray);
+            }
+            finally
+            {
+                showRegistration.Unregister(null);
+                smokeTimer?.Dispose();
+                try
+                {
+                    engine.StopAsync().GetAwaiter().GetResult();
+                }
+                catch (Exception stopEx)
+                {
+                    logger.Error("停止监听时出错", stopEx);
+                }
+
+                logger.Info("WallpaperGuard 退出");
+            }
         }
         catch (Exception ex)
         {
