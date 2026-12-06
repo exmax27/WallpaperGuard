@@ -37,7 +37,7 @@
 - `dotnet publish -o dist` → `dist\WallpaperGuard.exe` **533,504 B**（1.1.23.0）。
 - 安装包两种已重出：`installer\WallpaperGuard-Setup-1.1.23.exe` **4,254,208 B**、`installer\WallpaperGuard-Setup-1.1.23-selfcontained.exe` **72,339,968 B**（68.99 MB，自带 .NET 8.0.23 运行时），FileVersion 均 1.1.23.0（脚本内建校验，不一致直接 throw）。
 - **96/144 DPI 截图：未跑**。本轮 UI 只改了两句文案（向导说明行、安装器日志区），未动布局与像素；截图仍受真实实例持有 `Global\WallpaperGuard.SingleInstance` 限制。
-- **部署：未做**（等用户明说「部署」）。
+- **已部署（2026-12-06 11:59，用户 m01713「部署」授权）**：首次尝试由 agent 提权直跑 `.test-temp/deploy-v1123.ps1`（用户已在聊天里说「部署」，符合 AGENTS.md 第 8 节），审核通过。日志：`STOP PID=21396 PATH=D:\WallpaperGuard\app\WallpaperGuard.exe` → `STOPPED` → `BACKUP_OK 7 files`（`BAK_VERSION=1.1.22.0`，整份改名 `app.bak-v1122`）→ `COPIED 7 files` → `NEW_VERSION=1.1.23.0` / `NEW_BYTES=533504` / `NEW_ICON=32x32` / dll `59AE2A1D1ADEA0FC` / Core `CF7CBB00572D52B7`（与 dist 逐位相同）→ `--minimized` 重启 **`RUN_PID=26140`**、`RUN_PATH=D:\WallpaperGuard\app\WallpaperGuard.exe`、`RUN_WS=93532160`。启动日志 11:59:26 走完「DPI 120 系数 1.25 客户区 1125x850 → 已设置开机自启动 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」，**WARN/ERROR 0**；`guard-20261206.log` 共 16 行。
 
 ### 坑
 - `edit` 工具改 `build-installer.ps1` 会再次丢 UTF-8 BOM（与 v1.1.22 同一个坑）：改完必须用 Node 补回 `EF BB BF`，否则 PowerShell 5.1 按 GBK 解析中文直接报 `UnexpectedToken`。
