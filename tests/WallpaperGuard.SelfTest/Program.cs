@@ -1956,6 +1956,78 @@ private static void RunP9()
             Check(text.Contains("三步就能用起来", StringComparison.Ordinal), "内嵌的是新人版说明（含「三步就能用起来」）");
             Check(text.Contains("AutoReconcileSeconds", StringComparison.Ordinal), "内嵌说明写明了自动对账配置项");
         }
+
+        // ---- 端到端：引擎真的会「自己」把新订阅的壁纸接管回来 ----
+        // 这是用户 m00004 的第 1 条诉求：「订阅新壁纸后必须手动点立即对账」。上面那些都是纯函数，
+        // 证明不了启动后真的会到点扫描、发现缺影子、补建、发通知——所以这里跑真实引擎：
+        //   1. 一张订阅（111）走启动对账；2. 再「订阅」一张（222，只建内容目录，工坊日志一行不写，
+        //      复刻 Steam 新订阅的真实行为）；3. 等自动对账（间隔压到下限 5 秒）把它接管。
+        // 若哪天有人在循环里删掉 AutoReconcileIfDueAsync，或者忘了把 _lastAutoScanUtc 初始化，
+        // 这里会超时失败，而不是等用户来报「还得手动点」。
+        var autoRoot = NewTemp();
+        try
+        {
+            var steam = Path.Combine(autoRoot, "steam");
+            var autoConfig = new AppConfig
+            {
+                SteamPath = steam,
+                ShadowRoot = Path.Combine(autoRoot, "shadow"),
+                BackupRoot = Path.Combine(autoRoot, "backup"),
+                PollSeconds = 1,
+                UpdateRefreshDelaySeconds = 1,
+                Notify = true,
+                AutoReconcileSeconds = AutoReconcilePolicy.MinimumSeconds
+            };
+            Directory.CreateDirectory(steam);
+            WriteAcf(steam, new uint[] { 111 });
+            CreateContent(steam, 111);
+
+            // 工坊日志留空：新订阅不写事件，这条路径只能靠自动对账兜底。
+            var logPath = Path.Combine(steam, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath, "");
+
+            var autoNotifier = new TestNotifier();
+            var logDir = Path.Combine(autoRoot, "logs");
+            var autoEngine = new GuardEngine(autoConfig, new Logger(logDir), autoNotifier, Path.Combine(autoRoot, "state.json"));
+            autoEngine.Start();
+            try
+            {
+                Check(WaitUntil(() => Directory.Exists(Path.Combine(autoConfig.ShadowRoot, "111")), 15000),
+                    "自动对账端到端：启动对账先接管已有的一张");
+
+                // 模拟「用户刚订阅一张新壁纸」：内容目录出现，ACF 与工坊日志都不动。
+                CreateContent(steam, 222);
+                Check(WaitUntil(() => Directory.Exists(Path.Combine(autoConfig.ShadowRoot, "222")), 30000),
+                    "自动对账端到端：新订阅的壁纸在间隔内被自动接管（不用手动点立即对账）");
+                Equal(2, autoEngine.Status.ProtectedCount, "自动对账端到端：保护张数涨到 2");
+                Check(File.Exists(Path.Combine(autoConfig.ShadowRoot, "222", "wallpaper.png")),
+                    "自动对账端到端：新影子内容是真实文件而不是空目录");
+
+                // 气泡与日志都在影子落盘之后才写：影子一出现就断言会抢跑，所以等它们出现。
+                // 气泡：用户不必再去点一次对账确认生效。
+                Check(WaitUntil(() => autoNotifier.Messages.Any(m =>
+                        m.Contains(DashboardText.AutoProtectTitle, StringComparison.Ordinal) &&
+                        m.Contains(DashboardText.AutoProtectBody(1), StringComparison.Ordinal)), 15000),
+                    "自动对账端到端：补建成功后弹「已自动保护新壁纸」");
+
+                // 日志里要留痕，用户/支持人员日后能凭日志确认这件事发生过。
+                var guardLog = Path.Combine(logDir, $"guard-{DateTime.Now:yyyyMMdd}.log");
+                Check(WaitUntil(() => File.Exists(guardLog) &&
+                        File.ReadAllText(guardLog).Contains("自动对账：发现", StringComparison.Ordinal), 15000),
+                    "自动对账端到端：日志写明「发现 N 张新壁纸还没建影子」");
+                Check(WaitUntil(() => File.ReadAllText(guardLog).Contains("自动对账完成", StringComparison.Ordinal), 15000),
+                    "自动对账端到端：日志写明补建结果");
+            }
+            finally
+            {
+                autoEngine.StopAsync().GetAwaiter().GetResult();
+            }
+        }
+        finally
+        {
+            Cleanup(autoRoot);
+        }
     }
 
     private static string NewTemp()

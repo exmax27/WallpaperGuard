@@ -1,7 +1,7 @@
 # WallpaperGuard 验证记录
 
-版本：**v1.1.9**（v1.0.0 基线见第 1-7 节，v1.1.0 见第 8 节，v1.1.1 首次 UI 改版见第 9 节，v1.1.2 界面完善与盾牌 P 图标见第 10 节，v1.1.3 蓝色光泽盾牌图标见第 11 节，v1.1.4 直接使用用户提供的原图见第 12 节，v1.1.5 DPI 等比缩放见第 13 节，v1.1.6 备份触发详情见第 14 节，v1.1.7 暂停监控见第 15 节，v1.1.8 备份容量统计见第 16 节，第 17 节为 144 DPI 蓝线排查，v1.1.9 首次运行引导见第 18 节）  
-验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02，v1.1.9 节为 2026-12-03，v1.1.12 起的增量验证见第 19-25 节，最近一节为 2026-12-05）  
+版本：**v1.1.9**（v1.0.0 基线见第 1-7 节，v1.1.0 见第 8 节，v1.1.1 首次 UI 改版见第 9 节，v1.1.2 界面完善与盾牌 P 图标见第 10 节，v1.1.3 蓝色光泽盾牌图标见第 11 节，v1.1.4 直接使用用户提供的原图见第 12 节，v1.1.5 DPI 等比缩放见第 13 节，v1.1.6 备份触发详情见第 14 节，v1.1.7 暂停监控见第 15 节，v1.1.8 备份容量统计见第 16 节，第 17 节为 144 DPI 蓝线排查，v1.1.9 首次运行引导见第 18 节，v1.1.22 自动对账 + 内置使用说明见第 26 节）  
+验证日期：2026-12-01（v1.1.5 / v1.1.6 / v1.1.7 / v1.1.8 节为 2026-12-02，v1.1.9 节为 2026-12-03，v1.1.12 起的增量验证见第 19-26 节，最近一节为 **第 26 节 v1.1.22，2026-12-06 用户 125% 真实截图验收**）  
 环境：Windows 10/11 x64、.NET 8 SDK、Steam 库 D:\steam（Wallpaper Engine AppID 431960）
 
 ## 结论
@@ -1162,4 +1162,112 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - **未跑 96/144 两档 UI 截图**：5 条修复都在 Core、参数解析与启动链上，没有改布局、字号、行高、配色或 `DashboardText` 文案；唯一沾 UI 的是「参数写错弹窗」，其文本由自检断言覆盖而不是像素比对。
 - **#5 / #7 未修**：AUDIT 阶段二规则 9 要求 Medium/Low 只登记。两条已写进 `PROGRESS.md` 第 8 节「技术债」，含改法建议（#5 在 `ShadowStore.Build`(137-139) 开头加「有无索引/ACF 依据」判定，无依据返回 `BuildOutcome.Blocked`；#7 用 `MutexSecurity` 把命名对象限定到当前用户 SID）。
 - **`CommandLineOptions` 已被链进测试工程**：以后改它的 public/internal 面时 `SelfTest` 会一起编译；反之若它哪天引入 WinForms 依赖，测试工程会直接编不过。
+
+## 26. v1.1.22 自动对账 / 内置使用说明 / 说明改新人版（2026-12-06 用户截图验收）
+
+起因：用户 m00004 一次提了三条体验问题——①订阅新壁纸后软件不会自动对账，必须手动点「立即对账」；②使用说明只能去安装目录翻文件，新手装完不知道怎么用；③说明写得太复杂，要适合新人（并要求「读取交接文件后进行优化」）。三条一起做完，业务判定（硬链接建影子、内容消失转备份）一行未改。
+
+### 26.1 三处改动与各自的回归断言
+
+| 需求 | 改法（文件:行号） | 回归断言 |
+|---|---|---|
+| ① 自动对账 | 新增 `src/WallpaperGuard.Core/AutoReconcilePolicy.cs`（纯函数：`DefaultSeconds=120` / `MinimumSeconds=5` / `MaximumSeconds=86400`、`Clamp` / `IsDue` / `MissingShadows` / `Describe`）；`AppConfig.AutoReconcileSeconds`（`AppConfig.cs`，初始值即旧配置缺键时的默认值）+ `Normalize()` 末尾 `Clamp`；`GuardEngine.AutoReconcileIfDueAsync`（`GuardEngine.cs`，轮询循环里 `ProcessPendingUpdatesAsync` 之前调用，`_autoScanned` 单飞、暂停期间不扫、只补「内容有影子无」） | `RunP16`：`Clamp` 7 + `IsDue` 6 + `MissingShadows` 6 + 配置默认值与旧配置兼容 3（写一份没有 `AutoReconcileSeconds` 的 config.json 读回仍是 120）+ **端到端自动接管 7**（真起引擎，见 26.7） |
+| ② 说明进程序 | 新增 `src/WallpaperGuard.Core/ManualText.cs`（够用 Markdown 解析：切节/圆点/表格/代码围栏/链接内联）+ `src/WallpaperGuard.App/HelpForm.cs`（章节列表 + 正文 RichTextBox + 底部搜索，`ClientSize = UiScale.Size(880,620)`）；`使用说明.md` 以 `<EmbeddedResource LogicalName="WallpaperGuard.App.manual.md">` 嵌入；入口两个——主界面页头「使用说明」按钮（`DashboardForm.cs:226-249`，`PlacePill()` 里排在状态胶囊左边）与托盘「使用说明…」（`TrayContext.HelpRequested`） | `RunP16`：说明解析 20 + 文案 6 + 内嵌资源 4（自检是控制台项目不能引用 App 这个 WinExe，故读 `bin/Release/net8.0-windows/WallpaperGuard.dll` 字节做 UTF-8 解码，断言含 `WallpaperGuard.App.manual.md`、「三步就能用起来」、「AutoReconcileSeconds」） |
+| ③ 说明改新人版 | `使用说明.md` 335 行 → **158 行**，九节重排为「它替你做什么 → 三步就能用起来 → 日常怎么用 → 三条铁律 → 遇到问题 → 它不做什么 → 高级配置 → 卸载 → 文件都在哪」；第 2 节明说「新订阅的壁纸会在两分钟内自动被接管，不用再点『立即对账』」 | 文案断言在 `RunP16` 的「文案」组；文件本身由内嵌资源断言兜住（内容不能被替换成空文件） |
+
+设计约束（已写进 XML 注释，别改成「全部下架就备份」）：`SteamWorkshop.ScanItems` 只是目录枚举，某个 Steam 库临时读不到时会返回空集合，若据此判「全部下架」会触发大批误备份；所以自动扫描只补「内容有、影子无」的缺，删除侧仍交给工坊日志事件与整轮对账。
+
+### 26.2 构建与自检
+
+```
+dotnet build src/WallpaperGuard.Core/WallpaperGuard.Core.csproj -c Release             # 0 警告 0 错误
+dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release               # 0 警告 0 错误
+dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release   # 0 警告 0 错误
+WallpaperGuard.SelfTest.dll --phase all                                                # 检查 578 项，失败 0 项，退出码 0
+```
+
+基线 520 → **578**（+`RunP16` 58 项，其中端到端自动接管 7 项于 2026-12-06 补跑）。
+
+### 26.3 提交
+
+| commit | 内容 |
+|---|---|
+| `efa6415` | feat(v1.1.22): 自动对账 + 内置使用说明 + 说明改新人版（19 files changed, +1313 −292；新增 `HelpForm.cs` / `AutoReconcilePolicy.cs` / `ManualText.cs`） |
+| `50b540a` | docs: 记录 v1.1.22 部署到安装位（PID 46960）（5 files changed, +21 −7；新增 `deploy-1.1.22.cmd`） |
+
+提交前在同一棵树上重跑门禁确认，提交后 `git status` 干净。
+
+### 26.4 发布与安装包
+
+| 项 | 值 |
+|---|---|
+| FileVersion | **1.1.22.0** |
+| exe | 533,504 B，2026-12-05 22:45 publish，`ExtractAssociatedIcon` 32x32 |
+| `WallpaperGuard.dll` | SHA256 前 16 位 **`4C9A6AE1CEBFCD65`** |
+| `WallpaperGuard.Core.dll` | SHA256 前 16 位 **`117396FC13ECAC61`** |
+| 框架依赖安装包 | `installer\WallpaperGuard-Setup-1.1.22.exe` **4,252,672 B** |
+| 自包含安装包 | `installer\WallpaperGuard-Setup-1.1.22-selfcontained.exe` **72,338,944 B** |
+
+### 26.5 部署（用户本人双击执行）
+
+2026-12-05 23:20，用户 m00570 授权「部署」。因 auto-mode 拒绝把整个会话升级到 `danger-full-access` 去跑部署脚本（判为超出「部署」授权范围），改为工作区内准备 `.test-temp/deploy-v1122.ps1` + 包装 `deploy-1.1.22.cmd`，由用户本人双击执行。记录 `.test-temp/deploy-v1122.log`（770 B，GBK）：
+
+- `NO_PROCESS`（部署前实例已退出）；
+- 旧版 1.1.21.0 整份备份为 `D:\WallpaperGuard\app.bak-v1121`（7 文件，`BAK_VERSION=1.1.21.0`）；
+- `COPIED 7 files` → `NEW_VERSION=1.1.22.0` / `NEW_BYTES=533504` / `NEW_MTIME=2026-12-05T22:45:17` / `NEW_ICON=32x32`，两个 dll 的 SHA16 与 dist **逐位相同**；
+- 以 `--minimized` 重启 **PID 46960**，路径 `D:\WallpaperGuard\app\WallpaperGuard.exe`，`RUN_VERSION=1.1.22.0`，工作集 93,724,672 B；
+- 当日日志 `guard-20261205.log` 尾部 23:20:19.398 启动 → `DPI 120 / 系数 1.25 / 客户区 1125x850` → 已设置开机自启动 → 未启动(灰) → 启动对账 → 对账中 → 23:20:19.825 **监控中(绿)**，**WARN/ERROR 0**；
+- `state.json` 170 B、mtime `2026-12-05T15:20:19Z`（部署后新写，符合预期）。
+
+### 26.6 UI 验收：改用用户 125% 真实截图（替代 96/144 脚本截图）
+
+原计划的 96/144 两档脚本截图**未跑**：真实安装位实例持有 `Global\WallpaperGuard.SingleInstance`，测试实例只会唤醒旧窗口后退出；脚本要先停真实实例，auto-mode 本轮拒绝了提权。改用用户在真实安装位（125% 缩放，日志实测 DPI 120 / 系数 1.25）截的两张图做像素级验收，判定通过。
+
+| 图 | 尺寸 | 来源 |
+|---|---|---|
+| 主界面 | 1148x902 | `C:/Users/31158/Pictures/Screenshots/屏幕截图 2026-12-06 105544.png`（用户在 1.1.22 实例上截） |
+| 使用说明窗口 | 1128x858 | `C:/Users/31158/Pictures/Screenshots/屏幕截图 2026-12-06 105605.png` |
+
+主界面（Node 手写 PNG 解码逐像素实测，workspace-write 内完成、未提权）：
+
+- 页头白色带 y 80–236；暗色文字簇 x 78-126（盾牌图标）/ 161-388（标题 WallpaperGuard）/ 440-443、499-501（副标题碎片）/ **861-919（「使用说明」四字）** / 977-1037（「监控中」三字）；
+- 「使用说明」按钮竖边框列 838/839（左）、944 与 960-962（右）；状态胶囊填充色 `(236,253,245)` bbox = **x 961–1070 / y 112–153**；
+- 按钮右边界 **960** 与胶囊左缘 **961–968 像素相邻但不重叠**，两者圆角完整（胶囊四角按行递减的圆角像素实测存在），客户区右缘约 1097、窗口右边框 1134，**无越界、无黑角**；
+- 操作栏 7 个按钮仍同一行、「清理」仍在备份目录行、页脚「开机自启动 · 就绪 · 退出程序」对齐——**既有布局零回归**；
+- 2x 放大裁剪 `.test-temp/v1122-main-header.png` 目视复核：按钮圆角边框完整、与绿色胶囊之间约 8px 空隙。
+
+使用说明窗口（1128x858）：
+
+- 左侧章节列表 9 项（「全部内容」+ 一~九），高亮行蓝底白字正常；
+- 右侧正文白底最右到 **x=1086**，竖滚动条列 1065–1085，**正文未被右边框裁剪、无横向滚动**；
+- 页脚三件（左「搜索关键字」输入框 / 中「说明随程序内嵌，离线也能看。」/ 右「关闭」按钮）同行不重叠；
+- 2x 放大裁剪 `.test-temp/v1122-help-footer.png`、`.test-temp/v1122-help-body.png` 目视复核：正文换行正常、「适用版本：v1.1.22（2026-12-05）」引言灰字正常、无裁剪。
+
+按钮位置的依据（避免以后有人把它挪进操作栏）：`BuildActions` 已有 7 个按钮，96 DPI 下最右到 `Px(830)`、客户区仅 900、行高 62 放不下两行 36 高按钮（试过 `FlowLayoutPanel` 已回退）；页头右侧只有状态胶囊，加次级按钮不动任何既有坐标。
+
+### 26.7 自动对账的端到端实测（2026-12-06 补跑，7 项断言）
+
+起因：先前的证据只有静态两条——真实日志里「自动对账」命中 0 行、`D:\WallpaperGuard\shadow` 在部署时刻之后新建/刷新 0 个目录，而 `D:\steam\logs\workshop_log.txt` 最近的四个 id（3613988703 / 3087036699 / 3124166621 / 1574986710）末段都是 `added subscribed item` → `Get details for item failed : Access Denied` → `removing unknown item`，内容从未落盘。这类数据只能证明「没有误动作」，证明不了「订阅后会被接管」。因此在 `RunP16()` 末尾补真引擎端到端场景。
+
+场景（`tests/WallpaperGuard.SelfTest/Program.cs`，`RunP16` 内「内嵌资源」块之后）：
+
+1. `NewTemp()` 造隔离根，配置 `PollSeconds = 1` / `UpdateRefreshDelaySeconds = 1` / `Notify = true` / `AutoReconcileSeconds = AutoReconcilePolicy.MinimumSeconds`（5）；
+2. `WriteAcf(steam, new uint[]{111})` + `CreateContent(steam, 111)`，工坊日志写成**空文件**；
+3. `autoEngine.Start()` → `WaitUntil(() => Directory.Exists(ShadowRoot/111), 15000)`：启动对账先接管已有的一张；
+4. `CreateContent(steam, 222)`——**只建内容目录，ACF 与工坊日志都不动**，复刻 Steam 新订阅时「日志里什么都没有」的真实形态；
+5. `WaitUntil(... ShadowRoot/222 ..., 30000)`：影子被自动补上；`Equal(2, autoEngine.Status.ProtectedCount)`；`ShadowRoot/222/wallpaper.png` 内容真实可读；
+6. 气泡 `TestNotifier.Messages.Any(m => m.Contains(DashboardText.AutoProtectTitle) && m.Contains(DashboardText.AutoProtectBody(1)))`；
+7. 日志 `guard-yyyyMMdd.log` 含「自动对账：发现」与「自动对账完成」。
+
+实测：`--phase p16` = **58 项 / 0 失败**（51 + 7）；`--phase all` = **578 项 / 失败 0 / 退出码 0**（`.test-temp/selftest-1122b.log`）。
+
+写断言时的坑：影子落盘 → 写日志 → 弹气泡是三步、有先后，气泡与日志两条必须用 `WaitUntil` 等，直接在 `WaitUntil` 影子之后立刻断言会稳定 FAIL 2 项（首版即如此）。
+
+### 26.8 这次没做的部分（明确的边界）
+
+- **96 / 144 两档脚本截图仍未跑**：本版以用户 125% 真实截图替代（见 26.6），96 与 144 只有代码级核对（所有像素过 `UiScale`、说明窗口尺寸过 `UiScale.Size`）。下次改这块布局时仍应补跑 `--dpi-override 96|144`（脚本 `.test-temp/v1122-shot.ps1` 已就绪，需要先停真实实例）。
+- **说明窗口的搜索框仍是原生 `FixedSingle` 黑边框**：与程序其它圆角控件风格不一致，属纯外观问题，未在本版改。
+- **自动对账没有做「影子缺失」的反向补齐**：设计如此（见 26.1 末段），删侧仍靠日志事件与整轮对账。
+- **安装器未在本机做「净机无 .NET」实测**：本机只有一台且已装运行时，自包含包的结论来自 `COREHOST_TRACE`（`Executing as a self-contained app`）。
+
 
