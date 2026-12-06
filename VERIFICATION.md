@@ -1413,10 +1413,29 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 
 另有一处**设计错误**被门禁抓出：第一版把「content 目录存在但为空」也判成扫描不完整，`RunP10` 的「到点恢复后影子已清理」立刻失败——用户清空订阅是正常状态，此时影子必须能被回收。现在空目录只记一条 INFO，`Complete` 保持 true（整条 content 路径不存在才是「库被移走」）。
 
-### 28.6 这次没做的部分
+### 28.6 发布链实测（2026-12-06 18:05，用户 m00401 二次确认后重出）
 
-- **未 publish、未出两种安装包、未部署**：`dist` 与安装位仍是 v1.1.23.0（PID 26140），等用户授权再做。
-- **UI 截图未跑**：本轮 UI 改动只有三个模态窗口的单飞标记（`_wizardOpen`/`_helpOpen`/`_cleanupOpen`），不改布局与像素；96/144 两档截图与发布一起做。
+| 环节 | 实测 |
+|---|---|
+| publish | `dist\WallpaperGuard.exe` **1.1.24.0**、533,504 B、图标 32x32；`WallpaperGuard.dll` SHA16 **`D5C6A7F26330F31A`**、`WallpaperGuard.Core.dll` **`5BA700D80ACC327A`**、exe `4B107CB45BF19F82`（改「适用版本」后的最终产物；改前的中间产物是 `0865C83960C0E42F` / `E3862239763783A8` / `C2B075F1CAAD3D37`） |
+| 框架依赖包 | `installer\WallpaperGuard-Setup-1.1.24.exe` **4,265,984 B**、FileVersion 1.1.24.0、图标 32x32；静默解到 `.test-temp\fd1124\app` 得 7 文件，dll/core/exe 哈希与 dist **逐位相同**，另含 `WallpaperGuard-Uninstall.exe` `60968DF8566D1DEA`、`使用说明.md` `37C639BB27E2B9FA`（7879 B） |
+| 自包含包 | `-selfcontained.exe` **72,345,088 B**（68.99 MB）、FileVersion 1.1.24.0；静默解到 `.test-temp\sc1124\app` 得 **245 文件 / 217.2 MB**，安装退出码 0，冒烟退出码 0；`COREHOST_TRACE` = `Executing as a self-contained app` ×1、framework-dependent **0**、`dotnet\shared` **0**，`Checking if CoreCLR path exists=[...\app\coreclr.dll]`；解出的 app dll 里 `适用版本：**v1.1.24**` 命中、v1.1.23 不命中 |
+| 版本号漂移修复 | `tools/Setup/build-installer.ps1:7` 默认 `$Version` 与 `tools/Setup/Installer.cs:490` 兜底字符串都从 `1.1.23` 改成 `1.1.24`（v1.1.22 出过同类漂移）；脚本 BOM 用 Node 补回 `EF BB BF` |
+
+### 28.7 UI 验收：96 / 144 两档脚本截图（2026-12-06 18:09，用户 m00335「停实例截屏」授权）
+
+流程：`.test-temp/v1124-run-shots.ps1` 先停真实实例（`STOP_REAL 34356`）→ 调 `.test-temp/v1124-shot.ps1`（`v1123-shot.ps1` 换版本号，`--config/--log-dir/--state` 全在 `.test-temp/shot1124-96|144`，`--skip-startup --dpi-override 96|144`）→ 截完 `--minimized` 重新拉起真实实例（`RUN 39756`）。
+
+| 档 | 主界面 | 说明窗口 | 结论 |
+|---|---|---|---|
+| 96 DPI | **918x727**（与既有基准一致） | **898x667**（与既有基准一致） | 7 个操作按钮单行、页脚「退出程序」右对齐、说明窗口九节目录 + 正文 + 页脚三件齐全，无裁剪、无横向滚动；说明窗口引言显示 `适用版本：v1.1.24（2026-12-06）` |
+| 144 DPI | **1277x998**（与既有基准一致） | **1249x914**（与既有基准一致） | 同上；页头「使用说明」按钮与绿色「监控中」胶囊不相碰，144 下间距比 96 更大 |
+
+截图：`.test-temp/shot-v1124-main-96.png` / `-144.png` / `shot-v1124-help-96.png` / `-144.png`；脚本日志 `.test-temp/v1124-shots-b.log`。**144 DPI「退出程序」左上 1px 蓝线**仍在（已知外观问题，见第 17 节，本轮未修）。
+
+### 28.8 这次没做的部分
+
+- **未部署**：安装位仍是 v1.1.23.0，等用户在聊天里说「部署」。
 - **没有对真实库做写操作**：全部验证在 `.test-temp` 的隔离根里完成，真实影子目录与备份目录本轮未触碰。
 - 三项判定不修的（日志 UTF-8 编码兜底 / `TaskbarCreated` 重建托盘 / 极小屏 MinScale 抬回）理由见 `PROGRESS.md` 第 7 节。
 
