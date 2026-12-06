@@ -51,6 +51,15 @@ public sealed class ShadowStore
     private bool _indexDirty;
     private int _indexBatchDepth;
 
+    /// <summary>
+    /// 影子根的归属标记文件名。影子目录是我们唯一会自动 Move/Delete 的地方
+    /// （孤儿回收会把整个目录搬进备份），所以必须能证明"这个目录是 WallpaperGuard 建的"，
+    /// 否则用户把影子根指到别的有内容的目录时，里面的 12345 之类目录会被当成孤儿影子搬走。
+    /// </summary>
+    public const string ShadowMarkerName = ".wallpaperguard-shadow";
+
+    private readonly bool _rootOwned;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -61,17 +70,139 @@ public sealed class ShadowStore
     {
         _config = config;
         _log = log;
+        var existedBefore = Directory.Exists(_config.ShadowRoot);
         Directory.CreateDirectory(_config.ShadowRoot);
         _indexPath = Path.Combine(_config.ShadowRoot, "index.json");
         _indexBackupPath = _indexPath + ".bak";
+        _rootOwned = EnsureOwnership(existedBefore);
         LoadIndex();
     }
 
     public string ShadowRoot => _config.ShadowRoot;
 
-    public string ShadowItemPath(uint id) => Path.Combine(_config.ShadowRoot, id.ToString());
+    /// <summary>影子根是否确认属于本程序（有标记文件，或空目录/新建目录已被打上标记）。</summary>
+    public bool RootOwned => _rootOwned;
+
+    public string ShadowItemPath(uint id) => Path.Combine(PathUtil.Long(_config.ShadowRoot), id.ToString());
 
     public bool HasShadow(uint id) => Directory.Exists(ShadowItemPath(id));
+
+    public static string ShadowMarkerPath(string root) => Path.Combine(PathUtil.Long(root), ShadowMarkerName);
+
+    /// <summary>
+    /// 判定并（必要时）建立影子根的归属标记：
+    /// <list type="bullet">
+    /// <item>已有标记 → 认。</item>
+    /// <item>目录不存在或为空 → 可以直接认领（写标记）。</item>
+    /// <item>非空且**没有任何 uint 命名的子目录** → 只能是用户自己的目录，认领。</item>
+    /// <item>非空且有 uint 命名的子目录、又没有标记 → 老版本影子根（v1.1.23 及之前不写标记）
+    /// 与"用户指错的目录"在文件系统上无法区分，按老影子根认领并补写标记，否则升级后会把
+    /// 现存的影子全判成"不属于本程序"而弃用（等价于放弃保护）。</item>
+    /// </list>
+    /// </summary>
+    private bool EnsureOwnership(bool existedBefore)
+    {
+        try
+        {
+            var marker = ShadowMarkerPath(_config.ShadowRoot);
+            if (File.Exists(marker))
+                return true;
+
+            if (!LooksLikeShadowRoot(existedBefore))
+            {
+                // 目录里已经有用户自己的东西，而且一点影子的痕迹都没有（没有 uint 命名的子目录、
+                // 没有 index.json）：几乎肯定是路径填错了。此时不认领、不写标记，更不往里写东西，
+                // 免得把用户的目录当影子根去搬文件。向导会提示用户改路径。
+                _log.Error($"影子目录看起来不是 WallpaperGuard 建的（缺少标记且已有其他内容），已按「不属于本程序」处理：{_config.ShadowRoot}");
+                return false;
+            }
+
+            WriteMarkerFile(marker, "WallpaperGuard 影子目录。此文件用于确认目录归属，删除后本程序会视情况重新认领。");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"影子目录标记写入失败：{_config.ShadowRoot}：{ex.Message}");
+            // 写不进去（只读卷、权限不足）时不因此停摆：影子照样建，只是少了归属证明。
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 目录看起来是不是**老版本**（v1.1.23 及之前不写归属标记）留下的影子根：有 `index.json`/`.bak`，
+    /// 或者有若干个 uint 命名的子目录。实例侧认领与 `SetupProbe` 的向导检查必须共用这一处判据，
+    /// 否则会出现「向导把老影子根判成陌生目录弹修复窗、引擎却照旧认领」的自相矛盾。
+    /// 读不了按"不是"处理（宁可让用户重新选一次路径，也不能误搬用户目录）。
+    /// </summary>
+    internal static bool LooksLikeLegacyShadowRoot(string path)
+    {
+        try
+        {
+            var longRoot = PathUtil.Long(path);
+            var index = Path.Combine(longRoot, "index.json");
+            if (File.Exists(index) || File.Exists(index + ".bak"))
+                return true;
+
+            foreach (var dir in Directory.EnumerateDirectories(longRoot))
+            {
+                if (uint.TryParse(Path.GetFileName(dir), out _))
+                    return true;
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 目录里是否有"这是影子根"的痕迹：本程序新建的（之前不存在就由 CreateDirectory 建出来）、
+    /// 有 index.json（v1.1.23 及之前都会写），或者已经有若干 uint 命名的子目录（老影子）。
+    /// </summary>
+    private bool LooksLikeShadowRoot(bool existedBefore)
+    {
+        if (!existedBefore)
+            return true;
+
+        try
+        {
+            if (LooksLikeLegacyShadowRoot(_config.ShadowRoot))
+                return true;
+
+            // 没有 index.json、也没有 uint 命名的子目录：一个条目都没有就是用户手工建的空目录，
+            // 与「刚刚新建」等价，可以认领。少了这一条会出现「向导放行（空目录算合法）、
+            // 引擎却判成别人的目录（RootOwned=false）」的自相矛盾，后果是孤儿回收被永久关掉。
+            // 有文件或只有别的名字的子目录，说明里面已经是别人的东西，不认领。
+            using var entries = Directory.EnumerateFileSystemEntries(PathUtil.Long(_config.ShadowRoot)).GetEnumerator();
+            return !entries.MoveNext();
+        }
+        catch (Exception ex)
+        {
+            // 读不了就按"不是影子根"处理：宁可让用户重新选一次路径，也不能误搬用户目录。
+            _log.Warn($"无法检查影子目录内容，按「不属于本程序」处理：{_config.ShadowRoot}：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>写归属标记；已存在则不动（绝不覆盖用户/其他实例已写的内容）。</summary>
+    public static void WriteMarkerFile(string markerPath, string content)
+    {
+        if (File.Exists(markerPath))
+            return;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
+        }
+        catch
+        {
+            // 目录创建失败交给下游写入报错。
+        }
+
+        File.WriteAllText(markerPath, content, System.Text.Encoding.UTF8);
+    }
 
     public ShadowEntry? GetEntry(uint id)
     {
@@ -154,13 +285,56 @@ public sealed class ShadowStore
         }
     }
 
+    /// <summary>
+    /// 清理历史残留的临时目录：影子根的 <c>.{id}.building-*</c>（建影子途中崩溃）与
+    /// 备份根的 <c>.{id}.copying-*</c>（跨卷复制途中崩溃）。这些目录里的文件都是硬链接或
+    /// 复制品，删掉不损失任何内容；长期留着只会占空间并被用户误认为正常备份。
+    /// </summary>
+    public void CleanupStaleTemporaries(CancellationToken ct = default)
+    {
+        CleanupStaleTemporaries(_config.ShadowRoot, ".building-", ct);
+    }
+
+    /// <summary>清理任意根目录下带指定中缀的临时目录（备份根的 <c>.copying-</c> 由引擎调用）。</summary>
+    public void CleanupStaleTemporaries(string root, string marker, CancellationToken ct)
+    {
+        if (!Directory.Exists(root))
+            return;
+
+        var removed = 0;
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(PathUtil.Long(root), "*" + marker + "*", SearchOption.TopDirectoryOnly))
+            {
+                ct.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(dir);
+                if (!name.StartsWith('.') || !name.Contains(marker, StringComparison.Ordinal))
+                    continue;
+
+                TryDeleteDirectory(dir);
+                removed++;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"清理残留临时目录失败：{root}：{ex.Message}");
+        }
+
+        if (removed > 0)
+            _log.Info($"已清理 {removed} 个残留临时目录：{root}");
+    }
+
     public List<uint> ShadowIds()
     {
         var result = new List<uint>();
         if (!Directory.Exists(_config.ShadowRoot))
             return result;
 
-        foreach (var dir in Directory.EnumerateDirectories(_config.ShadowRoot))
+        foreach (var dir in Directory.EnumerateDirectories(PathUtil.Long(_config.ShadowRoot)))
         {
             if (uint.TryParse(Path.GetFileName(dir), out var id))
                 result.Add(id);
@@ -181,7 +355,9 @@ public sealed class ShadowStore
         if (!PathUtil.SameVolume(source, _config.ShadowRoot))
             return new BuildResult(false, 0, 0, "影子目录与源目录不在同一磁盘卷");
 
-        var temp = Path.Combine(_config.ShadowRoot, $".{id}.building-{Guid.NewGuid():N}");
+        // 临时目录必须与 final 用同一个（长路径）前缀：Directory.Move 要求两端根路径字符串一致，
+        // final 走 PathUtil.Long 后 \?D:... 与 D:... 会被判成"跨卷"而抛异常（v1.1.24）。
+        var temp = Path.Combine(PathUtil.Long(_config.ShadowRoot), $".{id}.building-{Guid.NewGuid():N}");
         var files = 0;
         long bytes = 0;
 
@@ -192,7 +368,12 @@ public sealed class ShadowStore
             // 同目录下的文件共用一个父目录，只在目录变化时 CreateDirectory：
             // 以前每个文件都调一次（实测已存在目录再次创建 0.0553 ms，冷启 18,498 次白花 1 秒）。
             string? lastParent = null;
-            foreach (var file in EnumerateFilesSafe(source, ct))
+            var skipped = 0;
+            foreach (var file in EnumerateFilesSafe(source, ct, (path, ex) =>
+                     {
+                         skipped++;
+                         _log.Warn($"建影子时跳过不可读路径：{id}：{path}：{ex.Message}");
+                     }))
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -219,9 +400,45 @@ public sealed class ShadowStore
 
             ct.ThrowIfCancellationRequested();
 
+            if (skipped > 0)
+            {
+                // 影子是"创作者下架后唯一还能用的副本"，缺文件必须让日志里留痕，
+                // 不能像以前那样悄悄少几个文件然后报告成功。
+                _log.Warn($"影子不完整：{id} 有 {skipped} 个路径不可读已跳过（源目录仍在，下次对账会重试）。");
+            }
+
+            // 替换旧影子时绝不"先删后改名"：删完再崩就没有影子也没有内容了。
+            // 先把旧目录改名成 .old-<guid>（同一卷内 rename 是原子的），再改名新目录，最后才删旧的。
             if (Directory.Exists(final))
-                Directory.Delete(final, true);
-            Directory.Move(temp, final);
+            {
+                var old = Path.Combine(PathUtil.Long(_config.ShadowRoot), $".{id}.old-{Guid.NewGuid():N}");
+                Directory.Move(final, old);
+                try
+                {
+                    Directory.Move(temp, final);
+                }
+                catch
+                {
+                    // 新目录没换上去：把旧影子改回来，保证"至少还有一份"。
+                    try
+                    {
+                        if (!Directory.Exists(final))
+                            Directory.Move(old, final);
+                    }
+                    catch
+                    {
+                        // 回滚也失败时保留 .old- 目录（启动清理不会删它，因为名字不是 .building-）。
+                    }
+
+                    throw;
+                }
+
+                TryDeleteDirectory(old);
+            }
+            else
+            {
+                Directory.Move(temp, final);
+            }
 
             var entry = new ShadowEntry
             {
@@ -283,13 +500,16 @@ public sealed class ShadowStore
         Func<string, DiskSpace?>? probe = null)
     {
         error = null;
+        // 对外的 destPath 用普通路径（会显示在界面与日志里），文件操作用长路径：
+        // Directory.Move 要求两端根路径字符串完全一致，混用 \? 前缀会被判成"跨卷"而失败。
         destPath = Path.Combine(destRoot, id.ToString());
+        var destFull = Path.Combine(PathUtil.Long(destRoot), id.ToString());
         var shadow = ShadowItemPath(id);
 
         if (!Directory.Exists(shadow))
             return BackupOutcome.ShadowMissing;
 
-        if (Directory.Exists(destPath))
+        if (Directory.Exists(destFull))
             return BackupOutcome.DestinationExists;
 
         try
@@ -306,14 +526,14 @@ public sealed class ShadowStore
         {
             try
             {
-                Directory.Move(shadow, destPath);
+                Directory.Move(shadow, destFull);
                 RemoveIndex(id);
                 _log.Info($"影子已移动到备份：{id} -> {destPath}");
                 return BackupOutcome.Moved;
             }
             catch (Exception ex)
             {
-                if (Directory.Exists(destPath))
+                if (Directory.Exists(destFull))
                     return BackupOutcome.DestinationExists;
 
                 _log.Warn($"直接移动备份失败，改为复制：{id}：{ex.Message}");
@@ -333,7 +553,7 @@ public sealed class ShadowStore
             return BackupOutcome.NotEnoughSpace;
         }
 
-        var temp = Path.Combine(destRoot, $".{id}.copying-{Guid.NewGuid():N}");
+        var temp = Path.Combine(PathUtil.Long(destRoot), $".{id}.copying-{Guid.NewGuid():N}");
         try
         {
             CopyDirectory(shadow, temp);
@@ -343,13 +563,13 @@ public sealed class ShadowStore
             if (sourceMeasure.Files != tempMeasure.Files || sourceMeasure.Bytes != tempMeasure.Bytes)
                 throw new IOException($"复制校验失败：源 {sourceMeasure.Files} 文件/{sourceMeasure.Bytes} 字节，目标 {tempMeasure.Files} 文件/{tempMeasure.Bytes} 字节");
 
-            if (Directory.Exists(destPath))
+            if (Directory.Exists(destFull))
             {
                 TryDeleteDirectory(temp);
                 return BackupOutcome.DestinationExists;
             }
 
-            Directory.Move(temp, destPath);
+            Directory.Move(temp, destFull);
             TryDeleteDirectory(shadow);
             RemoveIndex(id);
             _log.Info($"影子已复制到备份：{id} -> {destPath}");
@@ -374,7 +594,9 @@ public sealed class ShadowStore
         {
             var sourceMeasure = MeasureDirectory(shadow);
             var destMeasure = MeasureDirectory(destPath);
-            return destMeasure.Files >= sourceMeasure.Files && destMeasure.Bytes >= sourceMeasure.Bytes;
+            // 必须相等而不是 >=：备份目录里"多出文件"说明这不是我们那份完整的备份
+            // （可能是别的同名目录、或上次复制被中途打断），此时删影子等于丢掉唯一干净的副本。
+            return destMeasure.Files == sourceMeasure.Files && destMeasure.Bytes == sourceMeasure.Bytes;
         }
         catch
         {
@@ -498,7 +720,10 @@ public sealed class ShadowStore
     /// 以前用 File.GetAttributes(entry) 判类型、再 new FileInfo(file).Length 量长度，
     /// 每个文件打两次 stat（实测 0.0495 ms 一次，影子体检 18,498 个文件就是多花一倍）。
     /// </summary>
-    private static IEnumerable<FileInfo> EnumerateFilesSafe(string root, CancellationToken ct)
+    private static IEnumerable<FileInfo> EnumerateFilesSafe(
+        string root,
+        CancellationToken ct,
+        Action<string, Exception>? onSkip = null)
     {
         var stack = new Stack<string>();
         stack.Push(root);
@@ -508,13 +733,18 @@ public sealed class ShadowStore
             ct.ThrowIfCancellationRequested();
             var dir = stack.Pop();
 
-            IEnumerable<string> entries;
+            List<string> entries;
             try
             {
-                entries = Directory.EnumerateFileSystemEntries(dir);
+                // 必须先物化：Directory.EnumerateFileSystemEntries 是延迟枚举，
+                // 把异常推迟到 foreach 里抛时，外层的 try 已经出了作用域。
+                entries = Directory.EnumerateFileSystemEntries(dir).ToList();
             }
-            catch
+            catch (Exception ex)
             {
+                // 以前这里静默 continue，整棵子目录的文件既不进影子也不进备份，
+                // 而调用方以为"建完了"。现在把跳过原因交给调用方记录。
+                onSkip?.Invoke(dir, ex);
                 continue;
             }
 
@@ -526,8 +756,9 @@ public sealed class ShadowStore
                 {
                     attributes = info.Attributes;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    onSkip?.Invoke(entry, ex);
                     continue;
                 }
 

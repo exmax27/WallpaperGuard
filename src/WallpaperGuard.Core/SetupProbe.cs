@@ -24,7 +24,13 @@ public enum SetupIssue
     InsideWorkshop,
 
     /// <summary>备份目录与影子目录相同。</summary>
-    SameAsShadow
+    SameAsShadow,
+
+    /// <summary>路径是磁盘根目录（如 D:\）：本程序会往里搬/删目录，指到这里有误删用户文件的风险。</summary>
+    DriveRoot,
+
+    /// <summary>目录已存在、里面有别的东西，又没有本程序的归属标记：极可能是路径填错了。</summary>
+    ForeignDirectory
 }
 
 /// <summary>一次路径检查的结果：三处问题码 + 只读探测到的事实。</summary>
@@ -148,6 +154,16 @@ public static class SetupProbe
         var backup = Normalize(backupRoot);
         var contentRoot = steam.Length == 0 ? string.Empty : ContentRoot(steam, appId);
 
+        // 只在目录**已存在且非空**时才判"别人的目录"：不存在的目录会被本程序新建成自己的影子根。
+        // 「像老版本影子根」（有 index.json 或有 uint 命名的子目录）与引擎的认领判据共用同一处逻辑：
+        // v1.1.23 及之前不写归属标记，老用户升级时若在这里判陌生，会弹一次没有根据的「路径修复」，
+        // 而引擎其实照样认领——向导必须说和引擎一样的话。
+        Func<string, bool> isForeign = path =>
+            Directory.Exists(path) &&
+            !HasOwnershipMarker(path) &&
+            !IsEmptyDirectory(path) &&
+            !ShadowStore.LooksLikeLegacyShadowRoot(path);
+
         var itemCount = 0;
         var hasManifest = false;
         var hasWorkshopLog = false;
@@ -175,14 +191,20 @@ public static class SetupProbe
         var shadowIssue = SetupIssue.None;
         if (shadow.Length == 0)
             shadowIssue = SetupIssue.Empty;
+        else if (IsDriveRoot(shadow))
+            shadowIssue = SetupIssue.DriveRoot;
         else if (contentRoot.Length > 0 && IsInside(shadow, contentRoot))
             shadowIssue = SetupIssue.InsideWorkshop;
         else if (steam.Length > 0 && !PathUtil.SameVolume(shadow, steam))
             shadowIssue = SetupIssue.CrossVolume;
+        else if (isForeign(shadow))
+            shadowIssue = SetupIssue.ForeignDirectory;
 
         var backupIssue = SetupIssue.None;
         if (backup.Length == 0)
             backupIssue = SetupIssue.Empty;
+        else if (IsDriveRoot(backup))
+            backupIssue = SetupIssue.DriveRoot;
         else if (shadow.Length > 0 && string.Equals(backup, shadow, StringComparison.OrdinalIgnoreCase))
             backupIssue = SetupIssue.SameAsShadow;
         else if (contentRoot.Length > 0 && IsInside(backup, contentRoot))
@@ -198,6 +220,50 @@ public static class SetupProbe
             steamIssue,
             shadowIssue,
             backupIssue);
+    }
+
+    /// <summary>路径是否就是某个磁盘的根（"D:\"、UNC 共享根）。</summary>
+    private static bool IsDriveRoot(string path)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(path);
+            return root != null && string.Equals(
+                Path.TrimEndingDirectorySeparator(path),
+                Path.TrimEndingDirectorySeparator(root),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>目录里是否有本程序的归属标记文件。</summary>
+    private static bool HasOwnershipMarker(string path)
+    {
+        try
+        {
+            return File.Exists(ShadowStore.ShadowMarkerPath(path));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>目录是否为空（一个条目都没有）。读不了按"非空"处理，即更保守。</summary>
+    private static bool IsEmptyDirectory(string path)
+    {
+        try
+        {
+            using var e = Directory.EnumerateFileSystemEntries(PathUtil.Long(path)).GetEnumerator();
+            return !e.MoveNext();
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string ContentRoot(string steam, uint appId) =>

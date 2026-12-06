@@ -63,6 +63,18 @@ internal static class Program
 
             // 界面线程未处理异常：先落日志（默认弹窗不带堆栈，事后无法定位），再照旧弹给用户。
             Application.ThreadException += (_, e) => logger.Error("界面线程未处理异常", e.Exception);
+            // 后台线程 / 未观察的任务异常默认既不弹窗也不落日志：进程要么静默死掉、要么带着
+            // “故障但看着正常”的状态继续跑。两处都补上日志（v1.1.24）。
+            // UnhandledException 无法阻止进程终止，只保证退出前留下堆栈。
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                logger.Error("进程级未处理异常" + (e.IsTerminating ? "（进程即将终止）" : string.Empty),
+                    e.ExceptionObject as Exception);
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                logger.Error("未观察的任务异常", e.Exception);
+                // 标记为已观察：否则终结器线程会按旧策略直接终止进程（.NET 8 默认不终止，但仍会触发本事件）。
+                e.SetObserved();
+            };
             logger.Info(
                 $"界面缩放：DPI {UiScale.Dpi}（覆盖 {(options.DpiOverride > 0 ? options.DpiOverride.ToString() : "无")}），" +
                 $"系数 {plan.Scale:0.###}，客户区 {plan.Width}x{plan.Height}");

@@ -1,4 +1,6 @@
-# WallpaperGuard 交接说明（v1.1.18）
+# WallpaperGuard 交接说明（v1.1.18 全量快照 + v1.1.24 交接补记）
+
+> **最新状态以 `PROGRESS.md` 为准**：当前代码是 **v1.1.24**（审计修复 20 项），已过门禁（构建 0 警告 0 错误、`SelfTest --phase all` **642 项** / 0 失败 / 退出码 0），**已 publish、已出两种安装包、改动已提交 git；仅剩 96/144 截图与部署未做**——这两件列在第 7 节开头的「v1.1.24 交接补记」里。本文件正文其余部分是 v1.1.18 时点的快照（部署历史、结构行号等），数字以 `PROGRESS.md` 为准。
 
 日期：2026-12-05 18:13（**v1.1.18 已构建、自检 468 项 / 0 失败、publish 为 1.1.18.0，18:13 已部署到安装位**。v1.1.18 是 `PERF.md` 阶段二的高危优化 4 条：空转不写 state.json、日志无变化不开句柄、`UpdateStatus` 不再枚举影子根、影子体检移到对账之后后台跑——功能语义零变化，实测空转 CPU 归零、启动对账关键路径 1852.53 ms → 45.27 ms。**上一版 v1.1.17 已构建、自检 468 项 / 0 失败、publish 为 1.1.17.0，12:20 已部署到安装位**。v1.1.17 是 `AUDIT.md` 阶段二的 5 条 Medium 修复：配置不再被误判损坏、命令行写错直接退出、工坊日志单次读取加 8 MB 上限、explorer 与自启动命令行不再裸拼路径；#5/#7 两条 Low 登记为技术债。v1.1.16 的「影子缺失气泡」、v1.1.15 的自愈/便携/多库、v1.1.14 的黑底与托盘见第 1 节与 `VERIFICATION.md` 第 21-24 节）
 工作区：`D:\Work place\DSH\wallpaper`（分支 `master`，v1.1.18 的 publish/部署记录尚未提交）
@@ -141,6 +143,60 @@
 - **git 已启用**（2026-12-02 起，git 2.56.1）：仓库根即项目根、分支 `master`，仓库级占位身份 `WallpaperGuard Dev <dev@localhost>`。
 
 ## 7. 未完成与边界
+
+> **v1.1.24 交接补记（2026-12-06 18:00 更新）**——本文件第 7 节分两块：**(A) 发布链 5 件**（1、2、5 已完成，剩 3、4）；**(B) 代码侧 3 条 P1/P2**（已收 2 条、1 条判定不修）。代码门禁全绿：构建 0 警告 0 错误、`SelfTest --phase all` **642 项** / 0 失败 / 退出码 0（`.test-temp/all6.out`）。
+>
+> 1. ~~**publish 到 `dist`**~~ **已完成（2026-12-06 17:54）**：`dist\WallpaperGuard.exe` = **1.1.24.0**（533,504 B、图标 32x32、ProductVersion `1.1.24+823c4968…`）；新 dll/core SHA16 = `0865C83960C0E42F` / `E3862239763783A8`（已回填 `PROGRESS.md` 第 2 节）。
+> 2. ~~**重出两种安装包**~~ **已完成（2026-12-06 17:56）**：`installer\WallpaperGuard-Setup-1.1.24.exe` **4,265,984 B** / `-selfcontained.exe` **72,345,088 B**，FileVersion 均 1.1.24.0、图标 32x32。脚本默认版本号与 `tools/Setup/Installer.cs:490` 的兜底字符串都由 1.1.23 改成 1.1.24（`build-installer.ps1` 的 BOM 已用 Node 补回）。实证：自包含包静默解到 `.test-temp\sc1124\app`（245 文件 / 217.2 MB）冒烟退出码 0，`COREHOST_TRACE` = `Executing as a self-contained app` ×1、framework-dependent 0、`dotnet\shared` 0；框架依赖包解出 7 文件，dll/Core/exe 哈希与 dist 逐位相同。
+> 3. **96 / 144 两档 UI 截图**：v1.1.24 的 UI 改动只有 `DashboardForm` 的三处模态单飞标记（`_wizardOpen` / `_helpOpen` / `_cleanupOpen`，不改布局与像素），所以本轮没跑截图（v1.1.23 的基线在 `VERIFICATION.md` 第 27.7 节：主界面 918x727 / 1277x998、说明窗口 898x667 / 1249x914）。发布前按 `AGENTS.md` 第 9 节第 4 条复跑一次，脚本 `.test-temp/v1123-run-shots.ps1`（改版本号即可复用）；**先停真实实例**会占用 `Global\WallpaperGuard.SingleInstance`，停实例需要单独在聊天里拿授权。
+> 4. **部署到 `D:\WallpaperGuard\app`**：**必须等用户在聊天里说「部署」**（AGENTS.md 第 8 节，`ask_user_question` 的选项不算授权）。流程：停当前实例（2026-12-06 12:10 重启后 PID 17532，部署时以 `Get-Process` 实测为准）→ 整份备份旧目录为 `app.bak-v1123`（7 文件）→ `dist\` 整目录覆盖（不要只换 exe）→ `--minimized` 重启 → 核对 `FileVersion=1.1.24.0`、dll/core SHA16 与 dist 逐位一致、日志 WARN/ERROR 0。现成脚本 `.test-temp/deploy-v1123.ps1`，改 `$bak` / 日志名 / 版本预检三处。
+> 5. ~~**提交 git**~~ **已完成**：提交信息 `fix(v1.1.24): 审计修复 20 项（扫描不完整不回收孤儿影子 / 归属标记 / 鲁棒性收口）`，提交号见 `git log`。
+>
+> ---
+>
+> ## **未完成代码项（P1/P2：3 条里收掉 2 条，剩 1 条判定不修）**
+>
+> 现状（2026-12-06 收尾）：P0 三条全部完成；原列的 P1/P2 三条中，第 1、3 条**已修完**（见下），第 2 条**判定不修**并保留说明。门禁需复跑：改动后自检项数从 639 → 642（`RunP17` 新增 3 条向导断言），构建与自检结果以 `PROGRESS.md` 第 1 节为准。
+>
+> ### 1) 备份根标记从未被写入 → **已删除（选「删读者」）**
+>
+> - **现象**：`ShadowStore.BackupMarkerName`（`ShadowStore.cs:62`）与 `BackupMarkerPath`（`:95`）只被 `SetupProbe.HasOwnershipMarker`（`SetupProbe.cs:244`）**读取**，全代码库没有调用 `ShadowStore.WriteMarkerFile(ShadowStore.BackupMarkerPath(root), …)` 的地方，所以向导对**备份根**的标记检查永远不会命中。
+> - **后果**：`SetupProbe.Inspect` 里备份根只判 `Empty` / `DriveRoot` / `SameAsShadow` / `InsideWorkshop` 四项，**没有** `ForeignDirectory` 分支（只有影子根有）；`ShadowStore.cs:61` 的注释也写明备份根标记「只做提示，不用于删除判定」——默认备份根是 Steam 的 myprojects 目录，本来就非空。当前行为自洽，只是留了个没用上的常量。
+> - **两条出路（选一条）**：
+>   - (a) **(已采纳) 去掉读者**：删掉 `SetupProbe.HasOwnershipMarker` 里的 `BackupMarkerPath` 分支，`BackupMarkerName` / `BackupMarkerPath` 一并删除，同步改注释。改动最小，不留悬空概念。
+>   - (b) **补写者**：在 `ShadowStore.Backup` 首次成功创建 `destRoot` 之后调一次 `WriteMarkerFile(BackupMarkerPath(backupRoot), …)`，并把备份根也加 `ForeignDirectory` 判定——**但这会让老用户的备份根（天然非空、无标记）一升级就报「目录里已有其他内容」**，必须同时给备份根加「含数字子目录即认领」的例外，否则是回归。
+> - **落点（2026-12-06）**：`src/WallpaperGuard.Core/ShadowStore.cs` 删掉两个常量（原 :61-62、:95），`src/WallpaperGuard.Core/SetupProbe.cs:239-250` 的 `HasOwnershipMarker` 只剩 `File.Exists(ShadowStore.ShadowMarkerPath(path))`。选 (a) 的理由：备份根默认指 Steam 的 `myprojects`（本来就非空）、根级标记既不参与删除也不参与回收，补写者要用两处 `ForeignDirectory` 特例换一个没人读的常量。
+>
+> ### 2) `BackupInventory.Scan` / `BackupCleaner.List` 没有逐目录标记校验
+>
+> - **现象**：两者都只做 `uint.TryParse(Path.GetFileName(dir))` 就认（`BackupInventory.cs:44-61`、`BackupCleaner.cs:189-200`）。原计划是「只认带标记的子目录」。
+> - **为什么当时没做**：真正的数据丢失风险（误搬影子）已被 P0-2 的根级 `RootOwned` 门控堵住；逐目录标记要给每个备份目录写一个标记文件，会给真实备份目录多出几百个 `.wallpaperguard-backup` 文件，进回收站时也会带上。
+> - **结论**：**低优先级，建议维持现状**，只在 `PROGRESS.md` 保留说明即可。
+>
+> ### 3) 升级路径上旧影子根会被向导误判成 `ForeignDirectory` → **已修**
+>
+> - **复现**：老用户从 v1.1.23 升到 v1.1.24 时，`Program.Main` 先跑 `RunRepairIfNeeded`（在 `new GuardEngine` **之前**），它调 `SetupProbe.Inspect`。此时旧影子目录里已有 `index.json` 与数字子目录，但**还没有标记文件**（标记由 `ShadowStore` 构造函数写，此刻尚未执行）。
+> - **两条判据不一致**：
+>   - `SetupProbe.Inspect` 的 `isForeign`（`SetupProbe.cs:158-161`）= `Directory.Exists && !HasOwnershipMarker && !IsEmptyDirectory` → **非空且无标记就算陌生**；
+>   - `ShadowStore.LooksLikeShadowRoot`（`ShadowStore.cs:140-173`）= 有 `index.json`/`.bak`、或有 uint 命名子目录 → **认作老影子根并补写标记**。
+> - **后果**：`NeedsRepair` 为真 → 一升级就弹「路径修复」窗口并写 `logger.Warn`。用户点保存能过（引擎侧会认领），但这是**假警报**。
+> - **修法（推荐）**：抽出一个静态判据 `internal static bool LooksLikeLegacyShadowRoot(string path)`（把 `ShadowStore.LooksLikeShadowRoot` 里「有 index.json/.bak 或有 uint 子目录」的逻辑做成静态重载），让 `SetupProbe.isForeign` 与 `ShadowStore.EnsureOwnership` **共用同一处判据**；影子根判陌生时排除掉「像老影子根」的情形。
+> - **回归断言**：造一个「有 `index.json` + 数字子目录、无标记」的目录，断言 `SetupProbe.Inspect(...).ShadowIssue == SetupIssue.None`，加进 `RunP17`（预期 639 → 640+）。
+> - **别踩**：`SetupProbe` 是 Core 的纯函数类，不能依赖 `ShadowStore` 实例；只能依赖它的静态成员（现状已用 `ShadowMarkerPath`）。
+> - **落点（2026-12-06）**：`ShadowStore.LooksLikeLegacyShadowRoot(string path)`（`ShadowStore.cs:137`，`internal static`，判据 = 有 `index.json`/`.bak` 或有 uint 命名子目录，读不了返回 false）；实例侧 `LooksLikeShadowRoot`（`:164`）先问它、再退回「一个条目都没有才算自己的空目录」；`SetupProbe.isForeign`（`SetupProbe.cs:158-166`）追加 `!ShadowStore.LooksLikeLegacyShadowRoot(path)`。`RunP17` 加了 3 条断言（老影子根 → `None`、只有 `index.json` → `None`、只有普通名字子目录 → 仍 `ForeignDirectory`），自检 639 → 642。
+>
+> ### 复核后确认「无需改动」的三项（别再当缺口）
+>
+> - `HelpForm` Dispose 顺序：`HelpForm.cs:439-452` 现在先 Dispose 六个 `Font` 再 `base.Dispose(disposing)`，**已是正确顺序**。
+> - `UiControls` 分隔线宽度：`PathRow.OnPaint`（`UiControls.cs:675-679`）终点是 `ClientSize.Width - trailing - gap`，已让开按钮与 16px 空隙，**已正确实现**。
+> - `DpiLayout` 下限：`DpiLayout.cs:67-68` 在 `scale < MinScale` 时抬回 `0.75f`，`RunP9` 已断言——**刻意下限**，已在 `PROGRESS.md` 第 7 节登记为「不修」。
+>
+> ### 本轮最后补的两处 P1（已做完，仅备案）
+>
+> - `ProbeLog` 原来 catch 返回 `(0, 0)`，会把「读不到」误当「日志被清空」→ `ResetHistory()` + 偏移归零 → 重读整个日志、把老事件当新事件再处理。现在返回 `(0, 0, false)`，`PollOnceAsync` 与 `EnsurePrimed` 按 `probeOk` 决定是否判「日志变短/换了」，探测失败时不拿 0 覆盖已知创建时刻。
+> - 轮询 `Task.Delay` 前夹 `Math.Max(1, _config.PollSeconds)`，并给 `Task.Delay` 加一层 catch：配置被改成非法值也只会慢一轮，不会终结整个 `while` 循环。
+>
+> 另外三项**判定不修**，已登记在 `PROGRESS.md` 第 7 节「v1.1.24 审计修复 · 未修项」，不要再当新问题挖：①工坊日志 UTF-8 无编码兜底（Steam 固定写 UTF-8，GBK 回退需全局 `RegisterProvider`，风险大于收益）；②托盘 `TaskbarCreated` 重建（WinForms 的 `NotifyIcon` 自身已注册并处理，`System.Windows.Forms.dll` 8.0.11 里可见 `NotifyIconNativeWindow` / `WmTaskbarCreated` 分支；**唯一未做的是真机 explorer 重启实测**）；③极小屏 `DpiLayout.MinScale` 抬回 0.75（字号再小不可读，`RunP9` 已断言夹取）。
 
 - **回收站不能保证"一定进得去"**（v1.1.13）：程序只能"删除前确认回收站可查 + 删除后确认条目增加"，两者任一不成立就报错收手。真正的端到端只在用户自机验过一次（第 5 节），**首次真实清理仍建议看一眼结果文案**。
 - **清理只认备份根下的纯数字直接子目录**（v1.1.12）：备份根里非数字目录（真实库里有一个 `plana blue archive  x-ray`）不会出现在清理列表里，程序也不碰它。

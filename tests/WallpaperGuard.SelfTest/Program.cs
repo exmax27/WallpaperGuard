@@ -61,6 +61,9 @@ internal static class Program
         if (phase is "all" or "p16")
             RunP16();
 
+        if (phase is "all" or "p17")
+            RunP17();
+
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
     }
@@ -345,7 +348,7 @@ internal static class Program
             var source = Path.Combine(sourceRoot, "123");
             CreateShadowSource(source);
             var build = store.Build(123, source, "111", CancellationToken.None);
-            Check(build.Success, "建立影子成功");
+            Check(build.Success, "建立影子成功：" + build.Error);
             Equal(3, build.FileCount, "影子文件数");
             Equal(8L, build.TotalBytes, "影子字节数");
             Check(store.HasShadow(123), "影子目录存在");
@@ -1754,6 +1757,10 @@ private static void RunP9()
         Equal("\"\"", PathUtil.QuotedArgument("  "), "空白路径不至于拼出裸参数");
         var injected = PathUtil.QuotedArgument("C:\\a\" --evil");
         Equal(2, injected.Count(c => c == '"'), "注入串里的引号不残留（整串始终只有一对引号）");
+
+        // v1.1.24：盘符根不能在 TrimEnd 里丢掉分隔符——"C:" 在命令行里指"该盘当前目录"。
+        Equal("\"C:\\\"", PathUtil.QuotedArgument("C:\\"), "盘符根保留结尾反斜杠");
+        Equal("\"C:\\a\"", PathUtil.QuotedArgument("C:\\a\\"), "普通目录仍去掉结尾反斜杠");
     }
 
     /// <summary>
@@ -2128,6 +2135,291 @@ private static void RunP9()
         finally
         {
             Cleanup(libRoot);
+        }
+    }
+
+    /// <summary>
+    /// v1.1.24 审计修复的断言：归属标记、临时目录清理、严格完整性、日志清理归属、
+    /// 配置钳位、向导拒绝危险路径、扫描完整性，以及「扫描不完整就不回收孤儿影子」的整轮门控。
+    /// </summary>
+    private static void RunP17()
+    {
+        Section("P17 审计修复（v1.1.24）");
+
+        var root = NewTemp();
+        try
+        {
+            var log = new Logger(Path.Combine(root, "logs"));
+
+            // ---- 影子根归属标记：能证明「这个目录是本程序的」，才敢往里搬/删 ----
+            var freshConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "steam"),
+                ShadowRoot = Path.Combine(root, "shadow-fresh"),
+                BackupRoot = Path.Combine(root, "backup")
+            };
+            Directory.CreateDirectory(freshConfig.SteamPath);
+            var freshStore = new ShadowStore(freshConfig, log);
+            Check(freshStore.RootOwned, "新建的影子根被认领");
+            Check(File.Exists(ShadowStore.ShadowMarkerPath(freshConfig.ShadowRoot)), "新建的影子根写了归属标记");
+
+            var emptyConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "steam"),
+                ShadowRoot = Path.Combine(root, "shadow-empty"),
+                BackupRoot = Path.Combine(root, "backup")
+            };
+            Directory.CreateDirectory(emptyConfig.ShadowRoot);
+            var emptyStore = new ShadowStore(emptyConfig, log);
+            Check(emptyStore.RootOwned, "用户手工建的空目录被认领（向导放行过就必须一致）");
+            Check(File.Exists(ShadowStore.ShadowMarkerPath(emptyConfig.ShadowRoot)), "认领空目录后补写标记");
+
+            var foreignConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "steam"),
+                ShadowRoot = Path.Combine(root, "shadow-foreign"),
+                BackupRoot = Path.Combine(root, "backup")
+            };
+            Directory.CreateDirectory(foreignConfig.ShadowRoot);
+            File.WriteAllText(Path.Combine(foreignConfig.ShadowRoot, "我的笔记.txt"), "keep");
+            var foreignStore = new ShadowStore(foreignConfig, log);
+            Check(!foreignStore.RootOwned, "已有其他内容的目录不被认领");
+            Check(!File.Exists(ShadowStore.ShadowMarkerPath(foreignConfig.ShadowRoot)), "不属于本程序时分毫不动（不写标记）");
+            Equal(0, foreignStore.ShadowIds().Count, "陌生目录里的内容不会被当成影子");
+            Check(File.Exists(Path.Combine(foreignConfig.ShadowRoot, "我的笔记.txt")), "陌生目录里的用户文件保持原样");
+
+            // 老版本影子根（v1.1.23 及之前不写标记）必须继续认领，否则升级等于放弃保护。
+            var legacyConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "steam"),
+                ShadowRoot = Path.Combine(root, "shadow-legacy"),
+                BackupRoot = Path.Combine(root, "backup")
+            };
+            Directory.CreateDirectory(Path.Combine(legacyConfig.ShadowRoot, "12345"));
+            var legacyStore = new ShadowStore(legacyConfig, log);
+            Check(legacyStore.RootOwned, "老版本影子根（有数字子目录、无标记）自动认领");
+            Check(File.Exists(ShadowStore.ShadowMarkerPath(legacyConfig.ShadowRoot)), "认领老影子根后补写标记");
+            Equal(1, legacyStore.ShadowIds().Count, "老影子根里的影子仍然可见");
+
+            // ---- 崩溃残留的临时目录要在启动对账时清掉 ----
+            var staleBuilding = Path.Combine(freshConfig.ShadowRoot, ".999.building-0123456789abcdef");
+            Directory.CreateDirectory(staleBuilding);
+            File.WriteAllText(Path.Combine(staleBuilding, "half.txt"), "x");
+            var staleCopying = Path.Combine(freshConfig.BackupRoot, ".888.copying-0123456789abcdef");
+            Directory.CreateDirectory(staleCopying);
+            var realShadow = Path.Combine(freshConfig.ShadowRoot, "123");
+            Directory.CreateDirectory(realShadow);
+            freshStore.CleanupStaleTemporaries();
+            freshStore.CleanupStaleTemporaries(freshConfig.BackupRoot, ".copying-", CancellationToken.None);
+            Check(!Directory.Exists(staleBuilding), "建影子途中崩溃留下的 .building-* 被清理");
+            Check(!Directory.Exists(staleCopying), "复制备份途中崩溃留下的 .copying-* 被清理");
+            Check(Directory.Exists(realShadow), "正常影子目录不会被当成临时目录删掉");
+
+            // ---- 备份完整性必须「相等」，不能是「不少于」----
+            var cmpConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "cmp-steam"),
+                ShadowRoot = Path.Combine(root, "cmp-shadow"),
+                BackupRoot = Path.Combine(root, "cmp-backup")
+            };
+            Directory.CreateDirectory(cmpConfig.SteamPath);
+            var cmpStore = new ShadowStore(cmpConfig, log);
+            var cmpSource = Path.Combine(root, "cmp-src", "5");
+            CreateShadowSource(cmpSource);
+            Check(cmpStore.Build(5, cmpSource, "1", CancellationToken.None).Success, "完整性对比用的影子建立");
+            var destSame = Path.Combine(cmpConfig.BackupRoot, "5");
+            Directory.CreateDirectory(Path.Combine(destSame, "中文 目录"));
+            File.WriteAllText(Path.Combine(destSame, "中文 目录", "壁纸.txt"), "hello");
+            Directory.CreateDirectory(Path.Combine(destSame, "sub"));
+            File.WriteAllBytes(Path.Combine(destSame, "sub", "data.bin"), new byte[] { 1, 2, 3 });
+            File.WriteAllBytes(Path.Combine(destSame, "empty.txt"), Array.Empty<byte>());
+            Check(cmpStore.IsDestinationComplete(5, destSame), "文件数与字节数完全一致时判为完整");
+            File.WriteAllText(Path.Combine(destSame, "extra.txt"), "x");
+            Check(!cmpStore.IsDestinationComplete(5, destSame), "目标多出一个文件就不算完整（旧实现的 >= 会误判）");
+
+            // ---- 日志清理只动自己命名域里的文件 ----
+            var sharedLogs = Path.Combine(root, "shared-logs");
+            Directory.CreateDirectory(sharedLogs);
+            var ownLog = Path.Combine(sharedLogs, "guard-20200101.log");
+            var foreignLog = Path.Combine(sharedLogs, "guard-backup-old.log");
+            var otherLog = Path.Combine(sharedLogs, "other-20200101.log");
+            File.WriteAllText(ownLog, "old");
+            File.WriteAllText(foreignLog, "old");
+            File.WriteAllText(otherLog, "old");
+            var old = DateTime.Now.AddDays(-40);
+            File.SetLastWriteTime(ownLog, old);
+            File.SetLastWriteTime(foreignLog, old);
+            File.SetLastWriteTime(otherLog, old);
+            using (var sharedLogger = new Logger(sharedLogs))
+            {
+                Check(!File.Exists(ownLog), "30 天前、符合自己命名格式的日志被清理");
+                Check(File.Exists(foreignLog), "同前缀但不是 guard-yyyyMMdd 的文件不删");
+                Check(File.Exists(otherLog), "别的程序的日志不删");
+            }
+
+            // ---- 加载链必须把运行期参数抬到安全下限（否则 Task.Delay 抛异常、保护静默停摆）----
+            var cfgPath = Path.Combine(root, "cfg", "config.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(cfgPath)!);
+            var cfgSteam = Path.Combine(root, "cfg-steam");
+            var cfgShadow = Path.Combine(root, "cfg-shadow");
+            var cfgBackup = Path.Combine(root, "cfg-backup");
+            Directory.CreateDirectory(cfgSteam);
+            var cfgJson = "{" +
+                "\"SteamPath\": \"" + cfgSteam.Replace("\\", "\\\\") + "\", " +
+                "\"ShadowRoot\": \"" + cfgShadow.Replace("\\", "\\\\") + "\", " +
+                "\"BackupRoot\": \"" + cfgBackup.Replace("\\", "\\\\") + "\", " +
+                "\"PollSeconds\": 0, \"UpdateRefreshDelaySeconds\": -5, \"AutoReconcileSeconds\": 2}";
+            File.WriteAllText(cfgPath, cfgJson);
+            var loaded = AppConfig.LoadOrCreateAt(cfgPath, log);
+            Equal(1, loaded.PollSeconds, "轮询间隔 0 被抬到 1");
+            Equal(1, loaded.UpdateRefreshDelaySeconds, "刷新延迟负数被抬到 1");
+            Equal(AutoReconcilePolicy.MinimumSeconds, loaded.AutoReconcileSeconds, "自动对账间隔夹到下限");
+            var clamped = new AppConfig { PollSeconds = 0, UpdateRefreshDelaySeconds = 0, AutoReconcileSeconds = 0 };
+            clamped.ApplyRuntimeLimits();
+            Equal(1, clamped.PollSeconds, "ApplyRuntimeLimits：轮询间隔下限");
+            Equal(1, clamped.UpdateRefreshDelaySeconds, "ApplyRuntimeLimits：刷新延迟下限");
+            Equal(0, clamped.AutoReconcileSeconds, "ApplyRuntimeLimits：0 表示关闭自动对账，不被夹成 5");
+
+            // ---- 向导必须拒绝「磁盘根」与「已有别人内容又没有标记」的目录 ----
+            var probeSteam = Path.Combine(root, "probe-steam");
+            Directory.CreateDirectory(Path.Combine(probeSteam, "steamapps", "workshop", "content", "431960"));
+            var probeShadow = Path.Combine(root, "probe-shadow");
+            var probeBackup = Path.Combine(root, "probe-backup");
+            var driveRoot = Path.GetPathRoot(Path.GetFullPath(root))!;
+            Equal(SetupIssue.DriveRoot, SetupProbe.Inspect(probeSteam, driveRoot, probeBackup).ShadowIssue,
+                "影子目录指到磁盘根被拒绝");
+            Equal(SetupIssue.DriveRoot, SetupProbe.Inspect(probeSteam, probeShadow, driveRoot).BackupIssue,
+                "备份目录指到磁盘根被拒绝");
+
+            var foreignShadow = Path.Combine(root, "probe-foreign");
+            Directory.CreateDirectory(foreignShadow);
+            File.WriteAllText(Path.Combine(foreignShadow, "我的文档.txt"), "x");
+            Equal(SetupIssue.ForeignDirectory, SetupProbe.Inspect(probeSteam, foreignShadow, probeBackup).ShadowIssue,
+                "已有其他内容又没有标记的目录被判为可能填错");
+
+            var emptyProbeShadow = Path.Combine(root, "probe-empty");
+            Directory.CreateDirectory(emptyProbeShadow);
+            Equal(SetupIssue.None, SetupProbe.Inspect(probeSteam, emptyProbeShadow, probeBackup).ShadowIssue,
+                "空目录仍然可以直接用（本程序会认领）");
+
+            var markedShadow = Path.Combine(root, "probe-marked");
+            Directory.CreateDirectory(markedShadow);
+            File.WriteAllText(Path.Combine(markedShadow, "12345.tmp"), "x");
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(markedShadow), "test");
+            Equal(SetupIssue.None, SetupProbe.Inspect(probeSteam, markedShadow, probeBackup).ShadowIssue,
+                "有归属标记的目录不再被判为填错（也绝不覆盖已有标记）");
+
+            // v1.1.24 补：老版本影子根（无标记）必须与引擎的认领判据说同样的话，
+            // 否则老用户一升级就弹一次没有根据的「路径修复」。
+            var legacyShadow = Path.Combine(root, "probe-legacy-shadow");
+            Directory.CreateDirectory(Path.Combine(legacyShadow, "12345"));
+            Equal(SetupIssue.None, SetupProbe.Inspect(probeSteam, legacyShadow, probeBackup).ShadowIssue,
+                "有数字子目录、无标记的老影子根不被判为陌生（升级不弹假警报）");
+
+            var legacyIndexShadow = Path.Combine(root, "probe-legacy-index");
+            Directory.CreateDirectory(legacyIndexShadow);
+            File.WriteAllText(Path.Combine(legacyIndexShadow, "index.json"), "{}");
+            Equal(SetupIssue.None, SetupProbe.Inspect(probeSteam, legacyIndexShadow, probeBackup).ShadowIssue,
+                "只留了 index.json 的老影子根也不被判为陌生");
+
+            var otherDirsShadow = Path.Combine(root, "probe-other-dirs");
+            Directory.CreateDirectory(Path.Combine(otherDirsShadow, "我的照片"));
+            Equal(SetupIssue.ForeignDirectory, SetupProbe.Inspect(probeSteam, otherDirsShadow, probeBackup).ShadowIssue,
+                "只有普通名字子目录的目录仍判陌生（不是影子根也不许往里搬）");
+
+            Equal("不能直接用磁盘根目录，请另建一个子目录", DashboardText.SetupIssueText(SetupIssue.DriveRoot),
+                "问题码 DriveRoot 文案");
+            Equal("目录里已有其他内容且没有本程序的标记，可能填错了路径", DashboardText.SetupIssueText(SetupIssue.ForeignDirectory),
+                "问题码 ForeignDirectory 文案");
+
+            // ---- 扫描完整性：读不到的库必须如实报告，而不是静默跳过 ----
+            var scanRoot = Path.Combine(root, "scan");
+            var scanLib1 = Path.Combine(scanRoot, "lib1");
+            var scanLib2 = Path.Combine(scanRoot, "lib2");
+            Directory.CreateDirectory(scanLib1);
+            Directory.CreateDirectory(scanLib2);
+            WriteLibraries(scanLib1, scanLib1, scanLib2);
+            CreateContent(scanLib1, 51);
+            CreateContent(scanLib2, 52);
+            var complete = SteamWorkshop.Scan(431960, scanLib1, log);
+            Check(complete.Complete, "两库都读得到时报告扫描完整");
+            Equal(2, complete.Items.Count, "完整扫描读到两张");
+            Equal(0, complete.SkippedLibraries.Count, "完整扫描没有跳过的库");
+
+            var scanContent2 = Path.Combine(scanLib2, "steamapps", "workshop", "content", "431960");
+            var scanAway = Path.Combine(scanLib2, "content-away");
+            Directory.Move(scanContent2, scanAway);
+            var incomplete = SteamWorkshop.Scan(431960, scanLib1, log);
+            Check(!incomplete.Complete, "有一个库的内容目录读不到时报告扫描不完整");
+            Equal(1, incomplete.Items.Count, "只读到还能读的那一库");
+            Equal(1, incomplete.SkippedLibraries.Count, "不完整时点名跳过了一个库");
+            Check(incomplete.SkippedLibraries[0].Contains(scanLib2, StringComparison.OrdinalIgnoreCase),
+                "跳过的原因里带着那个库的路径");
+
+            Directory.CreateDirectory(scanContent2);
+            var emptyContent = SteamWorkshop.Scan(431960, scanLib1, log);
+            Check(emptyContent.Complete, "内容目录还在但为空仍算完整（用户清空订阅是正常状态，影子要能被回收）");
+            Directory.Delete(scanContent2, false);
+            Directory.Move(scanAway, scanContent2);
+
+            var goneLib = Path.Combine(scanRoot, "lib-gone");
+            WriteLibraries(scanLib1, scanLib1, goneLib);
+            var resolved = SteamWorkshop.ResolveLibraries(scanLib1, log);
+            Equal(1, resolved.Missing.Count, "库配置里声明了但不存在的库被单独记下");
+            Check(SteamWorkshop.Scan(431960, scanLib1, log).SkippedLibraries.Count > 0,
+                "声明的库读不到时扫描也不完整");
+
+            // ---- 整轮门控：扫描不完整就只补建、绝不回收孤儿影子；扫描完整才回收 ----
+            var gateRoot = Path.Combine(root, "gate");
+            var gateSteam = Path.Combine(gateRoot, "lib1");
+            Directory.CreateDirectory(gateSteam);
+            CreateContent(gateSteam, 333);
+            WriteAcf(gateSteam, new uint[] { 333 });
+            WriteLibraries(gateSteam, gateSteam);
+            var gateLogPath = Path.Combine(gateSteam, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(gateLogPath)!);
+            File.WriteAllText(gateLogPath, "");
+
+            var gateConfig = new AppConfig
+            {
+                SteamPath = gateSteam,
+                ShadowRoot = Path.Combine(gateRoot, "shadow"),
+                BackupRoot = Path.Combine(gateRoot, "backup"),
+                PollSeconds = 1,
+                Notify = false
+            };
+            // 预置一个「内容已经不在了、也没有日志记录」的孤儿影子 999。
+            var orphan = Path.Combine(gateConfig.ShadowRoot, "999");
+            Directory.CreateDirectory(orphan);
+            File.WriteAllText(Path.Combine(orphan, "wallpaper.png"), "precious");
+
+            var gateEngine = new GuardEngine(gateConfig, new Logger(Path.Combine(gateRoot, "logs")), new TestNotifier(),
+                Path.Combine(gateRoot, "state.json"));
+            try
+            {
+                var gateContent = Path.Combine(gateSteam, "steamapps", "workshop", "content", "431960");
+                var gateAway = Path.Combine(gateSteam, "content-away");
+                Directory.Move(gateContent, gateAway);
+                var skippedRound = gateEngine.ReconcileAsync().GetAwaiter().GetResult();
+                Check(Directory.Exists(orphan), "扫描不完整时孤儿影子原地不动");
+                Equal(0, skippedRound.Backups, "扫描不完整时一张都不备份");
+                Check(!Directory.Exists(Path.Combine(gateConfig.BackupRoot, "999")), "扫描不完整时没有产生误备份目录");
+
+                Directory.Move(gateAway, gateContent);
+                var completeRound = gateEngine.ReconcileAsync().GetAwaiter().GetResult();
+                Equal(1, completeRound.Backups, "扫描完整后该回收的孤儿影子照旧被搬进备份");
+                Check(!Directory.Exists(orphan), "回收后影子目录已迁走");
+                Check(File.Exists(Path.Combine(gateConfig.BackupRoot, "999", "wallpaper.png")),
+                    "回收的内容完整落在备份目录里");
+            }
+            finally
+            {
+                gateEngine.StopAsync().GetAwaiter().GetResult();
+            }
+        }
+        finally
+        {
+            Cleanup(root);
         }
     }
 

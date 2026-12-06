@@ -3,6 +3,60 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.24] — 2026-12-06（审计修复：不再误搬还在的壁纸影子 / 目录归属标记 / 鲁棒性收口）
+
+**用户 m00496「把能修的都修了」：这一版不新增任何功能，只修 2026-12-06 审计报告里能修的问题。20 项分三档：两个 P0 是数据安全性质（会把还在的壁纸影子搬进备份、会借旧证据把影子直接删掉），六个 P1 是「某条路径静默失效」，其余是边界与清理。三项经复核判定不修，登记在 PROGRESS.md 第 7 节。备份/回收的总策略（硬链接建影子、内容消失转备份、取消订阅只删）一行未动。**
+
+### 修复
+
+**① P0 扫描不完整时不再回收孤儿影子（数据安全）**
+- `src/WallpaperGuard.Core/SteamWorkshop.cs`：新增 `record WorkshopScan(List<WorkshopItem> Items, bool Complete, IReadOnlyList<string> SkippedLibraries)` 与 `record LibrarySet(List<string> Libraries, List<string> Missing, bool ConfigReadable)`；`FindLibraries` 改为 `ResolveLibraries(steamPath, log).Libraries` 的薄壳（旧签名保留，ACF 循环与自检仍在用）。新的 `Scan(appId, steamPath, log)` 逐库判定完整性：`libraryfolders.vdf` 解析失败、vdf 里声明但目录不存在、`FindContentDir` 返回 null、枚举目录抛异常——四种情况都记进 `SkippedLibraries` 并置 `Complete=false`，末尾再写一条 WARN 汇总；`ScanItems` 变成 `Scan(...).Items`。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：`RefreshIndex()` 改为返回 `(Content, Acf, Scan)` 三元组；`ReconcileCore` 的孤儿回收整段包进 `if (scan.Complete && _shadows.RootOwned)`，扫描不完整时只写 WARN「本轮扫描不完整，跳过孤儿影子回收（只补建不回收）」。`AutoReconcileIfDueAsync` 改用 `Scan(...).Items`（它本来就只补建）。
+
+**② P0 工坊日志的删除历史改成一次性消费（数据安全）**
+- `src/WallpaperGuard.Core/WorkshopLog.cs`：新增 `ClearRemoval(uint)` / `ClearRemovalHistory()`；`ParseLine` 拆成加锁外壳 + `ParseLineLocked`（`_historyLock`），`_lastUnsubscribeLine` 由 `ContainsKey` 改成 `Remove`（取出即清），`ChangedCached` 到达时清掉该 id 的 `_lastRemoval`/`_lastRemovalEvent`/`_lastFailure`。
+- `src/WallpaperGuard.Core/GuardEngine.cs`：三处建影子成功后（`ProcessOrphanShadowLocked` 的取消订阅分支、`ReconcileCore`、`BuildMissingShadowsAsync`）调 `ClearRemoval(id)`。**`HandleUnknownRemoval` 的补建分支故意不清**——紧接着的 `BackupShadowLocked` 还要用 `LastRemovalEvent(id)` 取「下架」证据写进备份详情。
+- 修的是这个场景：几个月前一条「removing unknown item 12345」留在 reader 里永不清除，今天用户取消订阅 12345 后影子又被另一条路径触发回收，程序拿历史里那条旧删除事件当证据，把影子 `Directory.Move` 进备份而不是按取消订阅删掉；反过来「取消订阅」的历史也会让下架事件被误判成「用户不要了」直接删。
+
+**③ 目录归属标记，误指路径不再搬用户文件（P1 → P0 效应）**
+- `ShadowStore` 新增 `ShadowMarkerName`（`.wallpaperguard-shadow`）、`RootOwned`、`ShadowMarkerPath`、`EnsureOwnership`（:108）、`LooksLikeShadowRoot`（:164）、`WriteMarkerFile`（:190），以及**静态判据** `LooksLikeLegacyShadowRoot`（:137，有 `index.json`/`.bak` 或有 uint 命名的子目录）。认领规则：有标记 → 认；目录不存在或为空 → 认领并写标记；像老版本影子根 → 认领并补写标记（否则升级即等于放弃现有保护）；有子目录但都不像、或只有文件 → **不认领、不写标记、整轮对账停用孤儿回收**并记 ERROR。实例侧认领与向导检查现在**共用这一个静态判据**，不再各写一份。
+- **备份根的归属标记在实现后确认没有用途，已整体删除**：初版写了 `BackupMarkerName` / `BackupMarkerPath` 并让 `SetupProbe.HasOwnershipMarker` 读它，但全代码库没有任何写入点——默认备份根是 Steam 的 `myprojects`（本来就非空，写不写标记都不影响判定），清理侧另有「名字 + 父目录 + 非重解析点」三重校验，根级标记既不参与删除也不参与回收。两条出路里选了「删读者」而不是「补写者」：补写要把备份根也加进 `ForeignDirectory` 判定，会让老用户升级即报「目录里已有其他内容」，必须再加「含数字子目录即认领」的例外，为一个用不上的常量换两处特例不划算。
+- `src/WallpaperGuard.Core/SetupProbe.cs`：`SetupIssue` 加 `DriveRoot` / `ForeignDirectory` 两档；影子与备份各拒绝磁盘根；「已存在、非空、没有本程序标记、**且不像老版本影子根**」的目录判 `ForeignDirectory`（`IsDriveRoot` 222、`HasOwnershipMarker` 239、`IsEmptyDirectory` 253）。`DashboardText.SetupIssueText` 补两条文案。
+- **修掉一处升级假警报**：`Program.Main` 的 `RunRepairIfNeeded` 跑在 `new GuardEngine`（也就跑在 `ShadowStore` 构造函数写标记）**之前**，v1.1.23 的老用户影子根里只有 `index.json` + 数字子目录、还没有标记，初版的 `isForeign` 会判它陌生 → 一升级就弹「路径修复」并写 WARN，而引擎随后照样认领。现在 `isForeign` 追加 `!ShadowStore.LooksLikeLegacyShadowRoot(path)`，两处判据同源。
+
+**④ 完整性判定、换影子原子性、残留临时目录（P1）**
+- `ShadowStore.IsDestinationComplete`：`>=` 改 `==`——目标目录里多出文件（用户手工塞过东西、或上次失败留下的半成品）不再被当成「完整备份」进而删掉影子。
+- `ShadowStore.Build`：换影子由「先 `Directory.Delete(final, true)` 再 `Move(temp, final)`」改成「先把 final 改名成 `.{id}.old-<guid>`，再 `Move(temp, final)`，成功后删旧目录，失败则把旧目录改回去」——中途崩不会出现两边都没有。
+- 新增 `ShadowStore.CleanupStaleTemporaries`（:279 / :285）：对账开始时清理影子根的 `.building-*` 与备份根的 `.copying-*`（只删名字以点开头且含该标记的目录）。
+
+**⑤ 加载链与日志不再静默失效（P1）**
+- `AppConfig`：读取抛 `IOException`/`UnauthorizedAccessException` 时不再当成「JSON 损坏」改名重写，而是用默认配置跑、记 ERROR「原文件保持不变」；新增 `ApplyRuntimeLimits()`（:155）在加载链上钳位 `UpdateRefreshDelaySeconds`/`PollSeconds` ≥ 1、`AutoReconcileSeconds` 走 `Clamp`——手改 `config.json` 写 `PollSeconds: 0` 以前会让 `Task.Delay` 抛 `ArgumentOutOfRange` 被轮询循环吞成「日志监听失败」，保护静默停摆。`Normalize()` 保留「路径问题就抛」的旧语义。
+- `Logger.Cleanup`：只删自己命名域（`guard-` + 8 位 `yyyyMMdd`）且超过 30 天的文件（`IsOwnLogName` :100）——`--log-dir` 指向共享目录时不会再删别人的同名文件。
+- `PathUtil.QuotedArgument`：去掉结尾分隔符之后补回盘符根 / UNC 根的结尾分隔符（以前 `C:\` 会退化成 `C:`，被 explorer 当成相对盘）。
+- `Program.cs`：补 `AppDomain.CurrentDomain.UnhandledException` 与 `TaskScheduler.UnobservedTaskException`（`SetObserved`）。
+- `ShadowStore.EnumerateFilesSafe` 增加 `onSkip` 回调，`Build` 传回调逐条 WARN「建影子时跳过不可读路径」并累计计数——以前整棵不可读子树被静默丢弃，影子少文件而索引记成「完整」。
+- `DashboardForm`：`OpenPathSettings`/`OpenHelp`/`OpenCleanup` 加单飞标记（`_wizardOpen`/`_helpOpen`/`_cleanupOpen`）——模态期间消息泵还在转，托盘菜单能再点一次，会叠出第二个向导（两个窗口各持一份配置副本，后保存的盖掉先保存的）。
+
+**⑥ 回收站（P2）**
+- `NativeMethods` 新增 `FofWantNukeWarning = 0x4000`；`ShellRecycler` 改成逐 path 单独调用 `SHFileOperationW`（不再一次处理多个卷），并在 `fFlags` 里带上它。前置「读不到回收站就一张不删」与后置「条目数没增加即判失败」两道实测闸不变。
+
+### 为什么这样做
+- **「读不到」必须当成「不知道」，不能当成「没有」**：`FindContentDir` 返回 null 在文件系统上无法区分「这张壁纸真没了」与「这个库被挪走了」。旧实现把后者也当孤儿，于是整轮对账把还在的壁纸影子 `Directory.Move` 进备份——影子一搬走，这张壁纸就永久失去保护，而内容还好端端躺在没被枚举到的库里。宁可少回收几张孤儿影子（只占空间），也不能搬错。
+- **「空内容目录」不算不完整**：第一版把 `found == 0` 也当不完整，门禁立刻暴露出这是错的——用户把订阅全清空时影子会永远不被回收（`RunP10` 的「到点恢复后影子已清理」直接失败）。库被挪走的典型表现是整条 `content` 路径不存在，空目录只剩「用户清空订阅」这一种解释。
+- **归属标记为什么允许「老影子根自动认领」**：v1.1.23 及之前根本不写标记，如果严格要求标记，「升级」这个动作本身就等于把所有现存影子判成陌生目录。所以判据是「有没有影子的痕迹」（`index.json`、uint 命名的子目录），而不是「有没有标记」。
+- **为什么空目录也算认领**：向导把「空目录」判为合法（`IsEmptyDirectory`），引擎若把它判成别人的目录，就会出现「向导放行、引擎停用回收」的自相矛盾，而且这个状态是永久的（`RootOwned` 只在构造时算一次）。
+- **`IsDestinationComplete` 为什么必须严格相等**：备份目录里多出文件意味着有人动过它，「看起来文件比源多所以更完整」是错的——多出来的可能是这次失败留下的半成品，也可能是用户自己的东西，两种都不该拿它当「已有完整备份」而删掉影子。
+
+### 门禁
+- 构建 **0 警告 0 错误**（App 与 SelfTest 两个 csproj）。
+- `SelfTest --phase all` → **642 项 / 0 失败 / 退出码 0**（v1.1.23 基线 588 + `RunP17` 49 项 + `RunP14` 盘符根 2 项 + 收尾的老影子根向导断言 3 项）；`--phase p17` 单跑 49 项 / 0 失败。
+- `RunP17`（`tests/WallpaperGuard.SelfTest/Program.cs:2145`）八组断言：归属标记（新建 / 空目录 / 陌生目录 / 老影子根四种）、残留临时目录清理、`IsDestinationComplete` 严格相等、日志清理只动自己的文件、`ApplyRuntimeLimits` 钳位、向导两类新拒绝 + 文案、`Scan` 完整性四种成因，以及「扫描不完整时不回收 / 恢复后照旧回收」的整轮门控。
+- **已 publish**（2026-12-06 17:54）：`dist\WallpaperGuard.exe` = 1.1.24.0、533,504 B、图标 32x32，dll `0865C83960C0E42F` / Core `E3862239763783A8`；**两种安装包已重出**（`4,265,984 B` / `72,345,088 B`，FileVersion 均 1.1.24.0，自包含包 `COREHOST_TRACE` 实证 `Executing as a self-contained app` 且 `dotnet\shared` 0 引用）。**未部署**（等用户授权）；UI 只动了模态单飞标记（不改布局与像素），96/144 截图仍等停真实实例的单独授权。
+
+### 坑
+- 长路径前缀必须两端一致：`ShadowItemPath` 改走 `PathUtil.Long` 后，若 `Build` 的 temp 仍是普通路径，`Directory.Move` 会报「Source and destination path must have identical roots」。现已统一用 `PathUtil.Long` 构造 temp/old/destFull，对外的 `destPath` 仍是普通路径（界面与日志要用）。
+- 同理 `PathUtil.SameVolume` 一度改成先 `Long` 再取根，导致同卷被判成跨卷（同卷备份从 `Move` 退化成整目录复制），自检 P2 抓到；现在先 `Normalize` 再取根，并用 `Uncify` 剥掉前缀后比较。
+- 一次性消费删除历史后，`ProcessOrphanShadowLocked` 里刚清掉的 id 会在同一轮对账的「无法恢复」判定里变成「没有历史记录」，自检 P4 报「777 unrecoverable 期望 1 实际 2」；`ReconcileCore` 现在用 `unsubscribedCleaned` 集合记住本轮按取消订阅清理掉的 id。
 ## [1.1.23] — 2026-12-06（自动对账不再顺带回收孤儿 / 新手指路补全）
 
 **v1.1.22 交付后回查代码发现一个真隐患：自动对账会顺手跑整轮对账，而整轮对账含孤儿回收。业务判定、备份与回收策略一行未动，改的是「谁来判定内容消失」。顺带补上安装器完成页与首次运行向导里的说明书指路。**

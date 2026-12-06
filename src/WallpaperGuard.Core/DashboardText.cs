@@ -190,6 +190,8 @@ public static class DashboardText
         SetupIssue.CrossVolume => "与 Steam 不在同一磁盘卷，硬链接会失败",
         SetupIssue.InsideWorkshop => "不能放在工坊内容目录里，会被 Steam 一起删掉",
         SetupIssue.SameAsShadow => "不能与影子目录相同",
+        SetupIssue.DriveRoot => "不能直接用磁盘根目录，请另建一个子目录",
+        SetupIssue.ForeignDirectory => "目录里已有其他内容且没有本程序的标记，可能填错了路径",
         _ => "路径不可用"
     };
 

@@ -1359,5 +1359,68 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - **安装器未在净机（无 .NET）实测**：同 26.8。
 - **144 DPI「退出程序」左上 1px 蓝线**：第 17 节记录的已知外观问题，本轮 144 截图里该按钮仍在原位置（@1109,904），未修。
 
+## 28. v1.1.24 审计修复（2026-12-06，用户 m00496「把能修的都修了」）
+
+起因：2026-12-06 的审计报告（逐条缺陷 + 证据）列出 20 项可修问题，其中 2 项 P0 有数据安全后果。本轮不新增功能，只修这 20 项；不修的 3 项登记在 `PROGRESS.md` 第 7 节。
+
+### 28.1 两个 P0：为什么必须修
+
+| 缺口 | 复现路径（审计报告 + 代码） | 修法 |
+|---|---|---|
+| 扫描不完整时把**还在的**壁纸影子当孤儿搬进备份 | `SteamWorkshop.ScanItems` 对 `FindContentDir == null`（库被移走 / 换盘 / vdf 声明但目录没了）只 `continue`，静默跳过整库；`ReconcileCore` 随后遍历 `_shadows.ShadowIds()` 与 `content` 求差集，跳过的库里的影子全部落进 `ProcessOrphanShadowLocked` → `ShadowStore.Backup` 的同卷 `Directory.Move` | `Scan` 返回 `WorkshopScan(Items, Complete, SkippedLibraries)`，四种成因（vdf 解析失败 / 声明库不存在 / content 目录不存在 / 枚举抛异常）都置 `Complete=false`；`ReconcileCore` 的孤儿回收整段包进 `if (scan.Complete && _shadows.RootOwned)` |
+| 工坊日志的删除历史永不清除，可被反复借用把影子**直接删掉** | `WorkshopLogReader._lastRemoval` 只读不消费、`ChangedCached` 也不清；几个月前的「removing unknown item 12345」会让今天取消订阅后的回收走「不备份直接删」分支（或反之让下架事件被误判成取消订阅） | 新增 `ClearRemoval` / `ClearRemovalHistory`；`_lastUnsubscribeLine` 由 `ContainsKey` 改 `Remove`；`ChangedCached` 清该 id 的三个历史字典；引擎在三个建影子成功点消费掉历史 |
+
+### 28.2 归属标记：为什么不能只写标记就判
+
+`ShadowStore.EnsureOwnership`（:108）的认领顺序与理由（写进 XML 注释，别再改）：
+
+1. 有 `.wallpaperguard-shadow` → 认；
+2. 目录**不存在或为空** → 认领并写标记（向导把空目录判为合法，引擎若判陌生就会出现「向导放行、引擎停用回收」的永久矛盾——`RootOwned` 只在构造时算一次）；
+3. 有 `index.json`/`.bak`，或有 uint 命名的子目录 → 按**老版本影子根**认领（v1.1.23 及之前不写标记，严格要求标记等于「升级即放弃现有影子」）；
+4. 有子目录但都不像、或只有文件 → **不认领、不写标记**、记 ERROR，整轮对账停用孤儿回收（宁可让用户重选路径，也不能把用户目录当影子根搬文件）。
+
+向导侧新增两类拒绝（`SetupProbe.SetupIssue` 的 `DriveRoot` / `ForeignDirectory`，`IsDriveRoot` :222、`HasOwnershipMarker` :239、`IsEmptyDirectory` :253），文案在 `DashboardText.SetupIssueText`。
+
+### 28.3 构建与自检（本轮实测）
+
+```
+dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release              # 0 警告 0 错误（1.63s）
+dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release  # 0 警告 0 错误（1.24s）
+WallpaperGuard.SelfTest.dll --phase p17                                               # 检查 49 项，失败 0 项，退出码 0
+WallpaperGuard.SelfTest.dll --phase all                                               # 检查 639 项，失败 0 项，退出码 0
+```
+
+588 → **639**（+51：`RunP17` 49 项 + `RunP14` 盘符根 2 项）。输出留档 `.test-temp/all3.out`。
+
+### 28.4 `RunP17` 的八组断言（`tests/WallpaperGuard.SelfTest/Program.cs:2145`）
+
+| 组 | 断言 |
+|---|---|
+| 归属标记四情形 | 新建根 `RootOwned` + 标记存在；手工空目录也认领并补标记；含「我的笔记.txt」的陌生目录 `RootOwned=false`、不写标记、`ShadowIds()` 为 0、用户文件保留；含 `12345` 子目录无标记的老影子根自动认领且 `ShadowIds()` 为 1 |
+| 残留临时目录 | 影子根 `.999.building-<hex>` 与备份根 `.888.copying-<hex>` 被清理，正常影子 `123` 保留 |
+| 严格完整性 | 逐文件搭出同内容 → `IsDestinationComplete` 为 true；多一个 `extra.txt` → false |
+| 日志清理归属 | 40 天前的 `guard-20200101.log` 被删；`guard-backup-old.log` 与 `other-20200101.log` 保留 |
+| 加载链钳位 | `config.json` 写 `PollSeconds=0` / `UpdateRefreshDelaySeconds=-5` / `AutoReconcileSeconds=2` → 加载后 1 / 1 / 5；`ApplyRuntimeLimits` 对 0 / 0 / 0 → 1 / 1 / 0（0 = 关闭自动对账，保持 0） |
+| 向导两类拒绝 | 影子与备份各一条 `DriveRoot`；有别的文件无标记 → `ForeignDirectory`；空目录与已带标记目录 → `None`；两条新文案非空且互不相同 |
+| `Scan` 完整性 | 两库都读 → `Complete=true`/2 项/0 跳过；挪走 lib2 的 content → `Complete=false`/1 项/跳过原因含 lib2 路径；声明不存在的 `goneLib` → `ResolveLibraries.Missing.Count==1` 且 `Scan` 跳过列表非空 |
+| 整轮门控 | 预置孤儿影子 999 + 挪走 content → `ReconcileAsync` 后 999 原地、`Backups==0`、无 `backup/999`；content 移回后再对账 → `Backups==1`、影子迁走、`backup/999/wallpaper.png` 存在 |
+
+### 28.5 本轮的三处自伤与修法（都是门禁抓到的，别再踩）
+
+1. `ShadowItemPath` 改走 `PathUtil.Long` 后，`Build` 的 temp 仍是普通路径 → `Directory.Move` 报「Source and destination path must have identical roots」，P2 直接崩在内容断言上。修法：temp/old/`destFull` 全部用 `PathUtil.Long` 构造，对外的 `destPath` 仍用普通路径（界面与日志要显示它）。
+2. `PathUtil.SameVolume` 一度改成先 `Long` 再取根 → `Path.GetPathRoot` 对长路径返回带前缀的根（`\\?\D:\`），与普通根永不相等，同卷备份从 `Move` 退化成整目录复制（P2 报「期望 Moved，实际 Copied」）。修法：先 `Normalize` 再取根，并用 `Uncify` 剥掉长路径前缀后 `OrdinalIgnoreCase` 比较。
+3. 删除历史一次性消费后，`ProcessOrphanShadowLocked` 里刚清掉历史的 id 在同一轮「无法恢复」判定里变成「没有记录」（P4 报「777 unrecoverable 期望 1 实际 2」）。修法：`ReconcileCore` 用 `unsubscribedCleaned` 集合记住本轮按取消订阅清理掉的 id，判定时先查它。
+
+另有一处**设计错误**被门禁抓出：第一版把「content 目录存在但为空」也判成扫描不完整，`RunP10` 的「到点恢复后影子已清理」立刻失败——用户清空订阅是正常状态，此时影子必须能被回收。现在空目录只记一条 INFO，`Complete` 保持 true（整条 content 路径不存在才是「库被移走」）。
+
+### 28.6 这次没做的部分
+
+- **未 publish、未出两种安装包、未部署**：`dist` 与安装位仍是 v1.1.23.0（PID 26140），等用户授权再做。
+- **UI 截图未跑**：本轮 UI 改动只有三个模态窗口的单飞标记（`_wizardOpen`/`_helpOpen`/`_cleanupOpen`），不改布局与像素；96/144 两档截图与发布一起做。
+- **没有对真实库做写操作**：全部验证在 `.test-temp` 的隔离根里完成，真实影子目录与备份目录本轮未触碰。
+- 三项判定不修的（日志 UTF-8 编码兜底 / `TaskbarCreated` 重建托盘 / 极小屏 MinScale 抬回）理由见 `PROGRESS.md` 第 7 节。
+
+
+
 
 

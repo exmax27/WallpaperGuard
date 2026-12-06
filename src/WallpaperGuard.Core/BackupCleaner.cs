@@ -92,39 +92,43 @@ public sealed class ShellRecycler : IRecycler
             volumes[volume] = items.Value;
         }
 
-        // SHFileOperation 不认 \\?\ 前缀，也不接受超过 MAX_PATH 的路径；
-        // 调用方必须传普通绝对路径，失败也只报错，绝不改成永久删除。
-        var from = new StringBuilder();
+        // 按卷分批调用：SHFileOperation 是非事务 API，一次传多卷时只要最后一卷失败就返回
+        // 错误码，前几卷其实已经删掉了，调用方却会把整批都当失败（备份"还在"的错觉）。
+        // 分批后每卷的结果互不影响，实测判定也按卷独立。
         foreach (var path in paths)
-            from.Append(path).Append('\0');
-        from.Append('\0');
-
-        var op = new NativeMethods.SHFileOpStruct
         {
-            wFunc = NativeMethods.FoDelete,
-            pFrom = from.ToString(),
-            fFlags = NativeMethods.FofAllowUndo
-                     | NativeMethods.FofNoConfirmation
-                     | NativeMethods.FofNoConfirmMkDir
-                     | NativeMethods.FofSilent
-                     | NativeMethods.FofNoErrorUi
-        };
+            var volume = Path.GetPathRoot(path) ?? string.Empty;
 
-        int code;
-        try
-        {
-            code = NativeMethods.SHFileOperation(ref op);
+            // SHFileOperation 不认 \\?\ 前缀，也不接受超过 MAX_PATH 的路径；
+            // 调用方必须传普通绝对路径，失败也只报错，绝不改成永久删除。
+            var op = new NativeMethods.SHFileOpStruct
+            {
+                wFunc = NativeMethods.FoDelete,
+                pFrom = path + "\0\0",
+                fFlags = NativeMethods.FofAllowUndo
+                         | NativeMethods.FofNoConfirmation
+                         | NativeMethods.FofNoConfirmMkDir
+                         | NativeMethods.FofSilent
+                         | NativeMethods.FofNoErrorUi
+                         | NativeMethods.FofWantNukeWarning
+            };
+
+            int code;
+            try
+            {
+                code = NativeMethods.SHFileOperation(ref op);
+            }
+            catch (Exception ex)
+            {
+                return new RecycleResult(false, false, "调用回收站失败：" + ex.Message);
+            }
+
+            if (op.fAnyOperationsAborted)
+                return new RecycleResult(false, true, "已取消");
+
+            if (code != 0)
+                return new RecycleResult(false, false, $"Windows 回收站操作失败（代码 {code}，磁盘 {volume}）");
         }
-        catch (Exception ex)
-        {
-            return new RecycleResult(false, false, "调用回收站失败：" + ex.Message);
-        }
-
-        if (op.fAnyOperationsAborted)
-            return new RecycleResult(false, true, "已取消");
-
-        if (code != 0)
-            return new RecycleResult(false, false, $"Windows 回收站操作失败（代码 {code}）");
 
         // 第二步：shell 说成功不算数，实测回收站条目有没有真的变多。
         // 这一步是 v1.1.13 的保险：实测到过"返回 0、文件消失、回收站却没多条目"的组合，
@@ -178,10 +182,11 @@ public static class BackupCleaner
         if (string.IsNullOrWhiteSpace(backupRoot) || !Directory.Exists(backupRoot))
             return items;
 
-        IEnumerable<string> dirs;
+        List<string> dirs;
         try
         {
-            dirs = Directory.EnumerateDirectories(PathUtil.Long(backupRoot));
+            // 物化，避免延迟枚举把异常抛到 foreach 里（那时已不在 catch 作用域）。
+            dirs = Directory.EnumerateDirectories(PathUtil.Long(backupRoot)).ToList();
         }
         catch
         {
@@ -221,6 +226,7 @@ public static class BackupCleaner
         items.Sort((a, b) => b.ModifiedUtc.CompareTo(a.ModifiedUtc));
         return items;
     }
+
 
     /// <summary>
     /// 把指定作品的备份移入回收站。演练模式只统计不删除；

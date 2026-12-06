@@ -36,10 +36,12 @@ public sealed record BackupInventory(
         if (string.IsNullOrWhiteSpace(backupRoot) || !Directory.Exists(backupRoot))
             return Empty;
 
-        IEnumerable<string> dirs;
+        List<string> dirs;
         try
         {
-            dirs = Directory.EnumerateDirectories(PathUtil.Long(backupRoot));
+            // 必须物化：EnumerateDirectories 是延迟枚举，异常会在 foreach 里抛，
+            // 那时已经出了 catch 作用域，会一路冒到对账里把整轮对账打断。
+            dirs = Directory.EnumerateDirectories(PathUtil.Long(backupRoot)).ToList();
         }
         catch
         {
@@ -57,6 +59,17 @@ public sealed record BackupInventory(
             ct.ThrowIfCancellationRequested();
             if (!uint.TryParse(Path.GetFileName(dir), out var id))
                 continue;
+
+            try
+            {
+                // 目录联接/符号链接不是我们的备份，也不该被统计或清理。
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+            }
+            catch
+            {
+                continue;
+            }
 
             var (dirFiles, dirBytes) = ShadowStore.MeasureTree(dir, ct);
             items++;

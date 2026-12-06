@@ -336,11 +336,26 @@ public sealed class GuardEngine
 
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(_config.PollSeconds), _stop.Token).ConfigureAwait(false);
+                    // 兜底夹一下：配置由加载链 ApplyRuntimeLimits 钳位，但 Clone/手写配置仍可能给出 0，
+                    // 而 Task.Delay(<=0 以外的负数) 会抛 ArgumentOutOfRange — 那会直接结束整个轮询循环。
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _config.PollSeconds)), _stop.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
                     break;
+                }
+                catch (Exception ex)
+                {
+                    // 退避也不能让循环死掉：宁可慢一轮，也要继续监听。
+                    _log.Warn($"轮询间隔无效（{_config.PollSeconds}s），本轮按 1s 继续：{ex.Message}");
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(1), _stop.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                 }
             }
         });
@@ -397,7 +412,10 @@ public sealed class GuardEngine
         {
             _lastAutoScanUtc = now;
 
-            var scanned = SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log);
+            // v1.1.24：扫描结果带完整性。这里只补建、不回收，所以不完整也不影响正确性；
+            // 但仍要记一条日志，方便事后解释"为什么这张没被自动接管"。
+            var scan = SteamWorkshop.Scan(_config.AppId, _config.SteamPath, _log);
+            var scanned = scan.Items;
             var content = new Dictionary<uint, WorkshopItem>(scanned.Count);
             var contentIds = new List<uint>(scanned.Count);
             foreach (var item in scanned)
@@ -483,6 +501,8 @@ public sealed class GuardEngine
                     var build = _shadows.Build(id, item.ContentPath, GetAcfTime(id), ct);
                     if (build.Success)
                     {
+                        // 内容回来了，上一次删除历史过期（v1.1.24）。
+                        _reader.ClearRemoval(id);
                         built++;
                         continue;
                     }
@@ -602,9 +622,10 @@ public sealed class GuardEngine
 
         EnsurePrimed();
 
-        var (length, ticks) = ProbeLog();
-        if (length < _offset ||
-            (_logCreationTicks != 0 && ticks != 0 && ticks != _logCreationTicks))
+        var (length, ticks, probeOk) = ProbeLog();
+        if (probeOk &&
+            (length < _offset ||
+             (_logCreationTicks != 0 && ticks != 0 && ticks != _logCreationTicks)))
         {
             _reader.ResetHistory();
             _offset = 0;
@@ -655,9 +676,11 @@ public sealed class GuardEngine
         // 脏检查：没有新字节时偏移没变，不该每 2 秒重写一次 state.json（阶段一高危 #2：
         // 实测空转每 2.0 s 写 170 B，等于磁盘永不空闲）。
         var offsetChanged = result.NextOffset != _offset;
-        var ticksChanged = ticks != _logCreationTicks;
+        // 探测失败时 ticks 是 0，不能拿它覆盖已知的创建时刻（否则下次探测成功会被判成「日志换了」）。
+        var ticksChanged = probeOk && ticks != _logCreationTicks;
         _offset = result.NextOffset;
-        _logCreationTicks = ticks;
+        if (probeOk)
+            _logCreationTicks = ticks;
         if (offsetChanged || ticksChanged)
             SaveState();
 
@@ -736,21 +759,48 @@ public sealed class GuardEngine
         // 作用域结束才写一次，途中被强杀只会丢本轮条目，下次对账按磁盘反查重建。
         using var indexBatch = _shadows.BeginIndexBatch();
 
-        var (content, acf) = RefreshIndex();
+        // 上一轮被强杀可能留下 .{id}.building-* / .{id}.copying-*：里面的文件都是硬链接或复制品，
+        // 删掉不损失内容；留着会被用户当成正常备份，也会一直占空间。
+        _shadows.CleanupStaleTemporaries(ct);
+        _shadows.CleanupStaleTemporaries(_config.BackupRoot, ".copying-", ct);
+
+        var (content, acf, scan) = RefreshIndex();
         UpdateStatus("对账中", clearError: true);
 
         var summary = new Counts();
         var ignore = new HashSet<uint>(_config.IgnoreItemIds);
 
-        foreach (var id in _shadows.ShadowIds())
+        // 影子根不属于本程序（路径填成了用户的目录）时绝不回收任何东西。
+        if (!_shadows.RootOwned)
         {
-            ct.ThrowIfCancellationRequested();
-            if (ignore.Contains(id) || content.ContainsKey(id))
-                continue;
+            _log.Error($"影子目录不属于本程序，本轮不回收任何影子：{_config.ShadowRoot}");
+        }
 
-            lock (GetItemLock(id))
+        // 回收孤儿影子的前提是"这一轮真的读全了"（v1.1.24）。
+        // 扫描不完整时（某个库读不到 / 库配置损坏 / 内容目录不见了），没被枚举到的作品可能只是"这次看不见"，
+        // 它的影子绝不能搬进备份：影子一搬走，源内容还在也没人保护了。此时只补建、不回收。
+        if (!scan.Complete)
+        {
+            _log.Warn("本轮扫描不完整，跳过孤儿影子回收（只补建不回收），以免把读不到的库里的影子误备份。");
+        }
+
+        // 本轮已经按「用户取消订阅」清掉的影子：ProcessOrphanShadowLocked 会顺手作废删除历史，
+        // 后面按 id 遍历时 LastRemoval 已查不到，必须靠这个集合记住，否则会误报成「无法恢复」。
+        var unsubscribedCleaned = new HashSet<uint>();
+
+        if (scan.Complete && _shadows.RootOwned)
+        {
+            foreach (var id in _shadows.ShadowIds())
             {
-                ProcessOrphanShadowLocked(id, summary);
+                ct.ThrowIfCancellationRequested();
+                if (ignore.Contains(id) || content.ContainsKey(id))
+                    continue;
+
+                lock (GetItemLock(id))
+                {
+                    if (ProcessOrphanShadowLocked(id, summary))
+                        unsubscribedCleaned.Add(id);
+                }
             }
         }
 
@@ -767,7 +817,7 @@ public sealed class GuardEngine
             {
                 if (!_shadows.HasShadow(id))
                 {
-                    if (_reader.LastRemoval(id) == LogEventKind.RemovalUnsubscribed)
+                    if (unsubscribedCleaned.Contains(id) || _reader.LastRemoval(id) == LogEventKind.RemovalUnsubscribed)
                     {
                         continue;
                     }
@@ -817,6 +867,8 @@ public sealed class GuardEngine
                 var build = _shadows.Build(id, item.ContentPath, acfTime, ct);
                 if (build.Success)
                 {
+                    // 内容已经回来（影子建/刷新成功），上一次删除的历史到此过期（v1.1.24）。
+                    _reader.ClearRemoval(id);
                     if (hadShadow) summary.Refreshed++;
                     else summary.Built++;
                     if ((summary.Built + summary.Refreshed) % 10 == 0)
@@ -865,7 +917,8 @@ public sealed class GuardEngine
         return result;
     }
 
-    private void ProcessOrphanShadowLocked(uint id, Counts summary)
+    /// <summary>回收一张孤儿影子。返回 true 表示这次是按「用户取消订阅」清掉的（调用方要记住，避免同一轮再判成无法恢复）。</summary>
+    private bool ProcessOrphanShadowLocked(uint id, Counts summary)
     {
         var removal = _reader.LastRemoval(id);
         if (removal == LogEventKind.RemovalUnsubscribed)
@@ -874,12 +927,16 @@ public sealed class GuardEngine
             if (_config.DryRun)
             {
                 _log.Info($"演练：将清理用户取消订阅的影子 {id}。");
-                return;
+                return true;
             }
 
+            // 删除历史用一次就作废（v1.1.24）：它描述的是"上一次内容怎么没的"，
+            // 只能用来说明这一次影子为什么还在。若一直留着，同一张壁纸将来真的被作者下架时，
+            // 会被这条陈旧记录判成"用户取消订阅"，于是只删影子、不备份——静默丢一张壁纸。
+            _reader.ClearRemoval(id);
             if (_shadows.Remove(id))
                 Notify(NotificationLevel.Info, "已忽略取消订阅", $"{id} 为用户主动取消订阅，已清理影子，不备份。");
-            return;
+            return true;
         }
 
         BackupShadowLocked(
@@ -887,6 +944,7 @@ public sealed class GuardEngine
             summary,
             removal == LogEventKind.RemovalUnknown ? "作品被下架或删除" : "内容消失且无日志记录",
             _reader.LastRemovalEvent(id));
+        return false;
     }
 
     private void BackupShadowLocked(uint id, Counts summary, string reason, WorkshopLogEvent? trigger = null)
@@ -1104,10 +1162,11 @@ public sealed class GuardEngine
         }
     }
 
-    private (Dictionary<uint, WorkshopItem> Content, Dictionary<uint, string?> Acf) RefreshIndex()
+    private (Dictionary<uint, WorkshopItem> Content, Dictionary<uint, string?> Acf, WorkshopScan Scan) RefreshIndex()
     {
+        var scan = SteamWorkshop.Scan(_config.AppId, _config.SteamPath, _log);
         var content = new Dictionary<uint, WorkshopItem>();
-        foreach (var item in SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log))
+        foreach (var item in scan.Items)
             content[item.Id] = item;
 
         var acf = new Dictionary<uint, string?>();
@@ -1134,7 +1193,7 @@ public sealed class GuardEngine
             _acfTimes = acf;
         }
 
-        return (content, acf);
+        return (content, acf, scan);
     }
 
     private string? FindContentPath(uint id)
@@ -1173,7 +1232,7 @@ public sealed class GuardEngine
                 return;
 
             var state = _stateStore.Load();
-            var (length, ticks) = ProbeLog();
+            var (length, ticks, probeOk) = ProbeLog();
             var reset = false;
 
             if (state != null)
@@ -1184,8 +1243,8 @@ public sealed class GuardEngine
                 else if (state.CreationTimeUtcTicks != 0 && ticks != 0 &&
                          state.CreationTimeUtcTicks != ticks)
                     reset = true;
-                else if (state.Offset > length)
-                    reset = true;
+                else if (probeOk && state.Offset > length)
+                    reset = true; // 探测失败时 length 是 0，不能据此判定「日志变短了」
             }
 
             if (reset)
@@ -1238,19 +1297,23 @@ public sealed class GuardEngine
     /// 一次 stat 同时取长度与创建时刻。以前是 GetLogLength + GetLogCreationTicks 两次独立 FileInfo，
     /// 每轮轮询多付一次系统调用（阶段一高危 #1）。
     /// </summary>
-    private (long Length, long Ticks) ProbeLog()
+    private (long Length, long Ticks, bool Ok) ProbeLog()
     {
         try
         {
+            // 文件不存在 = 真的没有日志（Steam 轮转掉了），按「确知为空」处理：调用方该把偏移归零。
             if (!File.Exists(_logPath))
-                return (0, 0);
+                return (0, 0, true);
 
             var info = new FileInfo(_logPath);
-            return (info.Length, info.CreationTimeUtc.Ticks);
+            return (info.Length, info.CreationTimeUtc.Ticks, true);
         }
         catch
         {
-            return (0, 0);
+            // 读不到（被杀毒锁住、卷暂时不可用）是「不知道」，不是「没有」：Ok=false 让调用方
+            // 跳过「长度变小 = 日志被轮转」的判断，否则一次瞬时读取失败会把已读偏移与全部
+            // 删除历史一起清空，之后重读整个日志、把老事件当新事件再处理一遍。
+            return (0, 0, false);
         }
     }
 

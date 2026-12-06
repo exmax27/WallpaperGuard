@@ -31,14 +31,31 @@ public static class PathUtil
     {
         try
         {
+            // 取根必须用普通路径：Path.GetPathRoot 对 \\?\D:\a 只返回 "\\?\D:\"，
+            // 与另一侧的 "D:\" 字面不同，会把同一张盘判成两个卷（备份从 Move 退化成整目录 Copy）。
             var ra = Path.GetPathRoot(Normalize(a));
             var rb = Path.GetPathRoot(Normalize(b));
-            return !string.IsNullOrEmpty(ra) && string.Equals(ra, rb, StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(ra) || string.IsNullOrEmpty(rb))
+                return false;
+
+            return string.Equals(Uncify(ra), Uncify(rb), StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
             return false;
         }
+    }
+
+    // 卷根统一成 "X:\" / "\\主机\共享" 形式再比较，免得一侧带 \\?\ 前缀被判成两个卷。
+    private static string Uncify(string root)
+    {
+        if (root.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+            return @"\\" + root.Substring(8);
+
+        if (root.StartsWith(@"\\?\", StringComparison.Ordinal))
+            return root.Substring(4);
+
+        return root;
     }
 
     /// <summary>
@@ -52,7 +69,15 @@ public static class PathUtil
             .Replace("\r", string.Empty)
             .Replace("\n", string.Empty)
             .Trim()
-            .TrimEnd('\\');
+            .TrimEnd('\\', '/');
+
+        // 盘符根（"C:\\"）与 UNC 根不能被 TrimEnd 吃掉尾巴：
+        // "C:" 在命令行里表示"该盘当前目录"，不是根目录，会让开机启动项指向别处。
+        if (cleaned.Length == 2 && char.IsLetter(cleaned[0]) && cleaned[1] == ':')
+            cleaned += '\\';
+        else if (cleaned.StartsWith("\\\\", StringComparison.Ordinal) && cleaned.Length == 2)
+            cleaned += '\\';
+
         return "\"" + cleaned + "\"";
     }
 

@@ -48,6 +48,11 @@ internal sealed class DashboardForm : Form
     private bool _reconciling;
     private bool _allowClose;
 
+    /// <summary>模态子窗体的单飞标记：托盘菜单在模态期间仍可点击，不挡会叠出第二个窗口。</summary>
+    private bool _wizardOpen;
+    private bool _helpOpen;
+    private bool _cleanupOpen;
+
     public DashboardForm(GuardEngine engine, AppConfig config, string configPath, Logger log)
     {
         _engine = engine;
@@ -857,8 +862,12 @@ internal sealed class DashboardForm : Form
     /// <summary>打开内置使用说明窗口（v1.1.22）：新手不用再去安装目录找 .md 文件。</summary>
     public void OpenHelp()
     {
+        if (_helpOpen)
+            return;
+
         try
         {
+            _helpOpen = true;
             using var form = new HelpForm(_log);
             form.ShowDialog(this);
         }
@@ -868,16 +877,22 @@ internal sealed class DashboardForm : Form
             _log.Error("打开使用说明失败", ex);
             SetResult("打开使用说明失败：" + ex.Message, true);
         }
+        finally
+        {
+            _helpOpen = false;
+        }
     }
 
     /// <summary>打开「清理旧备份」窗口；清理成功后刷新备份容量并提示结果。</summary>
     public void OpenCleanup()
     {
-        if (_reconciling)
+        // _reconciling 只挡「对账进行中」，挡不住模态期间再点一次托盘菜单。
+        if (_reconciling || _cleanupOpen)
             return;
 
         try
         {
+            _cleanupOpen = true;
             using var form = new CleanupForm(_engine, _log);
             form.ShowDialog(this);
 
@@ -892,6 +907,10 @@ internal sealed class DashboardForm : Form
             _log.Error("打开清理窗口失败", ex);
             SetResult("打开清理窗口失败：" + ex.Message, true);
         }
+        finally
+        {
+            _cleanupOpen = false;
+        }
     }
 
     /// <summary>
@@ -901,8 +920,14 @@ internal sealed class DashboardForm : Form
 
     private void OpenSetupWizard()
     {
+        // 模态窗口开着时消息泵还在转，托盘菜单照样能点：不加这道标记会叠出第二个向导，
+        // 两个窗口各持一份配置副本，后保存的那份把先保存的盖掉。
+        if (_wizardOpen)
+            return;
+
         try
         {
+            _wizardOpen = true;
             using var wizard = new SetupWizardForm(
                 _config.Clone(),
                 _configPath,
@@ -916,6 +941,10 @@ internal sealed class DashboardForm : Form
         {
             _log.Error("打开路径设置失败", ex);
             SetResult("打开路径设置失败：" + ex.Message, true);
+        }
+        finally
+        {
+            _wizardOpen = false;
         }
     }
 

@@ -66,11 +66,42 @@ public sealed class WorkshopLogReader
         _appId = appId;
     }
 
+    /// <summary>该 id 最近一次删除事件的类型（只读，不影响后续判定）。</summary>
     public LogEventKind? LastRemoval(uint id) => _lastRemoval.TryGetValue(id, out var kind) ? kind : null;
 
     /// <summary>最后一次删除事件的完整记录（行号/时间/原因），用于备份触发详情。</summary>
     public WorkshopLogEvent? LastRemovalEvent(uint id) =>
         _lastRemovalEvent.TryGetValue(id, out var evt) ? evt : null;
+
+    /// <summary>
+    /// 忘掉该 id 的删除历史（v1.1.24）。
+    /// </summary>
+    /// <remarks>
+    /// 删除记录代表"上一次内容是怎么消失的"，它只在内容**还没有回来**时有意义。
+    /// 一旦内容重新出现（影子建成、收到工坊更新），旧记录就过期了：
+    /// 若还留着，下一次内容真的消失时会被当成"用户当初取消过订阅"，
+    /// 于是只删影子、不备份——这是本项目唯一会静默丢一张壁纸的路径。
+    /// </remarks>
+    public void ClearRemoval(uint id)
+    {
+        lock (_historyLock)
+        {
+            _lastRemoval.Remove(id);
+            _lastRemovalEvent.Remove(id);
+        }
+    }
+
+    public void ClearRemovalHistory()
+    {
+        lock (_historyLock)
+        {
+            _lastRemoval.Clear();
+            _lastRemovalEvent.Clear();
+        }
+    }
+
+    /// <summary>删除历史的互斥锁：读日志在轮询线程，清理在事件/对账线程，两个都可能碰到这几张表。</summary>
+    private readonly object _historyLock = new();
 
     public void ResetHistory()
     {
@@ -106,6 +137,16 @@ public sealed class WorkshopLogReader
         catch (FileNotFoundException)
         {
             return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, 0, false);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, 0, false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 文件正被 Steam 独占/卷暂时不可用：这一轮当作"没有新内容"，保持偏移不动。
+            // 旧实现会把异常一路抛到轮询循环，把状态刷成"错误"并停止推进。
+            return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset, offset, false);
         }
 
         var reset = false;
@@ -156,8 +197,9 @@ public sealed class WorkshopLogReader
         {
             if (read == limit && LastReadTruncated)
             {
-                // 读满一整块仍没有换行（超长单行）：跳过，否则下一轮会从同一位置无限重读。
-                // 注意必须同时满足“还有剩余未读”：文件末尾的半行不该推进偏移（RunP3 有断言）。
+                // 读满整个窗口仍没有换行：这一行本身就超过 MaxReadBytes，跳过它，
+                // 否则每一轮轮询都会重读同一段 8MB 并从同一位置返回（永久卡死 + 空转 IO）。
+                // 短半行永远填不满窗口，所以"文件末尾未写完的行"仍然不推进偏移（RunP3 有断言）。
                 SkippedOversizeLines++;
                 return new LogReadResult(Array.Empty<WorkshopLogEvent>(), offset + read, length, reset);
             }
@@ -182,7 +224,15 @@ public sealed class WorkshopLogReader
         return new LogReadResult(events, offset + lastNewline + 1, length, reset);
     }
 
+    // 删除历史的读写都在 _historyLock 内：轮询线程解析新行、
+    // 对账/事件线程清理过期历史，两边可能同时碰到这几张表。
     private WorkshopLogEvent? ParseLine(string line)
+    {
+        lock (_historyLock)
+            return ParseLineLocked(line);
+    }
+
+    private WorkshopLogEvent? ParseLineLocked(string line)
     {
         if (string.IsNullOrWhiteSpace(line))
             return null;
@@ -232,7 +282,7 @@ public sealed class WorkshopLogReader
         var removeUnsubscribed = RemoveUnsubscribedRegex.Match(message);
         if (removeUnsubscribed.Success && uint.TryParse(removeUnsubscribed.Groups["id"].Value, out var removeUnsubId))
         {
-            var reason = _lastUnsubscribeLine.ContainsKey(removeUnsubId)
+            var reason = _lastUnsubscribeLine.Remove(removeUnsubId)
                 ? "用户取消订阅"
                 : "取消订阅记录";
             _lastRemoval[removeUnsubId] = LogEventKind.RemovalUnsubscribed;
@@ -256,6 +306,11 @@ public sealed class WorkshopLogReader
         var changed = ChangedRegex.Match(message);
         if (changed.Success && uint.TryParse(changed.Groups["id"].Value, out var changedId))
         {
+            // 内容又回来了（工坊更新）：上一次"内容消失"的历史到此过期。
+            // 留着它会让未来的真实下架被误判成取消订阅，从而不备份、直接删影子。
+            _lastRemoval.Remove(changedId);
+            _lastRemovalEvent.Remove(changedId);
+            _lastFailure.Remove(changedId);
             return new WorkshopLogEvent(LogEventKind.ChangedCached, changedId, timestamp, message, lineNumber, changed.Groups["manifest"].Value);
         }
 

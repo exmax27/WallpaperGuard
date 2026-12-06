@@ -80,9 +80,23 @@ public sealed class AppConfig
             return created;
         }
 
+        string text;
         try
         {
-            var text = PathUtil.ReadAllTextLimited(configPath, 4 * 1024 * 1024);
+            text = PathUtil.ReadAllTextLimited(configPath, 4 * 1024 * 1024);
+        }
+        catch (Exception readEx) when (readEx is IOException or UnauthorizedAccessException)
+        {
+            // 读不出来（文件被占用/权限不足）不等于内容损坏：改名重写会连用户设置一起丢。
+            // 本次用默认配置继续跑，原文件留在原地等下次启动再读（v1.1.24）。
+            log.Error($"配置文件读取失败，本次使用默认配置（原文件保持不变）：{configPath}", readEx);
+            var fallback = new AppConfig();
+            fallback.ApplyRuntimeLimits();
+            return fallback;
+        }
+
+        try
+        {
             var config = JsonSerializer.Deserialize<AppConfig>(text, JsonOptions) ?? new AppConfig();
             // 单个路径为空/非法只退回该项默认值，绝不让整份配置被判为“无法解析”而改名重写：
             // 那样会连 IgnoreItemIds、AppId 等用户设置一起丢掉（阶段二 #1）。
@@ -100,6 +114,7 @@ public sealed class AppConfig
                 }
             }
 
+            config.ApplyRuntimeLimits();
             return config;
         }
         catch (Exception ex)
@@ -116,6 +131,7 @@ public sealed class AppConfig
 
             log.Error($"配置文件无法解析，已保留为 {bad}，本次使用默认配置。", ex);
             var created = new AppConfig();
+            created.ApplyRuntimeLimits();
             created.SaveAt(configPath);
             return created;
         }
@@ -127,6 +143,17 @@ public sealed class AppConfig
         if (problems.Count > 0)
             throw new ArgumentException(string.Join("；", problems), nameof(AppConfig));
 
+        ApplyRuntimeLimits();
+    }
+
+    /// <summary>
+    /// 把运行期参数抬到安全下限，不抛异常、不动路径。
+    /// 加载链必须调它：手改 config.json 写成 <c>"PollSeconds": 0</c> 会让
+    /// <c>Task.Delay(TimeSpan.FromSeconds(0))</c> 抛 ArgumentOutOfRange，
+    /// 被轮询循环当成“日志监听失败”吞掉，保护从此静默停摆（v1.1.24）。
+    /// </summary>
+    public void ApplyRuntimeLimits()
+    {
         if (UpdateRefreshDelaySeconds < 1) UpdateRefreshDelaySeconds = 1;
         if (PollSeconds < 1) PollSeconds = 1;
         AutoReconcileSeconds = AutoReconcilePolicy.Clamp(AutoReconcileSeconds);

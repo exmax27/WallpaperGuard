@@ -60,6 +60,12 @@ internal static class NativeMethods
     internal const ushort FofNoConfirmMkDir = 0x0200;
     internal const ushort FofNoErrorUi = 0x0400;
 
+    /// <summary>
+    /// 目标卷没有回收站（或回收站放不下）时，仍然弹"将永久删除"的确认框，而不是静默变成永久删除。
+    /// 与 FOF_ALLOWUNDO 配合使用：能把不可逆操作变成"用户显式同意"。
+    /// </summary>
+    internal const ushort FofWantNukeWarning = 0x4000;
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct SHFileOpStruct
     {

@@ -72,6 +72,12 @@ public sealed class Logger : IDisposable
             {
                 try
                 {
+                    // 只删自己命名域内的文件：guard-yyyyMMdd.log。
+                    // --log-dir 可以指向共享目录，别的程序也可能写 guard-*.log，
+                    // 名字不是我这种日期格式的一律不动（v1.1.24）。
+                    if (!IsOwnLogName(Path.GetFileNameWithoutExtension(file)))
+                        continue;
+
                     if (File.GetLastWriteTime(file) < cutoff)
                         File.Delete(file);
                 }
@@ -85,5 +91,23 @@ public sealed class Logger : IDisposable
         {
             // 忽略清理失败。
         }
+    }
+
+    /// <summary>
+    /// 判断文件名（不含扩展名）是否严格等于 <c>guard-yyyyMMdd</c>。
+    /// 用来把“清理”限制在自己写的那种日志上，避免误删同目录里别人同前缀的文件。
+    /// </summary>
+    private static bool IsOwnLogName(string nameWithoutExtension)
+    {
+        const string prefix = "guard-";
+        if (!nameWithoutExtension.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+
+        var stamp = nameWithoutExtension.Substring(prefix.Length);
+        if (stamp.Length != 8)
+            return false;
+
+        return DateTime.TryParseExact(stamp, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _);
     }
 }
