@@ -123,15 +123,24 @@ namespace WallpaperGuard.Setup
             _log.Font = new Font("Consolas", 9F, FontStyle.Regular, GraphicsUnit.Point);
             _log.Size = new Size(596, 210);
             _log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            // v1.1.27：卸载现在会删影子目录与配置日志，这句旧文案反过来了必须改。
             _log.Text = "点「开始安装」把程序文件写入上面的目录。" + Environment.NewLine +
-                        "影子目录、备份目录、配置和日志都不在这个目录里，卸载时也不会被删除。";
+                        "影子目录、备份目录、配置和日志都不在这个目录里。" + Environment.NewLine +
+                        "卸载会删掉程序文件、影子目录与配置日志；备份目录永远不动。";
             Controls.Add(_log);
             y += 220;
 
             _status.Location = new Point(22, y);
             _status.Size = new Size(400, 24);
             _status.ForeColor = Color.FromArgb(110, 118, 130);
-            _status.Text = "准备就绪。";
+            // v1.1.26：默认目录改成「先找已安装的那份」之后，这里要说清楚找没找到、找到的是哪一版，
+            // 否则用户只会看到路径凭空变成另一个目录。
+            var existingVersion = Installer.ReadInstallVersion(opts.TargetDir);
+            _status.Text = existingVersion == null
+                ? "准备就绪。"
+                : "检测到已安装版本 " + existingVersion + "，本次将原地升级为 " + Installer.AppVersion + "。";
+            if (existingVersion != null)
+                Text = "WallpaperGuard 安装程序 " + Installer.AppVersion + "（升级 " + existingVersion + "）";
             Controls.Add(_status);
 
             _install.Text = "开始安装";

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -18,10 +20,19 @@ namespace WallpaperGuard.Setup
         internal const string BundleResource = "payload.bundle";
         internal const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WallpaperGuard";
 
+        /// <summary>卸载器的临时副本（写在注册表的卸载命令里）：自己躺在这，才删得掉整个安装目录。</summary>
+        internal const string UninstallTempPrefix = "Wallguard-Uninstall-";
+
         [STAThread]
         private static void Main(string[] args)
         {
             var opts = Options.Parse(args);
+
+            // v1.1.27：--from-temp 把自己复制到 %TEMP% 再启动，原进程立刻退出。
+            // 安装目录里不留一份 4 MB 的卸载器（删不掉自己、装着还会被当成「没卸干净」），
+            // 注册表登记的命令走这条路；正常路径由 Process.Start 直接拉起新进程，这里只是保险。
+            if (opts.FromTemp && RelaunchSelfFromTemp(opts.Silent))
+                return;
 
             if (opts.Silent)
             {
@@ -35,6 +46,15 @@ namespace WallpaperGuard.Setup
                 {
                     // 没有真实控制台（被重定向）时设置会失败，忽略。
                 }
+            }
+
+            if (opts.PrintDir)
+            {
+                // v1.1.26：只回答「会装到哪」，什么都不写。用来核实「自动找低版本目录」到底找到了没有。
+                AttachConsole(-1);
+                Console.WriteLine(Installer.DefaultTargetDir);
+                Environment.ExitCode = 0;
+                return;
             }
 
             if (!opts.Silent)
@@ -65,6 +85,125 @@ namespace WallpaperGuard.Setup
             }
         }
 
+        /// <summary>
+        /// 清掉以前留下的临时副本（v1.1.27）。正常的副本由 cmd 在本进程退出后删除；
+        /// 崩溃 / 断电 / 被任务管理器结束时会剩下几 MB 的孤儿——超过一天的一律视为孤儿。
+        /// </summary>
+        private static void CleanupStaleTempCopies()
+        {
+            try
+            {
+                var temp = Path.GetTempPath();
+                foreach (var file in Directory.EnumerateFiles(temp, UninstallTempPrefix + "*.exe"))
+                {
+                    try
+                    {
+                        if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalDays < 1)
+                            continue;
+                        File.Delete(file);
+                    }
+                    catch
+                    {
+                        // 正在被别的进程用着就下次再说。
+                    }
+                }
+            }
+            catch
+            {
+                // 临时目录列不出来不影响卸载。
+            }
+        }
+
+        /// <summary>
+        /// 把自身复制到 %TEMP% 并按同样的参数重新启动（--from-temp），成功返回 true。
+        /// 返回 false（临时目录写不进去）时调用方要接着往下走，就地卸载——不能什么都不做就退出。
+        /// </summary>
+        private static bool RelaunchSelfFromTemp(bool silent)
+        {
+            try
+            {
+                var self = Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(self) || !File.Exists(self))
+                    return false;
+
+                CleanupStaleTempCopies();
+
+                var copy = Path.Combine(Path.GetTempPath(),
+                    UninstallTempPrefix + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
+                File.Copy(self, copy, true);
+
+                // v1.1.27：把「自己现在所在的目录」明确告诉临时副本——它躺在 %TEMP% 里，
+                // 再想靠 DetectExistingInstallDir 猜安装位，就可能猜回别的目录（用户报的「卸载完目录还在」）。
+                // 只有当这个目录里真有主程序时才算数：用户把卸载器单独拷到桌面双击时，仍走原来的探测。
+                var arguments = StripFromTemp(Environment.GetCommandLineArgs());
+                var selfDir = Path.GetDirectoryName(self);
+                if (!string.IsNullOrEmpty(selfDir) && File.Exists(Path.Combine(selfDir, AppExe)))
+                    arguments = "--dir \"" + selfDir + "\" " + arguments;
+
+                var started = Process.Start(new ProcessStartInfo(copy, arguments)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                return started != null;
+            }
+            catch (Exception ex)
+            {
+                // 静默模式下弹窗会让脚本永远等下去（QuietUninstallString 就带 --silent）。
+                if (silent)
+                    Console.Error.WriteLine("无法把卸载程序复制到临时目录：" + ex.Message);
+                else
+                    MessageBox.Show("无法把卸载程序复制到临时目录：" + ex.Message + Environment.NewLine +
+                        "改为就地卸载（卸载程序本身会留在安装目录里）。", "WallpaperGuard",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 其余参数照抄，但**不再带 --from-temp**——带着它复制出来的副本会继续把自己再复制一次，无限套娃。
+        /// 路径可能带空格，一律加引号。
+        /// </summary>
+        private static string StripFromTemp(string[] commandLine)
+        {
+            var parts = new List<string>();
+            // [0] 是 exe 自身路径，跳过。
+            for (var i = 1; i < commandLine.Length; i++)
+            {
+                if (string.Equals(commandLine[i], "--from-temp", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                parts.Add(commandLine[i].IndexOf(' ') >= 0 ? "\"" + commandLine[i] + "\"" : commandLine[i]);
+            }
+
+            return string.Join(" ", parts.ToArray());
+        }
+
+        /// <summary>
+        /// 卸载到底该删哪个目录（v1.1.27）。顺序：命令行明确给了 --dir 就用它（卸载命令、临时副本、
+        /// 脚本都走这条）；否则看**卸载器自己现在躺在哪**——它本来就在安装目录里，
+        /// 这是唯一可靠的事实，比让 DefaultTargetDir 去猜注册表和几个常见路径靠谱。
+        /// 猜错的后果就是用户报的那句「卸载完了目录还在、软件还能打开」。
+        /// </summary>
+        private static string ResolveTarget(Options opts)
+        {
+            if (opts.DirSpecified)
+                return opts.TargetDir;
+
+            try
+            {
+                var selfDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                if (!string.IsNullOrEmpty(selfDir) && File.Exists(Path.Combine(selfDir, AppExe)))
+                    return Path.GetFullPath(selfDir);
+            }
+            catch
+            {
+                // 取不到自身路径就退回默认探测结果。
+            }
+
+            return opts.TargetDir;
+        }
+
         private static void RunInstall(Options opts)
         {
             if (opts.Silent)
@@ -81,26 +220,86 @@ namespace WallpaperGuard.Setup
 
         private static void RunUninstall(Options opts)
         {
-            var target = opts.TargetDir;
+            var target = ResolveTarget(opts);
 
             if (opts.Silent)
             {
-                Console.WriteLine(Installer.Uninstall(target));
+                var silentLog = Installer.Uninstall(target, opts.KeepData);
+                Console.WriteLine(silentLog);
                 Environment.ExitCode = 0;
                 return;
             }
 
-            var answer = MessageBox.Show(
-                "将从下面的目录删除 WallpaperGuard 程序文件：" + Environment.NewLine + Environment.NewLine +
-                target + Environment.NewLine + Environment.NewLine +
-                "影子目录与备份目录不会被删除（那里可能有你唯一的壁纸副本，请自行确认后再处理）。" +
-                Environment.NewLine + Environment.NewLine + "继续卸载吗？",
-                "卸载 WallpaperGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (answer != DialogResult.Yes)
-                return;
+            if (!opts.Confirmed)
+            {
+                var answer = MessageBox.Show(
+                    "将从下面的目录删除 WallpaperGuard 程序文件：" + Environment.NewLine + Environment.NewLine +
+                    target + Environment.NewLine + Environment.NewLine +
+                    "同时会删除影子目录（做好的壁纸副本）与配置、日志。" + Environment.NewLine +
+                    "备份目录不会被删除——那里可能有你唯一的壁纸副本，需要你自己确认后再处理。" +
+                    Environment.NewLine + Environment.NewLine + "继续卸载吗？",
+                    "卸载 WallpaperGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (answer != DialogResult.Yes)
+                    return;
 
-            var log = Installer.Uninstall(target);
+                // 用户双击安装目录里这份卸载器时，本进程占着目录里的一份 exe：
+                // 就算把其它文件全删了，它自己也删不掉（改名的登记要管理员权限），
+                // 目录于是继续留着——用户报的「卸载完目录还在」就是这么来的。
+                // 所以先把自己复制到 %TEMP%，交给带 --confirmed 的副本去干活（不再二次确认），本进程立刻退出。
+                if (RelaunchFromTemp(target, opts.KeepData))
+                    return;
+                // 复制不过去（临时目录不可写）时退回就地执行：至少把程序文件删干净，
+                // 卸载器本身留着并在日志里说明。
+            }
+
+            var log = Installer.Uninstall(target, opts.KeepData);
             MessageBox.Show(log, "卸载完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// 把卸载器自己复制到 %TEMP% 再启动一次（v1.1.27），成功返回 true。
+        /// 注册表里登记的卸载命令本来就走的这条路（见 <see cref="Installer.WriteUninstallEntry"/> 的 --from-temp），
+        /// 用户手工双击安装目录里的 WallpaperGuard-Uninstall.exe 时也得补上，否则「卸载完目录还在」。
+        /// 副本是静默的，所以必须带 --confirmed：用户刚刚在对话框里点过「是」，
+        /// 不能再让他在临时副本里点第二次（那样看着像「点了没反应，卸载器还在」）。
+        /// </summary>
+        private static bool RelaunchFromTemp(string target, bool keepData)
+        {
+            try
+            {
+                var self = Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(self) || !File.Exists(self))
+                    return false;
+
+                var tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');
+                if (Path.GetFullPath(self).StartsWith(tempRoot + "\\", StringComparison.OrdinalIgnoreCase))
+                    return false; // 已经在临时副本里跑了
+
+                CleanupStaleTempCopies();
+
+                var copy = Path.Combine(Path.GetTempPath(),
+                    UninstallTempPrefix + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
+                File.Copy(self, copy, true);
+
+                // 不带 --silent：副本跑完还要弹「卸载完成」给用户看一眼（--confirmed 只是跳过二次确认）。
+                var arguments = "--uninstall --confirmed --dir \"" + target + "\"";
+                if (keepData)
+                    arguments += " --keep-data";
+
+                var started = Process.Start(new ProcessStartInfo(copy, arguments)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                return started != null;
+            }
+            catch (Exception ex)
+            {
+                // 临时目录写不进去（少见）：退回到就地卸载，别因此让卸载停住。
+                // 就地跑的后果是卸载器自己留着，日志里会如实写「卸载程序本身仍在」。
+                Debug.WriteLine("复制卸载器到临时目录失败：" + ex.Message);
+                return false;
+            }
         }
 
         [DllImport("kernel32.dll")]
@@ -117,6 +316,19 @@ namespace WallpaperGuard.Setup
         public bool DesktopShortcut { get; private set; }
         public bool StartMenuShortcut { get; private set; }
         public bool Register { get; private set; }
+        public bool PrintDir { get; private set; }
+
+        /// <summary>v1.1.27：卸载时保留配置与日志目录（默认会一起删掉）。</summary>
+        public bool KeepData { get; private set; }
+
+        /// <summary>v1.1.27：安装时把自身复制到 %TEMP% 再启动，安装目录里不留一份卸载器。</summary>
+        public bool FromTemp { get; private set; }
+
+        /// <summary>命令行里到底有没有给 --dir（没给时才允许用「卸载器自己所在的目录」兜底）。</summary>
+        public bool DirSpecified { get; private set; }
+
+        /// <summary>用户已经在上一轮对话框里确认过（临时副本用，不再弹二次确认）。</summary>
+        public bool Confirmed { get; private set; }
 
         private Options()
         {
@@ -137,7 +349,10 @@ namespace WallpaperGuard.Setup
                 {
                     case "--dir":
                         if (i + 1 < args.Length && args[i + 1].Trim().Length > 0)
+                        {
                             options.TargetDir = Path.GetFullPath(args[++i]);
+                            options.DirSpecified = true;
+                        }
                         break;
                     case "--silent":
                         options.Silent = true;
@@ -156,6 +371,18 @@ namespace WallpaperGuard.Setup
                         break;
                     case "--no-register":
                         options.Register = false;
+                        break;
+                    case "--print-dir":
+                        options.PrintDir = true;
+                        break;
+                    case "--keep-data":
+                        options.KeepData = true;
+                        break;
+                    case "--from-temp":
+                        options.FromTemp = true;
+                        break;
+                    case "--confirmed":
+                        options.Confirmed = true;
                         break;
                 }
             }

@@ -13,15 +13,111 @@ namespace WallpaperGuard.Setup
 {
     internal static class Installer
     {
-        /// <summary>默认装到 D:\WallpaperGuard\app（与现有安装位一致）；没有 D: 盘就用用户的 Programs 目录。</summary>
+        /// <summary>
+        /// 默认安装目录（v1.1.26）：先找本机已经装过的那份——旧版装在哪就升级到哪，
+        /// 找不到才回落到 D:\WallpaperGuard\app（与现有安装位一致），没有 D: 盘再用用户的 Programs 目录。
+        /// </summary>
         public static string DefaultTargetDir
         {
             get
             {
+                var existing = DetectExistingInstallDir();
+                if (existing != null)
+                    return existing;
+
                 return Directory.Exists(@"D:\")
                     ? @"D:\WallpaperGuard\app"
                     : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                         @"Programs\WallpaperGuard");
+            }
+        }
+
+        /// <summary>
+        /// 查本机已经装在哪（v1.1.26）。用户抱怨「新版安装时不找低版本目录，得自己找路径去覆盖」——
+        /// 证据来源按可靠度排：自启动项里的 exe 路径 → 「应用和功能」登记的 InstallLocation → 几个常见位置。
+        /// 只认目录里真有 WallpaperGuard.exe 的那一个；都没有返回 null。
+        /// </summary>
+        internal static string DetectExistingInstallDir()
+        {
+            var candidates = new List<string>();
+
+            var fromRun = ReadAutoStartDir();
+            if (fromRun != null)
+                candidates.Add(fromRun);
+
+            var fromRegistry = ReadRegisteredInstallLocation();
+            if (fromRegistry != null)
+                candidates.Add(fromRegistry);
+
+            candidates.Add(@"D:\WallpaperGuard\app");
+            candidates.Add(@"C:\WallpaperGuard\app");
+            candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                @"Programs\WallpaperGuard"));
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(programFiles))
+                candidates.Add(Path.Combine(programFiles, @"WallpaperGuard"));
+
+            foreach (var candidate in candidates)
+            {
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(candidate))
+                        continue;
+
+                    var dir = Path.GetFullPath(candidate);
+                    if (File.Exists(Path.Combine(dir, Program.AppExe)))
+                        return dir;
+                }
+                catch
+                {
+                    // 路径本身不合法就试下一个。
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>自启动项（HKCU Run）里指向本程序的那条 exe 所在目录；便携安装只留得下这个线索。</summary>
+        private static string ReadAutoStartDir()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(
+                           @"Software\Microsoft\Windows\CurrentVersion\Run", false))
+                {
+                    if (key == null)
+                        return null;
+
+                    var command = key.GetValue("WallpaperGuard") as string;
+                    if (string.IsNullOrWhiteSpace(command))
+                        return null;
+
+                    var exe = ExtractExecutablePath(command);
+                    if (string.IsNullOrWhiteSpace(exe))
+                        return null;
+
+                    return Path.GetDirectoryName(exe);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>「应用和功能」里登记的安装位置。</summary>
+        private static string ReadRegisteredInstallLocation()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(Program.UninstallKey, false))
+                {
+                    return key == null ? null : key.GetValue("InstallLocation") as string;
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -170,48 +266,132 @@ namespace WallpaperGuard.Setup
             Directory.CreateDirectory(target);
             log.AppendLine("安装目录：" + target);
 
-            var stopped = StopRunning(target);
+            // v1.1.26：覆盖安装要先说清楚「盖掉的是哪一版」。
+            var previousVersion = ReadInstallVersion(target);
+            if (previousVersion != null)
+                log.AppendLine("检测到已安装版本 " + previousVersion + "，本次覆盖为 " + AppVersion + "。");
+
+            var stopped = StopRunning(target, log);
             if (stopped > 0)
                 log.AppendLine("已结束正在运行的实例：" + stopped + " 个");
 
-            var files = ReadPayload();
-            if (files.Count == 0)
+            var payload = ReadPayload();
+            if (payload.Count == 0)
                 throw new InvalidOperationException("安装包内没有可安装的文件（payload 资源为空）。");
 
-            // Windows 的 .exe 正在被自己执行时无法覆盖：先把自己拷贝成临时名再写。
+            // 卸载程序 = 本 exe 的一份拷贝，靠 --uninstall 走卸载分支。
             var self = Assembly.GetExecutingAssembly().Location;
-            long written = 0;
-            var writtenCount = 0;
-            // 自包含包有 250 个文件（含 .NET 运行时），逐条打日志会刷爆窗口；超过 40 个只打汇总。
-            var verbose = files.Count <= 40;
-            foreach (var file in files)
+            if (File.Exists(self))
+                payload.Add(new KeyValuePair<string, byte[]>(Program.UninstallExe, File.ReadAllBytes(self)));
+
+            // 安装包自己可能就放在安装目录里：正在运行的这个 exe 换不掉，跳过它（旧版也一样）。
+            var planned = new List<KeyValuePair<string, byte[]>>();
+            foreach (var file in payload)
             {
-                var dest = Path.Combine(target, file.Key);
-                if (string.Equals(Path.GetFullPath(dest), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+                var relative = file.Key.Replace('/', '\\').TrimStart('\\');
+                if (relative.Length == 0)
                     continue;
 
-                // 自带运行时会有语言子目录（如 zh-Hans\xxx.resources.dll），先建父目录。
-                var parent = Path.GetDirectoryName(dest);
-                if (!string.IsNullOrEmpty(parent))
-                    Directory.CreateDirectory(parent);
+                var dest = Path.Combine(target, relative);
+                if (string.Equals(Path.GetFullPath(dest), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+                {
+                    log.AppendLine("  跳过 " + relative + "（正在运行的安装包自身）");
+                    continue;
+                }
 
-                File.WriteAllBytes(dest, file.Value);
-                written += file.Value.Length;
-                writtenCount++;
-                if (verbose)
-                    log.AppendLine("  已写入 " + file.Key + "（" + file.Value.Length.ToString("N0") + " 字节）");
+                planned.Add(new KeyValuePair<string, byte[]>(relative, file.Value));
             }
 
-            if (!verbose)
-                log.AppendLine("  已写入 " + writtenCount + " 个文件，共 " + (written / 1024.0 / 1024.0).ToString("N1") + " MB");
+            if (planned.Count == 0)
+                throw new InvalidOperationException("安装包内没有可安装的文件（payload 资源为空）。");
 
-            // 卸载程序 = 本 exe 的一份拷贝，靠 --uninstall 走卸载分支。
-            var uninstallPath = Path.Combine(target, Program.UninstallExe);
-            if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(uninstallPath), StringComparison.OrdinalIgnoreCase)
-                && File.Exists(self))
+            // 自包含包有 250 个文件（含 .NET 运行时），逐条打日志会刷爆窗口；超过 40 个只打汇总。
+            var verbose = planned.Count <= 40;
+
+            // 三步走（v1.1.26）：①全部解到安装目录里的临时目录（同卷）→ ②逐个换位，换下来的旧文件留作回滚 →
+            // ③全成功才删旧文件，任何一个换不掉就整批回滚。
+            // 老实现是「边读 payload 边 WriteAllBytes 覆盖」：中途有一个文件被占用（旧版还在跑、杀软正扫、
+            // 句柄还没释放）就抛异常，目录里留下「一半新一半旧」的半成品，下一次连程序都起不来——
+            // 这正是「覆盖低版本时安装失败」的现场。
+            var stage = Path.Combine(target, ".setup-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            var backup = Path.Combine(stage, ".previous");
+            Directory.CreateDirectory(stage);
+            long written = 0;
+            var keepStage = false;
+
+            try
             {
-                File.Copy(self, uninstallPath, true);
-                log.AppendLine("  已写入 " + Program.UninstallExe);
+                foreach (var file in planned)
+                {
+                    var staged = Path.Combine(stage, file.Key);
+                    var stagedParent = Path.GetDirectoryName(staged);
+                    if (!string.IsNullOrEmpty(stagedParent))
+                        Directory.CreateDirectory(stagedParent);
+
+                    File.WriteAllBytes(staged, file.Value);
+                    written += file.Value.Length;
+                }
+
+                log.AppendLine("  已解出 " + planned.Count + " 个文件，共 " + (written / 1024.0 / 1024.0).ToString("N1") + " MB");
+
+                var failures = ApplyFiles(stage, backup, target, planned, verbose ? log : null, out var dirtyRollback, out var pendingReboot);
+
+                // 暂存目录必须留下两种情况：回滚时还有文件没还原（dirtyRollback），或还有文件排队等重启替换。
+                // 后者在「登记不上」时会被剔掉，所以只能按剔除后的结果算，不能按 ApplyFiles 内部当时的计数。
+                keepStage = dirtyRollback || pendingReboot.Count > 0;
+
+                if (keepStage)
+                    log.AppendLine("  暂存目录暂不清理：" + stage);
+
+                if (pendingReboot.Count > 0)
+                {
+                    log.AppendLine("  其中 " + pendingReboot.Count + " 个文件被占用，已登记为下次重启时替换：");
+                    foreach (var name in pendingReboot)
+                        log.AppendLine("    " + name);
+                }
+                if (failures.Count == 0)
+                {
+                    // v1.1.26：写完不算完，逐个按字节数核对一遍。安装包报「完成」但盘上还是旧文件，
+                    // 是覆盖安装最难查的一类故障（前几次的失败恰恰没人能证明到底换成了没有）。
+                    var mismatched = VerifyInstalled(target, planned, pendingReboot);
+                    if (mismatched.Count > 0)
+                    {
+                        log.AppendLine("  安装后核对不一致（文件被别处改回或被占用）：");
+                        foreach (var name in mismatched)
+                            log.AppendLine("    " + name);
+
+                        throw new InvalidOperationException(
+                            "安装包已写入，但核对时发现 " + mismatched.Count + " 个文件与安装包不一致。" + Environment.NewLine +
+                            "请退出 WallpaperGuard 后重新安装一次。" + Environment.NewLine +
+                            "不一致：" + string.Join("、", mismatched.ToArray()));
+                    }
+
+                    if (pendingReboot.Count == 0)
+                        log.AppendLine("  已核对 " + planned.Count + " 个文件与安装包一致。");
+                }
+
+                if (failures.Count > 0)
+                {
+                    log.AppendLine("  有 " + failures.Count + " 个文件换不掉，已回滚到安装前的状态：");
+                    foreach (var name in failures.Count > 8 ? failures.GetRange(0, 8) : failures)
+                        log.AppendLine("    " + name);
+                    if (failures.Count > 8)
+                        log.AppendLine("    …另有 " + (failures.Count - 8) + " 个");
+
+                    throw new InvalidOperationException(
+                        "有 " + failures.Count + " 个程序文件正被占用，安装没有生效（旧版本原样保留）。" + Environment.NewLine +
+                        "请先退出 WallpaperGuard（托盘右键 → 退出）再装一次；实在退不掉就重启电脑后再装。" + Environment.NewLine +
+                        "占用：" + string.Join("、", failures.GetRange(0, Math.Min(4, failures.Count)).ToArray()) +
+                        (failures.Count > 4 ? " 等 " + failures.Count + " 个文件" : ""));
+                }
+            }
+            finally
+            {
+                // 只有「有文件没还原」或「有文件等重启替换」时才留下暂存目录；
+                // 其余情况整棵删掉——自包含包会在暂存目录里建出运行时的子目录树，
+                // 只按「是否为空」判断会把一堆空目录永久留在安装目录里（旧实现就漏了这一步）。
+                if (!keepStage)
+                    TryDeleteTree(stage);
             }
 
             if (startMenu)
@@ -246,7 +426,7 @@ namespace WallpaperGuard.Setup
             return log.ToString();
         }
 
-        public static string Uninstall(string targetDir)
+        public static string Uninstall(string targetDir, bool keepData = false)
         {
             var log = new StringBuilder();
             var target = Path.GetFullPath(targetDir);
@@ -260,21 +440,29 @@ namespace WallpaperGuard.Setup
                 return log.ToString();
             }
 
-            var stopped = StopRunning(target);
+            var stopped = StopRunning(target, log);
             if (stopped > 0)
                 log.AppendLine("已结束正在运行的实例：" + stopped + " 个");
 
             DeleteShortcuts(target, log);
             DeleteUninstallEntry(target, log);
 
+            // 先去掉开机自启动，否则删完文件下次开机还会尝试拉起。
+            TryRemoveAutoStart(target, log);
+
+            // 影子目录与配置日志由主程序自己删（v1.1.27）：影子根的归属判据、便携数据目录的位置
+            // 都在主程序那边，卸载器只有一份 net48 的拷贝，抄过来的判据迟早会和正式实现走岔。
+            // 必须在删安装目录之前做——运行时这两样都不在安装目录里，但万一用户把它们指到了
+            // 安装目录的子目录，先删子目录再删父目录才删得干净。
+            RunCleanupViaApp(target, keepData, log);
+
             if (!Directory.Exists(target))
             {
                 log.AppendLine("安装目录已不存在，无需删除。");
+                log.AppendLine();
+                AppendUninstallSummary(log, keepData);
                 return log.ToString();
             }
-
-            // 先去掉开机自启动，否则删完文件下次开机还会尝试拉起。
-            TryRemoveAutoStart(target, log);
 
             var self = Assembly.GetExecutingAssembly().Location;
             foreach (var file in Directory.EnumerateFiles(target))
@@ -300,36 +488,267 @@ namespace WallpaperGuard.Setup
             foreach (var dir in Directory.EnumerateDirectories(target))
             {
                 // 便携模式（--portable）把配置/状态/日志放在 <安装目录>\data，那是用户数据，不能跟着程序一起删。
+                // v1.1.27：--keep-data 时连 data 也留着（用户可能在便携模式里存着自己也没备份的配置）。
                 if (string.Equals(Path.GetFileName(dir), PortableDataFolderName, StringComparison.OrdinalIgnoreCase))
                 {
-                    log.AppendLine("  保留目录 " + Path.GetFileName(dir) + "（便携模式的数据，请自行确认后再处理）");
+                    if (keepData)
+                    {
+                        log.AppendLine("  保留目录 " + Path.GetFileName(dir) + "（--keep-data）");
+                        continue;
+                    }
+
+                    if (TryDeleteDirectoryTree(dir, log))
+                        log.AppendLine("  已删除目录 " + Path.GetFileName(dir));
                     continue;
                 }
 
-                try
-                {
-                    Directory.Delete(dir, true);
+                if (TryDeleteDirectoryTree(dir, log))
                     log.AppendLine("  已删除目录 " + Path.GetFileName(dir));
-                }
-                catch (Exception ex)
-                {
-                    log.AppendLine("  跳过目录 " + Path.GetFileName(dir) + "（" + ex.Message + "）");
-                }
             }
 
-            // 正在运行的 exe 删不掉：登记成"下次重启时删除"，别把一个 4 MB 的卸载程序永远留在盘上。
+            // 卸载器自己删不掉自己（映像还映射着）。正常运行路径上它已经从安装目录复制到了 %TEMP%，
+            // 所以这里删的是临时副本——安装目录里那份在上一轮遍历文件时已经被删掉了。
             var selfPath = Assembly.GetExecutingAssembly().Location;
-            if (File.Exists(selfPath) && MoveFileEx(selfPath, null, MoveFileDelayUntilReboot))
-                log.AppendLine("  卸载程序本身会在下次重启后自动删除");
-            else
+            if (File.Exists(selfPath) && !TryDeleteSelfAfterExit(selfPath, log))
                 log.AppendLine("  卸载程序本身仍在：" + selfPath + "（可手动删除）");
 
+            // 最后一步：安装目录空了就删掉它本身——「卸载完目录还在」正是用户报的那个问题。
+            TryDeleteEmptyInstallDir(target, log);
+
             log.AppendLine();
-            log.AppendLine("程序文件已移除。以下内容保留未动，请自行确认后再处理：");
-            log.AppendLine("  · 上一步里跳过的文件（通常正被占用）");
-            log.AppendLine("  · 配置与日志：%APPDATA%\\WallpaperGuard");
-            log.AppendLine("  · 影子目录、备份目录（可能在别的盘，里面是你的壁纸副本）");
+            AppendUninstallSummary(log, keepData);
             return log.ToString();
+        }
+
+        /// <summary>卸载收尾的固定说明（v1.1.27：影子目录已删除，备份目录永远保留）。</summary>
+        private static void AppendUninstallSummary(StringBuilder log, bool keepData)
+        {
+            log.AppendLine("卸载完成。");
+            log.AppendLine("  · 已删除：程序文件、快捷方式、「应用和功能」登记、开机自启动、影子目录");
+            if (!keepData)
+                log.AppendLine("  · 已删除：配置与日志目录（--keep-data 可保留）");
+            else
+                log.AppendLine("  · 已保留：配置与日志目录（--keep-data）");
+
+            // 备份目录是唯一「删了就回不来」的东西，这里必须把话说死。
+            log.AppendLine("  · 保留未动：备份目录——里面是你的壁纸副本，卸载不会碰它，需要自己确认后再处理");
+        }
+
+        private static bool TryDeleteDirectoryTree(string dir, StringBuilder log)
+        {
+            try
+            {
+                ClearReadOnlyTree(dir);
+                Directory.Delete(dir, true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  跳过目录 " + Path.GetFileName(dir) + "（" + ex.Message + "）");
+                return false;
+            }
+        }
+
+        private static void ClearReadOnlyTree(string dir)
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        var attributes = File.GetAttributes(file);
+                        if ((attributes & FileAttributes.ReadOnly) != 0)
+                            File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                    }
+                    catch
+                    {
+                        // 单个文件清不掉就继续，交给最终的 Delete 报错。
+                    }
+                }
+            }
+            catch
+            {
+                // 枚举失败同样交给 Delete。
+            }
+        }
+
+        /// <summary>安装目录删空了就把目录本身也删掉：留一个空壳目录，用户会以为没卸载干净。</summary>
+        private static void TryDeleteEmptyInstallDir(string target, StringBuilder log)
+        {
+            try
+            {
+                if (!Directory.Exists(target))
+                    return;
+
+                // net48 的 Directory.EnumerateFileSystemEntries 是惰性枚举，这里只要「空不空」，
+                // 用 GetFileSystemEntries 一次取回更直接（也不用为 IEnumerator 套 using）。
+                var remaining = Directory.GetFileSystemEntries(target);
+                if (remaining.Length > 0)
+                {
+                    log.AppendLine("  安装目录里还有 " + Path.GetFileName(remaining[0]) + " 等未删除的内容，目录本身先留着：" + target);
+                    return;
+                }
+
+                Directory.Delete(target, false);
+                log.AppendLine("  已删除安装目录：" + target);
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  安装目录未能删除（" + ex.Message + "）：" + target);
+            }
+        }
+
+        /// <summary>
+        /// 调用主程序做卸载收尾（删影子目录 / 配置日志）。主程序不在、跑不起来、没给出结果时
+        /// 返回 false 并把原因写进日志——绝不猜一个影子目录去删。
+        /// </summary>
+        private static bool RunCleanupViaApp(string target, bool keepData, StringBuilder log)
+        {
+            try
+            {
+                var exe = Path.Combine(target, Program.AppExe);
+                if (!File.Exists(exe))
+                {
+                    log.AppendLine("  跳过影子目录清理：安装目录里没有 " + Program.AppExe);
+                    return false;
+                }
+
+                var reportPath = Path.Combine(Path.GetTempPath(),
+                    "WallpaperGuard-cleanup-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
+
+                var arguments = "--uninstall-cleanup --cleanup-report \"" + reportPath + "\"";
+
+                // 便携模式（--portable）把配置/状态/日志放在 <安装目录>\data：不告诉主程序这一点，
+                // 它会去读 %APPDATA% 里那份（可能根本不存在，也可能是另一台机器的旧配置），
+                // 按错误的影子路径去删或者干脆不删。目录在就按便携模式跑。
+                if (Directory.Exists(Path.Combine(target, PortableDataFolderName)))
+                    arguments += " --portable";
+
+                if (keepData)
+                    arguments += " --keep-data";
+
+                var start = new ProcessStartInfo(exe, arguments)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = target
+                };
+
+                using (var process = Process.Start(start))
+                {
+                    if (process == null)
+                    {
+                        log.AppendLine("  影子目录清理未能启动：" + exe);
+                        return false;
+                    }
+
+                    // 影子目录可能有几万个硬链接，删起来比启动慢得多，等足 5 分钟。
+                    if (!process.WaitForExit(300000))
+                    {
+                        log.AppendLine("  影子目录清理超时（5 分钟），后台可能仍在删除，请稍后确认。");
+                        return false;
+                    }
+                }
+
+                if (File.Exists(reportPath))
+                {
+                    foreach (var line in File.ReadAllLines(reportPath))
+                    {
+                        if (line.Trim().Length > 0)
+                            log.AppendLine("  " + line);
+                    }
+
+                    TryDeleteFile(reportPath);
+                    return true;
+                }
+
+                log.AppendLine("  影子目录清理没有返回结果（主程序可能被安全软件拦住了）");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  影子目录清理失败：" + ex.Message);
+                return false;
+            }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch
+            {
+                // 临时报告删不掉无妨，系统会清临时目录。
+            }
+        }
+
+        /// <summary>
+        /// 删掉正在运行的卸载器自己（v1.1.27）。正常路径上它是 %TEMP% 里的副本：
+        /// 挂一个延迟删除的命令，等本进程退出后由系统删掉——正在执行的 exe 既不能 Delete，
+        /// 也不能靠改名绕过去。
+        /// 跑在别处（用户直接从安装目录双击）又没有管理员权限时只能如实说「还在」，
+        /// 但那不影响前面已经把程序文件删干净。
+        /// </summary>
+        private static bool TryDeleteSelfAfterExit(string selfPath, StringBuilder log)
+        {
+            try
+            {
+                var full = Path.GetFullPath(selfPath);
+                var tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');
+                var inTemp = full.StartsWith(tempRoot + "\\", StringComparison.OrdinalIgnoreCase);
+
+                if (inTemp && ScheduleDeleteAfterExit(full))
+                {
+                    log.AppendLine("  卸载程序（临时副本）会在本进程退出后删除");
+                    return true;
+                }
+
+                if (!inTemp && CanScheduleOnReboot() && MoveFileEx(full, null, MoveFileDelayUntilReboot))
+                {
+                    log.AppendLine("  卸载程序本身会在下次重启后自动删除：" + full);
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  卸载程序自身删除失败：" + ex.Message);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 让系统在本进程退出后删掉 <paramref name="path"/>：起一个不带窗口的 cmd，
+        /// 等两秒再用 del。路径只来自 Assembly.Location，不拼接任何用户输入。
+        /// </summary>
+        private static bool ScheduleDeleteAfterExit(string path)
+        {
+            try
+            {
+                if (path.IndexOf('"') >= 0)
+                    return false;
+
+                var start = new ProcessStartInfo("cmd.exe",
+                    "/c choice /t 2 /d /y >nul & del /f /q \"" + path + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+
+                using (var process = Process.Start(start))
+                {
+                    return process != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>只在自启动项确实指向本安装目录时才删；指向别处的同名项留给它自己。</summary>
@@ -365,8 +784,12 @@ namespace WallpaperGuard.Setup
             }
         }
 
-        /// <summary>只结束时从目标目录启动的实例，避免误杀别处的 WallpaperGuard。</summary>
-        private static int StopRunning(string target)
+        /// <summary>
+        /// 只结束时从目标目录启动的实例，避免误杀别处的 WallpaperGuard。
+        /// v1.1.26：结束不掉（无权限 / 进程卡在退出里）不再静默跳过——后面覆盖文件必然失败，
+        /// 这里就把原因写进日志，用户至少知道该关哪个程序。
+        /// </summary>
+        private static int StopRunning(string target, StringBuilder log)
         {
             var count = 0;
 
@@ -379,12 +802,17 @@ namespace WallpaperGuard.Setup
                         continue;
 
                     process.Kill();
-                    process.WaitForExit(8000);
-                    count++;
+
+                    // 旧实现只等 8 秒；杀进程后文件句柄的释放偶尔更慢（杀软扫描、卷快照），
+                    // 等不够就会在随后的覆盖里报「正由另一进程使用」。
+                    if (!process.WaitForExit(20000))
+                        log.AppendLine("  未能结束进程 " + process.Id + "（" + path + "），请手动退出后重试");
+                    else
+                        count++;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // 读不到主模块（权限/已退出）时跳过，交给后面的文件写入报错。
+                    log.AppendLine("  结束进程失败：" + ex.Message);
                 }
                 finally
                 {
@@ -393,6 +821,377 @@ namespace WallpaperGuard.Setup
             }
 
             return count;
+        }
+
+        /// <summary>
+        /// 读出目标目录里已安装的主程序版本（顺便核对它确实是本程序的同名 exe）。
+        /// 目录不存在、exe 不可读、版本读不出来都返回 null——这只用于提示，不参与安全判断。
+        /// </summary>
+        internal static string ReadInstallVersion(string dir)
+        {
+            try
+            {
+                var exe = Path.Combine(dir, Program.AppExe);
+                if (!File.Exists(exe))
+                    return null;
+
+                var info = FileVersionInfo.GetVersionInfo(exe);
+                if (info == null)
+                    return null;
+
+                var version = info.FileVersion;
+                if (string.IsNullOrWhiteSpace(version))
+                    return null;
+
+                return version.Trim();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 把暂存目录里的文件逐个换到目标位置（v1.1.26）。换下来的旧文件先移进 backup，
+        /// 任何一个换不掉就整批回滚，调用方因此可以对外承诺「要么全换成新版，要么维持原样」。
+        /// 返回换不掉的文件（相对路径）；<paramref name="keepStage"/> 为 true 表示回滚也有文件没还原，
+        /// 这时暂存目录里的旧文件还不能删。
+        /// </summary>
+        internal static List<string> ApplyFiles(string stage, string backup, string target,
+            List<KeyValuePair<string, byte[]>> files, StringBuilder log, out bool keepStage, out List<string> pendingReboot)
+        {
+            keepStage = false;
+            pendingReboot = new List<string>();
+            var done = new List<string>();
+            var created = new List<string>();
+            var failures = new List<string>();
+
+            foreach (var file in files)
+            {
+                var relative = file.Key.Replace('/', '\\');
+                var source = Path.Combine(stage, relative);
+                var dest = Path.Combine(target, relative);
+                var keep = Path.Combine(backup, relative);
+                var movedOld = false;
+
+                try
+                {
+                    var parent = Path.GetDirectoryName(dest);
+                    if (!string.IsNullOrEmpty(parent))
+                        Directory.CreateDirectory(parent);
+
+                    if (File.Exists(dest))
+                    {
+                        var keepParent = Path.GetDirectoryName(keep);
+                        if (!string.IsNullOrEmpty(keepParent))
+                            Directory.CreateDirectory(keepParent);
+
+                        TryClearReadOnly(dest);
+                        File.Move(dest, keep);
+                        movedOld = true;
+                    }
+
+                    File.Move(source, dest);
+                    done.Add(relative);
+                    if (!movedOld)
+                        created.Add(relative);
+
+                    if (log != null)
+                        log.AppendLine("  已写入 " + relative + "（" + file.Value.Length.ToString("N0") + " 字节）");
+                }
+                catch (Exception ex)
+                {
+                    // 旧文件已经挪走的话，先把它放回去——安装目录里绝不能出现「文件没了」的中间态。
+                    if (movedOld)
+                    {
+                        try
+                        {
+                            TryClearReadOnly(dest);
+                            if (File.Exists(dest))
+                                File.Delete(dest);
+
+                            File.Move(keep, dest);
+                            movedOld = false;
+                        }
+                        catch
+                        {
+                            // 放不回去就留给整批回滚再试一次。
+                        }
+                    }
+
+                    if (!movedOld)
+                    {
+                        if (!relative.Equals(Program.AppExe, StringComparison.OrdinalIgnoreCase) && File.Exists(source))
+                        {
+                            // 只有主程序之外的附属文件才允许「重启时再换」（运行时/资源有旧的一份顶着用）。
+                            // 这里只记账、先不登记内核：万一后面还有文件失败要整批回滚，就不该留下重启替换的尾巴。
+                            pendingReboot.Add(relative);
+                            if (log != null)
+                                log.AppendLine("  " + relative + " 被占用，稍后登记为下次重启时替换（" + ex.Message + "）");
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        done.Add(relative);
+                    }
+
+                    if (log != null)
+                        log.AppendLine("  写入 " + relative + " 失败（" + ex.Message + "）");
+
+                    failures.Add(relative);
+                    break; // 第一个失败就停：再往下换只会让回滚面更大。
+                }
+            }
+
+            if (failures.Count == 0)
+            {
+                // 全部落位成功：换下来的旧文件不再需要。
+                // 几个 "被占用" 的附属文件此时才真正登记进内核（重启后由系统在加载任何用户程序之前替换），
+                // 它们还留在暂存目录里等重启，所以这里只清「旧文件」那一半。
+                var scheduled = new List<string>();
+                var unscheduled = new List<string>();
+                foreach (var relative in pendingReboot)
+                {
+                    var source = Path.Combine(stage, relative.Replace('/', '\\'));
+                    var dest = Path.Combine(target, relative.Replace('/', '\\'));
+                    if (TryScheduleReplaceOnReboot(source, dest))
+                        scheduled.Add(relative);
+                    else
+                        unscheduled.Add(relative);
+                }
+
+                if (unscheduled.Count == 0)
+                {
+                    pendingReboot.Clear();
+                    pendingReboot.AddRange(scheduled);
+                    TryDeleteTreeFiles(backup);
+                    return failures;
+                }
+
+                // v1.1.27：登记不上（最常见是没有管理员权限，写不进 HKLM 的 PendingFileRenameOperations）
+                // 就不能当作「装好了，重启一下就好」——那样留下的是新主程序 + 旧 dll 的组合，一跑就异常。
+                // 这里把它当成安装失败，走下面的整批回滚，对外仍然是「要么全换成新版，要么维持原样」。
+                pendingReboot.Clear();
+                foreach (var relative in unscheduled)
+                {
+                    if (!failures.Contains(relative))
+                        failures.Add(relative);
+                }
+
+                if (log != null)
+                {
+                    log.AppendLine("  有 " + unscheduled.Count + " 个被占用的文件没能登记为「下次重启时替换」" +
+                                   "（这类登记需要管理员权限），已整批回滚到安装前的状态。");
+                }
+            }
+
+            var dirty = Rollback(target, backup, done, created, log);
+            if (dirty > 0)
+            {
+                keepStage = true;
+                if (log != null)
+                    log.AppendLine("  回滚时有 " + dirty + " 个文件没能还原，旧文件保留在：" + backup);
+            }
+            else
+            {
+                TryDeleteTree(backup);
+            }
+
+            return failures;
+        }
+
+        /// <summary>
+        /// 装完逐个核对（v1.1.26）：长度与内容都要与安装包里的字节一致。
+        /// 只认盘上的实测结果——「File.Move 没抛异常」不等于「文件真是新版」。
+        /// </summary>
+        internal static List<string> VerifyInstalled(string target, List<KeyValuePair<string, byte[]>> files,
+            List<string> skip)
+        {
+            var bad = new List<string>();
+
+            foreach (var file in files)
+            {
+                var relative = file.Key.Replace('/', '\\');
+                if (skip != null && skip.Exists(name => string.Equals(name, relative, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                var dest = Path.Combine(target, relative);
+                try
+                {
+                    if (!ContentEquals(dest, file.Value))
+                        bad.Add(relative);
+                }
+                catch (Exception)
+                {
+                    bad.Add(relative);
+                }
+            }
+
+            return bad;
+        }
+
+        private static bool ContentEquals(string path, byte[] expected)
+        {
+            if (!File.Exists(path))
+                return false;
+
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                if (stream.Length != expected.Length)
+                    return false;
+
+                var buffer = new byte[81920];
+                var offset = 0;
+                while (offset < expected.Length)
+                {
+                    var count = Math.Min(buffer.Length, expected.Length - offset);
+                    var read = stream.Read(buffer, 0, count);
+                    if (read <= 0)
+                        return false;
+
+                    for (var i = 0; i < read; i++)
+                    {
+                        if (buffer[i] != expected[offset + i])
+                            return false;
+                    }
+
+                    offset += read;
+                }
+
+                return true;
+            }
+        }
+
+        /// <summary>把已经换上去的文件还原成旧版本：有备份的移回原位，本次新建的删掉。</summary>
+        private static int Rollback(string target, string backup, List<string> done, List<string> created, StringBuilder log)
+        {
+            var dirty = 0;
+
+            for (var i = done.Count - 1; i >= 0; i--)
+            {
+                var relative = done[i];
+                var dest = Path.Combine(target, relative);
+                var keep = Path.Combine(backup, relative);
+
+                try
+                {
+                    if (File.Exists(keep))
+                    {
+                        TryClearReadOnly(dest);
+                        if (File.Exists(dest))
+                            File.Delete(dest);
+
+                        File.Move(keep, dest);
+                    }
+                    else if (created.Contains(relative) && File.Exists(dest))
+                    {
+                        File.Delete(dest);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    dirty++;
+                    if (log != null)
+                        log.AppendLine("  回滚 " + relative + " 失败（" + ex.Message + "）");
+                }
+            }
+
+            return dirty;
+        }
+
+        private static void TryClearReadOnly(string path)
+        {
+            try
+            {
+                if (!File.Exists(path))
+                    return;
+
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            }
+            catch
+            {
+                // 清不掉就让后面的 Move 自己报错。
+            }
+        }
+
+        /// <summary>递归删掉安装用的暂存目录；删不干净就留着，别在安装末尾再抛一次错。</summary>
+        private static void TryDeleteTree(string dir)
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, true);
+            }
+            catch
+            {
+                // 留一个临时目录不影响使用；下次安装/卸载会再清。
+            }
+        }
+
+        /// <summary>
+        /// 探一下本进程能不能往 HKLM 的 PendingFileRenameOperations 登记「重启后替换」。
+        /// 只做一次「打开再关掉」：不开写权限什么都不会改，但能提前判断 MoveFileEx 会不会失败，
+        /// 免得整批安装已经换上去之后才发现登记不上（那时旧文件已经被移走了）。
+        /// </summary>
+        private static bool CanScheduleOnReboot()
+        {
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(
+                           @"SYSTEM\CurrentControlSet\Control\Session Manager", true))
+                {
+                    return key != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>只清「换下来的旧文件」，保留暂存目录里等着重启替换的新文件。</summary>
+        private static void TryDeleteTreeFiles(string backup)
+        {
+            try
+            {
+                if (Directory.Exists(backup))
+                    Directory.Delete(backup, true);
+            }
+            catch
+            {
+                // 同上，清不掉无害。
+            }
+        }
+
+        /// <summary>
+        /// 把「重启后用 source 覆盖 dest」登记进内核（v1.1.26），只给附属文件用。
+        /// 主程序换不掉时走的是回滚 + 报错，绝不能登记成「装好了，重启一下就好」。
+        /// </summary>
+        private static bool TryScheduleReplaceOnReboot(string source, string dest)
+        {
+            try
+            {
+                if (!File.Exists(source))
+                    return false;
+
+                if (ScheduleReplaceOverride != null)
+                    return ScheduleReplaceOverride(source, dest);
+
+                // MOVEFILE_DELAY_UNTIL_REBOOT 写的是 HKLM 的 PendingFileRenameOperations，非管理员必然失败。
+                // 先探一下能不能写：写不进去就别嘴硬说「重启后会换」——调用方会据此整批回滚。
+                if (!CanScheduleOnReboot())
+                    return false;
+
+                // MOVEFILE_DELAY_UNTIL_REBOOT：路径必须是完整绝对路径，源文件要留到重启。
+                return MoveFileEx(source, dest, MoveFileReplaceExisting | MoveFileDelayUntilReboot);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>只删指向本安装目录的快捷方式——别人手工指向别处的同名 .lnk 不碰。</summary>
@@ -451,9 +1250,12 @@ namespace WallpaperGuard.Setup
                 key.SetValue("Publisher", "WallpaperGuard");
                 key.SetValue("InstallLocation", target);
                 key.SetValue("DisplayIcon", Path.Combine(target, Program.AppExe));
-                key.SetValue("UninstallString", "\"" + Path.Combine(target, Program.UninstallExe) + "\" --uninstall");
+                // v1.1.27：登记的命令一律带 --from-temp——先把自己复制到 %TEMP% 再跑。
+                // 否则卸载器自己就占着安装目录里的那份 exe，目录永远删不空（用户报的「卸载完目录还在」）。
+                key.SetValue("UninstallString",
+                    "\"" + Path.Combine(target, Program.UninstallExe) + "\" --uninstall --from-temp");
                 key.SetValue("QuietUninstallString",
-                    "\"" + Path.Combine(target, Program.UninstallExe) + "\" --uninstall --silent");
+                    "\"" + Path.Combine(target, Program.UninstallExe) + "\" --uninstall --silent --from-temp");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 key.SetValue("EstimatedSize", EstimateKilobytes(target), RegistryValueKind.DWord);
@@ -528,8 +1330,10 @@ namespace WallpaperGuard.Setup
         /// <summary>
         /// 从注册表里的自启动命令行取出 exe 路径：形如 "C:\a b\WallpaperGuard.exe" --minimized。
         /// 取不到返回 null（宁可不动那一项）。
+        /// 返回类型不写 "string?"：这个工程不用 nullable 上下文，写问号只会换来一条 CS8632 警告；
+        /// 调用方本来就逐个判 null，运行时语义不变。
         /// </summary>
-        internal static string? ExtractExecutablePath(string command)
+        internal static string ExtractExecutablePath(string command)
         {
             var text = command.Trim();
             if (text.Length == 0)
@@ -545,7 +1349,15 @@ namespace WallpaperGuard.Setup
             return space < 0 ? text : text.Substring(0, space);
         }
 
+        /// <summary>
+        /// 自检用：临时替换「下次重启时替换」的实现。真写 HKLM 需要管理员，测试里给假实现，
+        /// 才能同时覆盖「登记得上」和「登记不上」两条分支。生产运行时永远是 null。
+        /// </summary>
+        // 显式写 = null：生产构建里没有人给它赋值，不写会得到一条 CS0649「从未赋值」警告。
+        internal static Func<string, string, bool> ScheduleReplaceOverride = null;
+
         private const int MoveFileDelayUntilReboot = 0x4;
+        private const int MoveFileReplaceExisting = 0x1;
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool MoveFileEx(string existingFileName, string newFileName, int flags);
@@ -571,7 +1383,7 @@ namespace WallpaperGuard.Setup
             {
                 var version = Assembly.GetExecutingAssembly().GetName().Version;
                 return version == null
-                    ? "1.1.25"
+                    ? "1.1.27"
                     : version.Major + "." + version.Minor + "." + version.Build;
             }
         }

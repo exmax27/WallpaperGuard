@@ -1,3 +1,4 @@
+using System.Text;
 using System.Threading;
 using WallpaperGuard.Core;
 
@@ -8,6 +9,19 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // 卸载收尾（v1.1.27）必须在单实例锁之前跑：卸载器刚刚结束掉主程序，互斥量可能还挂在
+        // 正在退出的进程上，走正常启动链会拿到 createdNew=false 后静默返回，结果就是一个影子目录
+        // 都没删还报「卸载完成」。这里不看锁、不看配置校验，只做这一件事然后退出。
+        // 参数本身有错时不抢这一步，交给下面的统一报错出口。
+        var cleanupOptions = CommandLineOptions.Parse(args, out var cleanupErrors, out _);
+        if (cleanupOptions.UninstallCleanup)
+        {
+            // 参数有错也照跑：这是卸载器拉起的无窗口子进程，弹不了对话框，
+            // 参数问题写进报告让卸载器的日志去点名。
+            RunUninstallCleanup(cleanupOptions, cleanupErrors);
+            return;
+        }
+
         // 单实例锁与唤醒事件必须同 scope：先用 Global\，拿不到再退回 Local\（见 SingleInstanceGuard）。
         // 早退发生在建 logger 之前，所以回退告警先记在 scopeFallback 里，等 logger 建好再写。
         var scope = SingleInstanceGuard.Acquire(out var mutex, out var createdNew, out var scopeFallback);
@@ -37,7 +51,8 @@ internal static class Program
                 var message = "命令行参数有误，程序未启动：" + Environment.NewLine +
                               string.Join(Environment.NewLine, optionErrors) + Environment.NewLine + Environment.NewLine +
                               "可用参数：--config <路径> --log-dir <目录> --state <文件> --data-dir <目录> --portable " +
-                              "--smoke-ms <毫秒> --dpi-override <96|120|144> --setup --no-wizard --skip-startup --minimized";
+                              "--smoke-ms <毫秒> --dpi-override <96|120|144> --setup --no-wizard --skip-startup --minimized " +
+                              "--uninstall-cleanup --keep-data --cleanup-report <文件>";
                 try
                 {
                     using var tempLogger = new Logger(options.LogDirectory);
@@ -186,6 +201,69 @@ internal static class Program
                 // 已由系统释放时忽略。
             }
         }
+    }
+
+    /// <summary>
+    /// 卸载收尾（v1.1.27）：删影子目录、删配置与日志目录，**备份目录只报告不删**。
+    /// 结果写进 --cleanup-report 指定的文本文件（卸载器读它拼最终日志），
+    /// 文件写不进去时退回默认数据目录下的 uninstall-cleanup.log，两者都失败就只留在退出码里。
+    /// </summary>
+    private static void RunUninstallCleanup(CommandLineOptions options, IReadOnlyList<string> optionErrors)
+    {
+        UninstallCleanupReport report;
+        try
+        {
+            report = UninstallCleanup.Run(AppConfig.DataDir, options.ConfigPath, options.KeepData);
+        }
+        catch (Exception ex)
+        {
+            // 清理失败也必须给出可读的结果：卸载器在等这个文件，没有它用户只看到「卸载器还在」。
+            report = new UninstallCleanupReport(
+                new[] { "卸载收尾清理失败：" + ex.Message },
+                false,
+                false,
+                null,
+                true);
+        }
+
+        var text = report.Text;
+        if (optionErrors.Count > 0)
+        {
+            // 参数有错时清理可能走了默认值：把这一点写进报告，别让用户以为「按 --keep-data 跑过了」。
+            text = "命令行参数有误，清理按默认值执行：" + string.Join("；", optionErrors) +
+                   Environment.NewLine + text;
+        }
+
+        var reportPath = options.CleanupReportPath;
+        if (string.IsNullOrWhiteSpace(reportPath))
+        {
+            try
+            {
+                reportPath = Path.Combine(AppConfig.DefaultDataDir, "uninstall-cleanup.log");
+            }
+            catch
+            {
+                reportPath = null;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(reportPath))
+        {
+            try
+            {
+                var parent = Path.GetDirectoryName(reportPath);
+                if (!string.IsNullOrEmpty(parent))
+                    Directory.CreateDirectory(parent);
+
+                File.WriteAllText(reportPath, text, new UTF8Encoding(false));
+            }
+            catch
+            {
+                // 报告写不进去不影响清理本身：卸载器会按「没拿到结果」记一条，退出码仍能反映失败。
+            }
+        }
+
+        Environment.ExitCode = report.Failed ? 1 : 0;
     }
 
     /// <summary>

@@ -64,6 +64,9 @@ internal static class Program
         if (phase is "all" or "p17")
             RunP17();
 
+        if (phase is "all" or "p18")
+            RunP18();
+
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
     }
@@ -1707,6 +1710,119 @@ private static void RunP9()
         }
     }
 
+    /// <summary>
+    /// v1.1.27：卸载收尾清理。断言两件事——该删的（影子目录、配置日志）真的删了，
+    /// 不该碰的（备份目录、别人的目录、危险根）一个字节都没动。
+    /// </summary>
+    private static void RunP18()
+    {
+        Section("P18 卸载收尾清理（v1.1.27）");
+
+        var root = Path.Combine(Path.GetTempPath(), "wg-p18-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        try
+        {
+            // ---- 归属判据：与 ShadowStore 认领时用的是同一套 ----
+            var marked = Path.Combine(root, "marked");
+            Directory.CreateDirectory(marked);
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(marked), "test");
+            Check(UninstallCleanup.IsOwnShadowRoot(marked), "有归属标记 → 认作影子根");
+
+            var legacy = Path.Combine(root, "legacy");
+            Directory.CreateDirectory(legacy);
+            File.WriteAllText(Path.Combine(legacy, "index.json"), "{}");
+            Check(UninstallCleanup.IsOwnShadowRoot(legacy), "老版本影子根（index.json）→ 仍然认领");
+
+            var foreign = Path.Combine(root, "foreign");
+            Directory.CreateDirectory(foreign);
+            File.WriteAllText(Path.Combine(foreign, "我的笔记.txt"), "别删我");
+            Check(!UninstallCleanup.IsOwnShadowRoot(foreign), "别人的目录（无标记、无 index.json）→ 不认领");
+
+            // ---- 正常一次：影子删掉、配置日志删掉、备份原封不动 ----
+            var case1 = Path.Combine(root, "case1");
+            var data = Path.Combine(case1, "data");
+            var shadow = Path.Combine(case1, "shadow");
+            var backup = Path.Combine(case1, "backup");
+            var configPath = Path.Combine(data, "config.json");
+            Directory.CreateDirectory(data);
+            Directory.CreateDirectory(shadow);
+            Directory.CreateDirectory(Path.Combine(shadow, "123456"));
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(shadow), "test");
+            File.WriteAllText(Path.Combine(shadow, "123456", "project.json"), "{}");
+            Directory.CreateDirectory(Path.Combine(backup, "999999"));
+            File.WriteAllText(Path.Combine(backup, "999999", "keep.bin"), "backup-bytes");
+            File.WriteAllText(configPath,
+                "{\"ShadowRoot\":\"" + shadow.Replace("\\", "\\\\") + "\",\"BackupRoot\":\"" +
+                backup.Replace("\\", "\\\\") + "\"}");
+            File.WriteAllText(Path.Combine(data, "state.json"), "{}");
+
+            var report = UninstallCleanup.Run(data, configPath);
+            Check(report.ShadowRemoved, "影子目录被删除");
+            Check(!Directory.Exists(shadow), "影子目录确实不在盘上");
+            Check(report.DataRemoved, "配置与日志目录被删除");
+            Check(!Directory.Exists(data), "配置与日志目录确实不在盘上");
+            Check(!report.Failed, "正常清理不报失败");
+            Check(Directory.Exists(Path.Combine(backup, "999999")) &&
+                  File.ReadAllText(Path.Combine(backup, "999999", "keep.bin")) == "backup-bytes",
+                "备份目录与备份内容一个字节都没动");
+            Check(report.Lines.Any(l => l.Contains("备份目录保留未动")), "报告里点名备份目录保留未动");
+
+            // ---- 影子根判不出归属：不删，用户文件留着 ----
+            var case2 = Path.Combine(root, "case2");
+            var data2 = Path.Combine(case2, "data");
+            var mine = Path.Combine(case2, "mine");
+            Directory.CreateDirectory(data2);
+            Directory.CreateDirectory(mine);
+            File.WriteAllText(Path.Combine(mine, "photos.txt"), "用户自己的文件");
+            var config2 = Path.Combine(data2, "config.json");
+            File.WriteAllText(config2, "{\"ShadowRoot\":\"" + mine.Replace("\\", "\\\\") + "\"}");
+
+            var report2 = UninstallCleanup.Run(data2, config2);
+            Check(!report2.ShadowRemoved, "陌生目录不删");
+            Check(File.Exists(Path.Combine(mine, "photos.txt")), "陌生目录里的文件原样保留");
+            Check(report2.Lines.Any(l => l.Contains("没有本程序的归属标记")), "报告里说明为什么没删");
+
+            // ---- 没有配置文件：不猜、不删、不崩 ----
+            var case3 = Path.Combine(root, "case3");
+            var data3 = Path.Combine(case3, "data");
+            Directory.CreateDirectory(data3);
+            var report3 = UninstallCleanup.Run(data3, Path.Combine(case3, "nope.json"));
+            Check(!report3.ShadowRemoved, "没有配置时不删任何影子目录");
+            Check(report3.Lines.Any(l => l.Contains("没有找到配置文件")), "报告里说明缺配置");
+
+            // ---- --keep-data：配置日志留着 ----
+            var case4 = Path.Combine(root, "case4");
+            var data4 = Path.Combine(case4, "data");
+            Directory.CreateDirectory(data4);
+            var config4 = Path.Combine(data4, "config.json");
+            File.WriteAllText(config4, "{}");
+            var report4 = UninstallCleanup.Run(data4, config4, true);
+            Check(Directory.Exists(data4) && !report4.DataRemoved, "--keep-data 保留配置与日志");
+            Check(report4.Lines.Any(l => l.Contains("--keep-data")), "报告里点名按 --keep-data 保留");
+
+            // ---- 坏配置：不崩，且不按默认路径去删 ----
+            var case5 = Path.Combine(root, "case5");
+            var data5 = Path.Combine(case5, "data");
+            Directory.CreateDirectory(data5);
+            var config5 = Path.Combine(data5, "config.json");
+            File.WriteAllText(config5, "{ 这不是 json");
+            var report5 = UninstallCleanup.Run(data5, config5);
+            Check(!report5.ShadowRemoved, "配置解析失败时不删影子目录");
+            Check(report5.Lines.Any(l => l.Contains("无法解析")), "报告里说明配置解析失败");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, true);
+            }
+            catch
+            {
+                // 清理测试沙箱失败不算失败项。
+            }
+        }
+    }
+
     /// <summary>阶段二 #2/#3：命令行解析只做纯计算，直接用 args 数组断言。</summary>
     private static void RunP14()
     {
@@ -1735,6 +1851,7 @@ private static void RunP9()
         foreach (var (args, name) in new (string[], string)[]
                  {
                      (new[] { "--config" }, "--config 缺值"),
+                     (new[] { "--cleanup-report" }, "--cleanup-report 缺值（表驱动）"),
                      (new[] { "--log-dir" }, "--log-dir 缺值"),
                      (new[] { "--state" }, "--state 缺值"),
                      (new[] { "--data-dir" }, "--data-dir 缺值"),
@@ -1750,6 +1867,19 @@ private static void RunP9()
             WallpaperGuard.App.CommandLineOptions.Parse(args, out var bad, out _);
             Check(bad.Count > 0, $"参数错误被报告：{name}");
         }
+
+        // v1.1.27：卸载器拉起的清理子进程——三个开关必须能被解析，且 --cleanup-report 走路径校验。
+        var cleanupOptions = WallpaperGuard.App.CommandLineOptions.Parse(
+            new[] { "--uninstall-cleanup", "--cleanup-report", sample + ".txt" },
+            out var cleanupErrors, out _);
+        Equal(0, cleanupErrors.Count, "清理参数无错误");
+        Check(cleanupOptions.UninstallCleanup, "--uninstall-cleanup 生效");
+        Check(!cleanupOptions.KeepData, "默认不保留配置（--keep-data 才保留）");
+        Equal<string?>(PathUtil.Normalize(sample + ".txt"), cleanupOptions.CleanupReportPath, "--cleanup-report 已归一化");
+        Check(WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--uninstall-cleanup", "--keep-data" },
+            out _, out _).KeepData, "--keep-data 生效");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--cleanup-report" }, out var reportMissing, out _);
+        Check(reportMissing.Count > 0, "--cleanup-report 缺值报错");
 
         // 未知参数只记警告，行为与旧版一致（忽略），避免老脚本因一个新参数启动失败。
         var unknownOptions = WallpaperGuard.App.CommandLineOptions.Parse(

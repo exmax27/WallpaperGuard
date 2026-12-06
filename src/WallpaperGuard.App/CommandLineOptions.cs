@@ -16,7 +16,10 @@ internal sealed record CommandLineOptions(
     int DpiOverride,
     bool ForceSetup,
     bool NoWizard,
-    string? DataDir)
+    string? DataDir,
+    bool UninstallCleanup = false,
+    bool KeepData = false,
+    string? CleanupReportPath = null)
 {
     /// <summary>便携模式的数据目录名：与 exe 同级的 data 文件夹。</summary>
     internal const string PortableDataFolderName = "data";
@@ -51,6 +54,11 @@ internal sealed record CommandLineOptions(
         // 只用来检测 --portable 与 --data-dir 的冲突（两者都写 dataDir，无法靠值区分）。
         var portable = false;
         var dataDirExplicit = false;
+        // v1.1.27：卸载收尾（删影子目录 / 配置日志）由本程序自己跑——影子根的归属判据在 Core 里，
+        // 安装包是 net48 单文件，复制一份判据迟早会和这里对不上。
+        var uninstallCleanup = false;
+        var keepData = false;
+        string? cleanupReportPath = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -104,6 +112,15 @@ internal sealed record CommandLineOptions(
                 case "--no-wizard":
                     noWizard = true;
                     break;
+                case "--uninstall-cleanup":
+                    uninstallCleanup = true;
+                    break;
+                case "--keep-data":
+                    keepData = true;
+                    break;
+                case "--cleanup-report":
+                    cleanupReportPath = ReadPath("--cleanup-report", args, ref i, problems);
+                    break;
                 default:
                     // 旧版静默忽略：启动脚本打错一个字会被当成“正常启动”，排查时毫无线索。
                     unknown.Add(args[i]);
@@ -139,7 +156,10 @@ internal sealed record CommandLineOptions(
             dpiOverride,
             forceSetup,
             noWizard,
-            dataDir);
+            dataDir,
+            uninstallCleanup,
+            keepData,
+            cleanupReportPath);
     }
 
     /// <summary>

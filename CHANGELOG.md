@@ -3,6 +3,50 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.27] — 2026-12-06（卸载真正删干净：影子目录跟着删、备份目录一个字都不碰）
+
+**用户 m00520「我在另一台电脑按说明上卸载了，但是软件的相关目录都还在，软件依旧能打开」+ m00594 澄清「是相关文件夹」+ m00547/m01734「影子文件夹也应该清除吧，但 wallpaper 的本地运行文件不能动（备份过的文件不能因为软件卸载被影响）」。这一版修的是同一件事的两半：①卸载后**目录还在、程序还能打开**；②该删的影子目录一直没删，不该碰的备份目录必须永远不碰。**
+
+### 修复
+
+**① P1 卸载器自己占着安装目录，所以安装目录永远删不掉（`tools/Setup/Program.cs` / `Installer.cs`）**
+- 根因：卸载器就是安装目录里那份 `WallpaperGuard-Uninstall.exe` 的一份拷贝，正在执行的 exe 既不能 `File.Delete`、也不能靠改名绕过去；旧实现只调了一次 `MoveFileEx(self, null, DELAY_UNTIL_REBOOT)`，而它写的是 **HKLM** 的 `PendingFileRenameOperations`，**非管理员必然失败**——于是每次都走「  卸载程序本身仍在：…（可手动删除）」那一行，目录自然留着。旧探针日志里那句「跳过自启动清理（不允许所请求的注册表访问权。）」就是同一类失败的旁证。
+- 改法：注册表登记的 `UninstallString` / `QuietUninstallString` 全部追加 **`--from-temp`**（`Installer.WriteUninstallEntry`）。带这个开关时进程启动后第一件事是把自己复制到 `%TEMP%\Wallguard-Uninstall-xxxxxxxx.exe` 再从那里重新执行（`Program.RelaunchSelfFromTemp` + `StripFromTemp`，重新执行时**剔除 --from-temp**，否则复制品会继续套娃）；用户手工双击安装目录里那份时，非静默分支卸载完会再补一次同样的换位（`Program.RelaunchFromTemp`）。临时副本退出后由 `cmd /c choice /t 2 & del` 删除（`Installer.ScheduleDeleteAfterExit`，挂在不带窗口的子进程上），所以连卸载器自己也不留垃圾。
+- 新增 `Installer.TryDeleteEmptyInstallDir`：文件与子目录都清完之后，安装目录**空了就删目录本身**——「卸载完目录还在」正是用户报的那个现象。目录里还有删不掉的东西时如实写日志，不静默留壳。
+
+**② P1 卸载从不删影子目录，也不删配置日志（`src/WallpaperGuard.Core/UninstallCleanup.cs` 新增）**
+- 旧 `Uninstall` 结尾那四行说明是「影子目录、备份目录…以下内容保留未动」——影子里是几万个硬链接副本，可能几 GB，卸载后白占空间，用户还得自己找。
+- 新增 Core 模块 `UninstallCleanup.Run(dataDir, configPath, keepData)`，由**主程序**执行（`WallpaperGuard.exe --uninstall-cleanup --cleanup-report <文件>`，卸载器子进程调用并把报告逐行并进卸载日志）。为什么不让卸载器自己删：卸载器是 net48 单文件、没有 JSON 库，而影子根的归属判据（`.wallpaperguard-shadow` 标记 / 老版本影子根）本来就在 `ShadowStore` 里，抄一份进安装包迟早两边结论不一致——一边认为是自己的、一边认为是别人的，那才是最坏的结果。
+- 安全边界（这是本版最要紧的部分）：
+  - **备份目录只有一行 `lines.Add("备份目录保留未动：" + backupRoot)`，整个文件里没有任何删除备份的分支**；
+  - 影子根必须通过 `IsOwnShadowRoot`（标记文件 或 `ShadowStore.LooksLikeLegacyShadowRoot`）才删，指到用户自己的目录就只记一行「没有本程序的归属标记，判断不是影子目录」；
+  - 配置/日志目录过 `IsDangerousRoot`（卷根、`%USERPROFILE%`、`%WINDIR%`、`%ProgramFiles%`、`%APPDATA%` 本级一律不删）；
+  - 读配置**只读**：`File.Exists` + `JsonSerializer.Deserialize`，**绝不调 `AppConfig.LoadOrCreateAt` / `Validate`**——那两会在没有配置时写出一份默认配置，然后照着默认的 `D:\WallpaperGuard\shadow` 去删。
+  - `--keep-data` 保留配置与日志（重装后想接着用的人）。
+- 清理入口**排在单实例锁之前**（`Program.Main` 最前面）：卸载器刚 `Kill` 掉主程序，互斥量可能还挂在正在退出的进程上，走正常启动链会拿到 `createdNew=false` 后静默返回，结果是一个影子都没删还报「卸载完成」。这条是写代码时才发现的顺序陷阱，注释已写进 `Program.cs`。
+
+**③ P2 「重启后替换」登记不上时不再当成装好了（`Installer.ApplyFiles`）**
+- 旧实现把登记失败的条目从 `pendingReboot` 里静默剔掉（注释原话「登记不上的那几个就当没登记」），于是 `failures` 仍为 0、`Install` 层当成功放行——变成「新主程序 + 旧 dll」，一跑就异常，而且已经没有回滚点。
+- 现在分 `scheduled` / `unscheduled` 两桶：只要有一个没登记上，就把它计入 `failures` 并走整批回滚（日志「  有 N 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」），对外承诺仍是「要么全换成新版，要么维持原样」。新增 `CanScheduleOnReboot()` 先探一下 HKLM 的 `Session Manager` 能不能开写，探不到就直接返回 false，省掉一次必然失败的 `MoveFileEx`。
+
+**④ P2 安装向导的旧文案与新行为相反（`tools/Setup/InstallerForm.cs`）**
+- 「影子目录、备份目录、配置和日志都不在这个目录里，卸载时也不会被删除」→ 改成「卸载会删掉程序文件、影子目录与配置日志；备份目录永远不动」。
+
+**⑤ P1 卸载目标不再靠猜（`tools/Setup/Program.cs`）**
+- 旧实现里卸载器没有任何 `--dir`（登记的卸载命令只有 `--uninstall`），于是靠 `Installer.DefaultTargetDir` → `DetectExistingInstallDir()` 去猜：先读 HKCU Run、再读「应用和功能」的 `InstallLocation`、再试几个常见路径。**而卸载器自己就躺在真正的安装目录里**——放着这个事实不用，去猜三处都可能为空或指向旧副本的线索，猜中了旧副本就卸载错了目录，猜空了就走「安装目录已不存在，无需删除」，两种情况都表现为用户报的「卸载完目录还在」。
+- 现在 `Program.ResolveTarget(opts)`：命令行给了 `--dir` 就用它（卸载命令、临时副本、脚本都走这条）；没给就看**卸载器自身所在的目录**，那里真有 `WallpaperGuard.exe` 才算数，否则才退回原来的探测。
+- 顺带修掉一个会把新问题带回来的分支：`--from-temp` 那次重启原来不管成功与否都 `return`——临时目录写不进去时进程什么都不做就退出，用户看到「点了卸载没反应」。现在 `RelaunchSelfFromTemp` 返回 `bool`，只在真的拉起了副本时才退出，否则落回就地卸载（日志里如实写「卸载程序本身仍在」）。
+
+**⑥ P2 `使用说明.md` 第八节重写**
+- 旧版第 4 条写着「它**不会**碰影子目录、备份目录和 `%APPDATA%\WallpaperGuard`」，与新行为完全相反。现在写清「会删什么 / 永远不删什么 / 想保留就加 `--keep-data`」，并保留那句要紧的提醒：**删影子之前先确认备份目录里已经有了**（源文件被 Steam 删掉时，影子可能是唯一副本）。
+
+### 门禁（v1.1.27 实测）
+
+- 构建 **0 警告 0 错误**：App / SelfTest 两个 csproj，外加新增的 `.test-temp/compilecheck/compilecheck.csproj`（net48 + WinExe，用 `<Compile Include>` 链 `tools/Setup` 的四个源文件）。后者是为这一版加的：`tools/Setup` 是 net48 代码，正常 `dotnet build` 覆盖不到它，以前只能靠 PowerShell 跑 `setuptest.ps1` 才发现编译错误。
+- `SelfTest --phase all` → **699 项 / 0 失败 / 退出码 0**（`RunP18` 的 19 条覆盖：影子根归属判据 3、正常清理与备份零改动 4、陌生目录不删 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3）。
+- `.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 退出码 0**。其中 D 用例正是这一版要修的那条：登记不上「重启后替换」时日志打出「有 1 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」，且断言 `exe rolled back` / `core still old` / `no pending` 全 PASS。旧实现对同一场景会静默剔掉 pending 并当成功。
+- 两种安装包 FileVersion 均 1.1.27.0、图标 32x32；按 UTF-16LE 在二进制里搜到 `--from-temp` / `--uninstall-cleanup` / `--confirmed` / `卸载完成。`，确认新开关确实进了包而不是只改了源码。
+
 ## [1.1.25] — 2026-12-06（第二轮审计：19 条修复，含 3 条数据安全）
 
 **用户 m00046「按优先级把能做的都做了」：这一版同样不新增功能，只修 2026-12-06 第二轮审计报告里判定的 19 条问题。三条是数据安全性质——①影子建立时若有文件链接不上，旧实现只 WARN 就把残缺目录当成功（内容一消失，这个残缺品会被搬进备份并报「壁纸已备份」，而备份根「绝不覆盖已存在目录」，这张壁纸从此只剩残缺副本）②备份根与影子根重合/互相包含时，备份目标就是原目录，完整性比对是自己跟自己比必然相等，于是删掉唯一副本③清理旧备份被中断时直接返回「已取消」，跳过了逐目录实测，已经进回收站的备份被报成「没有清理任何备份」。其余是「某条路径静默失效」与边界收口。**
