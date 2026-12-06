@@ -256,6 +256,12 @@ namespace WallpaperGuard.Setup
                         "下载地址：" + RuntimeProbe.DownloadUrl + Environment.NewLine);
                 }
 
+                // v1.1.23：完成页必须告诉新手「装完之后看哪儿」。
+                // 说明书写在安装目录里，但没人会去翻文件夹——真正能读的地方是主界面的「使用说明」按钮。
+                _log.AppendText(Environment.NewLine + Environment.NewLine +
+                    "装好了。第一次用先打开主界面，点右上角的「使用说明」，三步就能上手。" + Environment.NewLine +
+                    "安装目录里也有一份 使用说明.md，跟程序里的内容一样。");
+
                 SetStatus("安装完成。");
                 _install.Text = "重新安装";
                 _cancel.Text = "关闭";

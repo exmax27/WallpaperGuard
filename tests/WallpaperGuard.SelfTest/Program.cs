@@ -1634,6 +1634,23 @@ private static void RunP9()
         return predicate();
     }
 
+    /// <summary>写 libraryfolders.vdf：Steam 多库时用它列出所有库里有哪些盘（v1.1.23 自动对账回归用）。</summary>
+    private static void WriteLibraries(string steam, params string[] libraries)
+    {
+        var lines = new List<string> { "\"libraryfolders\"", "{" };
+        for (var i = 0; i < libraries.Length; i++)
+        {
+            lines.Add("  \"" + i + "\"");
+            lines.Add("  {");
+            lines.Add("    \"path\" \"" + libraries[i].Replace("\\", "\\\\") + "\"");
+            lines.Add("  }");
+        }
+
+        lines.Add("}");
+        Directory.CreateDirectory(Path.Combine(steam, "steamapps"));
+        File.WriteAllText(Path.Combine(steam, "steamapps", "libraryfolders.vdf"), string.Join("\n", lines));
+    }
+
     private static void WriteAcf(string steam, IEnumerable<uint> ids)
     {
         var contentRoot = Path.Combine(steam, "steamapps", "workshop");
@@ -1940,6 +1957,12 @@ private static void RunP9()
         Check(DashboardText.HelpSource(true) != DashboardText.HelpSource(false), "内嵌与外部两种来源的说明不同");
         Check(DashboardText.HelpNoMatch("xyz").Contains("xyz"), "搜不到时把关键字回显给用户");
         Check(DashboardText.AutoProtectBody(3).Contains("3"), "自动保护气泡带上张数");
+        // v1.1.23：新手从安装器摸到向导，中间曾经没有任何一句「说明在哪儿」——只靠托盘与主界面按钮，
+        // 装完直接看到向导的人根本不知道该点哪里。
+        Check(DashboardText.SetupIntro.Contains(DashboardText.HelpButtonText, StringComparison.Ordinal),
+            "首次运行向导的说明行指到了主界面「使用说明」");
+        Check(!DashboardText.SetupTip.Contains(DashboardText.HelpButtonText, StringComparison.Ordinal),
+            "向导底部提示仍只讲路径，不重复说明书入口（两处文案别撞车）");
 
         // ---- 内嵌资源确实打进了 App 程序集（缺了就只能退回安装目录的 .md）----
         // 自检是控制台项目，不能引用 App（WinExe），因此直接看编译好的 dll：
@@ -2027,6 +2050,84 @@ private static void RunP9()
         finally
         {
             Cleanup(autoRoot);
+        }
+
+        // ---- 回归：自动对账绝不能因为「枚举漏读一个库」就把还活着的影子搬进备份 ----
+        // 复刻的真实场景：影子目录里已经有 333、444 两张（它们分别是两个 Steam 库里的壁纸），
+        // 然后「其中一个库这次没被枚举到」——FindContentDir 返回 null 时 ScanItems 直接跳过它，
+        // 连 WARN 都不留。此时整轮对账会看到两个孤儿，把它们 Move 进备份；而源内容其实还在。
+        // v1.1.22 的自动对账确实会这么干（它调的是 ReconcileAsync）。本用例锁死修复后的行为：
+        // 只补建能看见的那张（555），两张「看不见」的影子必须原地不动。
+        var libRoot = NewTemp();
+        try
+        {
+            var mainLibrary = Path.Combine(libRoot, "lib1");
+            var secondLibrary = Path.Combine(libRoot, "lib2");
+            Directory.CreateDirectory(mainLibrary);
+            Directory.CreateDirectory(secondLibrary);
+            var libConfig = new AppConfig
+            {
+                SteamPath = mainLibrary,
+                ShadowRoot = Path.Combine(libRoot, "shadow"),
+                BackupRoot = Path.Combine(libRoot, "backup"),
+                PollSeconds = 1,
+                UpdateRefreshDelaySeconds = 1,
+                Notify = true,
+                AutoReconcileSeconds = AutoReconcilePolicy.MinimumSeconds
+            };
+
+            // 两个库都在时，先把 333（lib1）、444（lib2）两张正常接管下来。
+            CreateContent(mainLibrary, 333);
+            CreateContent(secondLibrary, 444);
+            WriteAcf(mainLibrary, new uint[] { 333, 444 });
+            WriteLibraries(mainLibrary, mainLibrary, secondLibrary);
+            var libLogPath = Path.Combine(mainLibrary, "logs", "workshop_log.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(libLogPath)!);
+            File.WriteAllText(libLogPath, "");
+
+            var libNotifier = new TestNotifier();
+            var libLogDir = Path.Combine(libRoot, "logs");
+            var libEngine = new GuardEngine(libConfig, new Logger(libLogDir), libNotifier, Path.Combine(libRoot, "state.json"));
+            libEngine.Start();
+            try
+            {
+                Check(WaitUntil(() => Directory.Exists(Path.Combine(libConfig.ShadowRoot, "333")) &&
+                        Directory.Exists(Path.Combine(libConfig.ShadowRoot, "444")), 15000),
+                    "自动对账回归：两张库内壁纸都已建影子");
+
+                // 让 lib2 这次「读不到」：库目录还在（所以不会从库列表里掉出去），
+                // 但工坊内容目录被挪走，FindContentDir 返回 null → ScanItems 静默跳过整个库。
+                Directory.Move(Path.Combine(secondLibrary, "steamapps", "workshop", "content", "431960"),
+                    Path.Combine(secondLibrary, "content-away"));
+                CreateContent(mainLibrary, 555);
+
+                Check(WaitUntil(() => Directory.Exists(Path.Combine(libConfig.ShadowRoot, "555")), 30000),
+                    "自动对账回归：还能看见的那张新壁纸照样被补建");
+                Check(Directory.Exists(Path.Combine(libConfig.ShadowRoot, "444")),
+                    "自动对账回归：库这次没被枚举到，它里面的影子绝不能被搬走");
+                Check(Directory.Exists(Path.Combine(libConfig.ShadowRoot, "333")),
+                    "自动对账回归：主库的影子不受影响");
+                Check(!Directory.Exists(Path.Combine(libConfig.BackupRoot, "444")),
+                    "自动对账回归：没有产生误备份目录 444");
+                Check(!Directory.Exists(Path.Combine(libConfig.BackupRoot, "333")),
+                    "自动对账回归：没有产生误备份目录 333");
+
+                // 库回来以后，那两张影子仍在原位，说明整个过程中一次都没被动过。
+                Directory.Move(Path.Combine(secondLibrary, "content-away"),
+                    Path.Combine(secondLibrary, "steamapps", "workshop", "content", "431960"));
+                var afterRevert = libEngine.ReconcileAsync().GetAwaiter().GetResult();
+                Equal(0, afterRevert.Backups, "自动对账回归：库恢复后整轮对账没有多出备份");
+                Check(Directory.Exists(Path.Combine(libConfig.ShadowRoot, "444")),
+                    "自动对账回归：库恢复后 444 的影子仍在原地");
+            }
+            finally
+            {
+                libEngine.StopAsync().GetAwaiter().GetResult();
+            }
+        }
+        finally
+        {
+            Cleanup(libRoot);
         }
     }
 

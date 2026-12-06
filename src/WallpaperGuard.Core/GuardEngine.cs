@@ -364,14 +364,20 @@ public sealed class GuardEngine
 
     /// <summary>
     /// 自动对账：按 <see cref="AppConfig.AutoReconcileSeconds"/> 定期轻量扫描内容目录，
-    /// 发现「内容目录里有、影子目录里没有」的壁纸就补建影子（走完整对账）。
+    /// 发现「内容目录里有、影子目录里没有」的壁纸就补建影子。
     /// </summary>
     /// <remarks>
     /// 为什么不能只靠工坊日志：用户订阅新壁纸时 Steam 不写任何事件，日志里完全没有痕迹。
     /// 为什么扫描很便宜：<see cref="SteamWorkshop.ScanItems"/> 只枚举目录名，不读 ACF、不读 project.json，
     /// 1000 张约 1 毫秒，所以两分钟一次对磁盘没有可感知的负担。
-    /// 为什么只查「多了」不查「少了」：某个 Steam 库临时读不到时枚举会返回空集合，
-    /// 若把它当成「全部下架」就会触发大批误备份；删除侧仍由日志事件与整轮对账负责。
+    /// <para>
+    /// 为什么不能顺手跑整轮对账（v1.1.23 修复）：<see cref="SteamWorkshop.ScanItems"/> 碰到读不了的库
+    /// 只记一条 WARN 就跳过那一整个库，这时「影子有、内容不在」的条目会凭空变多。整轮对账会把它们
+    /// 当孤儿回收，几秒内就把影子搬进备份——可源内容其实还躺在那个没被读到的库里，影子一旦搬走，
+    /// 这张壁纸就再也不受保护了。所以自动对账只走 <see cref="BuildMissingShadowsAsync"/>：
+    /// 「内容在、影子不在」有确定证据（内容目录就在那儿），「内容不在」没有。
+    /// 删除侧仍由工坊日志事件与整轮对账负责，它们不靠这一轮枚举的完整性。
+    /// </para>
     /// 暂停期间完全不扫：暂停的语义就是「别看磁盘」，恢复后由 EndPauseAsync 补一次整轮对账。
     /// </remarks>
     private async Task AutoReconcileIfDueAsync(CancellationToken ct)
@@ -391,10 +397,14 @@ public sealed class GuardEngine
         {
             _lastAutoScanUtc = now;
 
-            var content = SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log);
-            var contentIds = new List<uint>(content.Count);
-            foreach (var item in content)
+            var scanned = SteamWorkshop.ScanItems(_config.AppId, _config.SteamPath, _log);
+            var content = new Dictionary<uint, WorkshopItem>(scanned.Count);
+            var contentIds = new List<uint>(scanned.Count);
+            foreach (var item in scanned)
+            {
+                content[item.Id] = item;
                 contentIds.Add(item.Id);
+            }
 
             var missing = AutoReconcilePolicy.MissingShadows(contentIds, _shadows.ShadowIds(), _config.IgnoreItemIds);
             if (missing.Count == 0)
@@ -402,8 +412,10 @@ public sealed class GuardEngine
 
             _log.Info($"自动对账：发现 {missing.Count} 张新壁纸还没建影子（{AutoReconcilePolicy.Describe(missing)}），开始补建。");
             ct.ThrowIfCancellationRequested();
-            var summary = await ReconcileAsync(ct).ConfigureAwait(false);
-            _log.Info($"自动对账完成：建 {summary.ShadowsBuilt}，刷新 {summary.ShadowsRefreshed}，备份 {summary.Backups}，清理 {summary.Cleaned}，失败 {summary.Failed}。");
+
+            // 只补建，不回收（v1.1.23）：这一轮的枚举结果不能证明「没枚举到的就是被删了」。
+            var summary = await BuildMissingShadowsAsync(missing, content, ct).ConfigureAwait(false);
+            _log.Info($"自动对账完成：建 {summary.ShadowsBuilt}，失败 {summary.Failed}。");
 
             // 新订阅的壁纸第一次被接管时说一声：用户不必再去点「立即对账」确认有没有生效。
             if (summary.ShadowsBuilt > 0 && !_config.DryRun)
@@ -422,6 +434,75 @@ public sealed class GuardEngine
         finally
         {
             Volatile.Write(ref _autoScanned, 0);
+        }
+    }
+
+    /// <summary>
+    /// 只补建这批缺失的影子，<b>不回收任何孤儿</b>——自动对账（v1.1.23 起）只走这条路。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="ReconcileCore"/> 的区别只有一处：它绝不调用 ProcessOrphanShadowLocked。
+    /// 「内容在、影子不在」有确定证据（内容目录就在那儿），「影子在、内容不在」没有——
+    /// 多库枚举少读一个库时，孤儿集合里就混着其实还在的壁纸，把它们备份等于白白丢掉这张影子的唯一价值。
+    /// 删除侧不靠这一轮枚举：工坊日志事件与整轮对账各自都有更可靠的证据。
+    /// </remarks>
+    private async Task<ReconcileSummary> BuildMissingShadowsAsync(
+        IReadOnlyList<uint> missing,
+        IReadOnlyDictionary<uint, WorkshopItem> content,
+        CancellationToken ct)
+    {
+        await _reconcileGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var built = 0;
+            var failed = 0;
+            using var indexBatch = _shadows.BeginIndexBatch();
+            var ignore = new HashSet<uint>(_config.IgnoreItemIds);
+
+            foreach (var id in missing)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (ignore.Contains(id) || !content.TryGetValue(id, out var item))
+                    continue;
+
+                lock (GetItemLock(id))
+                {
+                    // 抢到锁时可能已被别的路径建好了（事件路径与这里并跑）。
+                    if (_shadows.HasShadow(id))
+                        continue;
+
+                    if (_config.DryRun)
+                    {
+                        _log.Info($"演练：将建立影子 {id}（{item.ContentPath}）");
+                        built++;
+                        continue;
+                    }
+
+                    var build = _shadows.Build(id, item.ContentPath, GetAcfTime(id), ct);
+                    if (build.Success)
+                    {
+                        built++;
+                        continue;
+                    }
+
+                    failed++;
+                    UpdateStatus("监控中", error: build.Error);
+                    _log.Warn($"自动对账补建影子失败：{id}：{build.Error}");
+                    Notify(NotificationLevel.Warning, "影子建立失败", $"{id}：{build.Error}");
+                }
+            }
+
+            // 与整轮对账一样刷新容量与磁盘余量；体检仍旧交给后台，别压在轮询循环上。
+            RefreshEnvironment(includeHealth: false);
+            UpdateStatus("监控中", clearError: failed == 0, error: failed > 0 ? _lastError : null);
+
+            return new ReconcileSummary(built, 0, 0, 0, 0, 0, failed);
+        }
+        finally
+        {
+            _reconcileGate.Release();
         }
     }
 

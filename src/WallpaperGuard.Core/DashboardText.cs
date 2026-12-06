@@ -154,8 +154,11 @@ public static class DashboardText
     public const string SetupHeaderTitle = "首次运行设置";
     public const string SetupHeaderSubtitle = "硬链接影子 · 自动备份 · 状态监控";
 
+    // v1.1.23：新手的第一个问题不是「三处路径是什么」，而是「装完怎么用」。
+    // 所以这句话末尾带上了说明书的入口——安装器完成页也有一句同样的话。
     public const string SetupIntro =
-        "首次运行需要确认三处路径。已按本机 Steam 安装位置预填，确认无误后点“保存并启动”。";
+        "首次运行需要确认三处路径。已按本机 Steam 安装位置预填，确认无误后点“保存并启动”。" +
+        "第一次用先点主界面右上角的“使用说明”，三步就能上手。";
 
     public const string SetupSteamLabel = "Steam 根目录";
     public const string SetupShadowLabel = "影子目录";

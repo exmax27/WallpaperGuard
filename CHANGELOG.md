@@ -3,6 +3,45 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.23] — 2026-12-06（自动对账不再顺带回收孤儿 / 新手指路补全）
+
+**v1.1.22 交付后回查代码发现一个真隐患：自动对账会顺手跑整轮对账，而整轮对账含孤儿回收。业务判定、备份与回收策略一行未动，改的是「谁来判定内容消失」。顺带补上安装器完成页与首次运行向导里的说明书指路。**
+
+### 修改
+
+**① 自动对账只补建、不回收（修隐患）**
+- `src/WallpaperGuard.Core/GuardEngine.cs`：
+  - `AutoReconcileIfDueAsync` 不再调 `ReconcileAsync`（整轮对账）。改为把 `SteamWorkshop.ScanItems` 的 `List<WorkshopItem>` 摊成 `Dictionary<uint, WorkshopItem> content` + `List<uint> contentIds`，`AutoReconcilePolicy.MissingShadows(...)` 取差集后调新方法 `BuildMissingShadowsAsync(missing, content, ct)`。
+  - 新增 `private async Task<ReconcileSummary> BuildMissingShadowsAsync(IReadOnlyList<uint> missing, IReadOnlyDictionary<uint, WorkshopItem> content, CancellationToken ct)`：抢 `_reconcileGate` → `_shadows.BeginIndexBatch()` → 逐个 id 过 ignore/content → `lock (GetItemLock(id))` 内再查 `HasShadow` 跳过（事件路径可能已建）→ DryRun 只记日志 → `_shadows.Build(...)`；失败记 `UpdateStatus("监控中", error)` + WARN + 告警气泡；末尾 `RefreshEnvironment(includeHealth: false)` + `UpdateStatus("监控中", clearError: failed == 0, ...)`，返回 `new ReconcileSummary(built, 0, 0, 0, 0, 0, failed)`。**它绝不调用 ProcessOrphanShadowLocked。**
+  - `ReconcileSummary` 与 `ReconcileCore` 的孤儿回收循环均未改。
+- `ReconcileSummary` 的 7 个参数保持原样（没加 Orphans 字段）。
+
+**② 新手指路**
+- `src/WallpaperGuard.Core/DashboardText.cs`：`SetupIntro` 末尾追加「第一次用先点主界面右上角的“使用说明”，三步就能上手。」；`SetupTip` 不动（仍只讲路径）。
+- `tools/Setup/InstallerForm.cs`：安装完成时往日志区追加两句——「装好了。第一次用先打开主界面，点右上角的「使用说明」，三步就能上手。」「安装目录里也有一份 使用说明.md，跟程序里的内容一样。」
+
+**③ 版本与说明**
+- `WallpaperGuard.App.csproj` `<Version>` 与 `tools/Setup/build-installer.ps1` `-Version` → **1.1.23**；`tools/Setup/Installer.cs:490` 兜底版本 → 1.1.23。
+- `使用说明.md`：适用版本改 v1.1.23；日常表加一行「取消订阅一张不想再要的壁纸 → 照常退订即可，影子会跟着清理；下架或误删的才会进备份」。
+
+### 为什么这样做
+- **「内容在、影子不在」有确定证据，「内容不在」没有**：`SteamWorkshop.ScanItems` 对读不了的库只留一条 WARN（`FindContentDir` 返回 null 时连 WARN 都没有）就跳过整个库。多库少读一个库时，孤儿集合里混着其实还在的壁纸，整轮对账会把它们的影子 `Directory.Move` 进备份——影子一搬走这张壁纸就永久失去保护，而源内容还躺在那个没被枚举到的库里。**这是数据安全问题，不是延迟问题。**
+- **为什么不改成「只数孤儿不备份」**：那会让用户的主动退订清理晚一分钟，还要给 `ReconcileSummary` 加字段；而删除侧本来就有两条更可靠的证据来源（工坊日志事件 + 下一轮整轮对账），少这几秒不值得改记录类型。所以自动对账干脆只补建。
+- **为什么向导与安装器都要说**：v1.1.22 只解决了「说明在程序里」，但从安装器完成页到首次向导之间没有任何一句指路，装完直接看到向导的新手仍然不知道该点哪儿。
+- **取消订阅那一行写进说明**：自动对账只补建后，用户会自然怀疑「那我退订了它还留着影子吗」——这张纸必须给，否则等于把隐患换成了疑问。
+
+### 门禁
+- 构建 **0 警告 0 错误**（Core / App / SelfTest 三个 csproj 逐个 build）。
+- `SelfTest --phase all` → **588 项 / 0 失败 / 退出码 0**（v1.1.22 基线 578 + 新增 10 项：向导说明指向使用说明 1、向导底部提示不重复 1、多库误备份回归 8）。
+- 多库误备份回归用例（`RunP16` 末尾）复刻真实场景：两库先接管 333/444 → 把 lib2 的 `content` 目录挪走（`FindContentDir` 返回 null，静默跳过整库）→ 主库新增 555。断言 555 在 30 秒内被补建、444 与 333 的影子原地不动、备份目录里 444/333 都不存在；库挪回来后 `ReconcileAsync()` 的 `Backups == 0`、444 仍在原地。**v1.1.22 的实现在这条用例下会失败。**
+- `dotnet publish -o dist` → `dist\WallpaperGuard.exe` **533,504 B**（1.1.23.0）。
+- 安装包两种已重出：`installer\WallpaperGuard-Setup-1.1.23.exe` **4,254,208 B**、`installer\WallpaperGuard-Setup-1.1.23-selfcontained.exe` **72,339,968 B**（68.99 MB，自带 .NET 8.0.23 运行时），FileVersion 均 1.1.23.0（脚本内建校验，不一致直接 throw）。
+- **96/144 DPI 截图：未跑**。本轮 UI 只改了两句文案（向导说明行、安装器日志区），未动布局与像素；截图仍受真实实例持有 `Global\WallpaperGuard.SingleInstance` 限制。
+- **部署：未做**（等用户明说「部署」）。
+
+### 坑
+- `edit` 工具改 `build-installer.ps1` 会再次丢 UTF-8 BOM（与 v1.1.22 同一个坑）：改完必须用 Node 补回 `EF BB BF`，否则 PowerShell 5.1 按 GBK 解析中文直接报 `UnexpectedToken`。
+
 ## [1.1.22] — 2026-12-05（自动对账 / 内置使用说明 / 说明改新人版）
 
 **用户提了三条体验问题：①新订阅的壁纸不会自动对账，必须手动点「立即对账」；②使用说明只能去安装目录翻文件，新手装完不知道怎么用；③说明写得太复杂。三条一起做，全部落在本条。业务判定仍是硬链接建影子 + 内容消失转备份，备份/回收策略一行未动。**
