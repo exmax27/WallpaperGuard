@@ -1555,8 +1555,29 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - `FD_INSTALL_EXIT=0`，7 个文件；`WallpaperGuard.dll` `04666C2A27E53AFC` / `WallpaperGuard.Core.dll` `6F805104AB384A34` / `WallpaperGuard.exe` `665DCF82AE003611` —— **与 dist 逐位相同**。
 - 另含 `WallpaperGuard-Uninstall.exe`（`9CFDD5B9F09714D2`，与整个框架包同哈希，即卸载器就是安装器本体）、`WallpaperGuard.deps.json`（902）、`WallpaperGuard.runtimeconfig.json`（458）、`使用说明.md`（7879，`2F67FF4A704DB163`）。
 
-### 29.8 这次没做的部分
+### 29.8 部署到真实安装位（2026-12-06 19:32，用户 m01676「部署」授权）
 
-- **已发布、未部署**：`dist/` 与 `installer/` 已是 **v1.1.25**（见 29.7），安装位 `D:\WallpaperGuard\app` 仍是 **v1.1.24.0**（PID 45004，旧版备份 `app.bak-v1123`）。
+脚本 `.test-temp/deploy-v1125.ps1`（由 `deploy-v1124.ps1` 只改 `$bak` 与两处文案而来，BOM 保留），日志 `.test-temp/deploy-v1125.log`，`DEPLOY_EXIT=0`。
+
+| 阶段 | 实测 |
+|---|---|
+| 前置 | `DIST_VERSION=1.1.25.0`、`APP_VERSION_BEFORE=1.1.24.0`、`CONFIG_SHA16_BEFORE=22B4BDD7D5E0996B` |
+| 停实例 | `STOP PID=45004 PATH=D:\WallpaperGuard\app\WallpaperGuard.exe` → 20 秒内 `STOPPED` |
+| 备份旧版 | `Move-Item app → app.bak-v1124`：`BACKUP_OK 7 files`、`BAK_VERSION=1.1.24.0` |
+| 覆盖 | `COPIED 7 files` |
+| 校验 | `NEW_VERSION=1.1.25.0`、`NEW_BYTES=533504`、`NEW_ICON=32x32`；`WallpaperGuard.dll` `04666C2A27E53AFC`、`WallpaperGuard.Core.dll` `6F805104AB384A34` —— **NEW_HASH 与 DIST_HASH 逐条相等** |
+| 重启 | `--minimized` → `RUN_PID=45328`、`RUN_PATH=D:\WallpaperGuard\app\WallpaperGuard.exe`、`RUN_VERSION=1.1.25.0` |
+| 配置未被改 | `CONFIG_SHA16_AFTER=22B4BDD7D5E0996B`（与 BEFORE 相同） |
+
+**启动日志**（`C:\Users\31158\AppData\Roaming\WallpaperGuard\logs\guard-20261206.log`，**按 UTF-8 读**，按 GBK 读会整片乱码）：当日 **114 行 / ERROR 0 / WARN 49**，WARN 只有两类且都是 v1.1.25 的预期保护告警：
+
+- 45 × 「本轮工坊扫描不完整，未读到的库：E:\SteamLibrary（目录不存在或不可访问）。对账只会补建影子，不会回收孤儿影子。」
+- 4 × 「本轮扫描不完整，跳过孤儿影子回收（只补建不回收），以免把读不到的库里的影子误备份。」
+
+成因：`D:\steam\steamapps\libraryfolders.vdf` 的 `"1"` 节声明 `path = E:\SteamLibrary`，但盘上不存在该目录（v1.1.24 部署时同样出现），属本机既有状态，不是新问题。状态链条走完：`DPI 120 系数 1.25 客户区 1125x850` → 托盘切「黑色（其他）」→「对账中 黑色」→「监控中 绿色（运行中）」。
+
+### 29.9 这次没做的部分
+
+- **已发布、已部署**：`dist/`、`installer/` 与安装位 `D:\WallpaperGuard\app` 三处均为 **v1.1.25**（dll/core 哈希逐位相同，见 29.7 与 29.8）；部署已做，回滚素材在 `D:\WallpaperGuard\app.bak-v1124`（1.1.24.0，7 文件）。
 - **没有对真实库做写操作**：全部断言在 `.test-temp` 的隔离根里完成，真实影子目录与备份目录未触碰。
 - **UI 截图打在 bin 产物上**：为免在未授权 publish 的情况下动 `dist/`，截图用的是 `bin/Release` 的同一份 5 个产物（`.test-temp/app1125/`）。事后 publish 已确认 `dist\WallpaperGuard.exe` 为 533,504 B / 1.1.25.0 / 图标 32x32，与截图所用 exe 同哈希 `665DCF82AE003611`，尺寸断言不受影响（布局代码本轮未改）。

@@ -90,6 +90,14 @@
 - 框架依赖包解到 `.test-temp\fd1125\app`：7 文件，`WallpaperGuard.dll` / `Core.dll` / `exe` 与 dist 逐位相同，另含 `WallpaperGuard-Uninstall.exe`（与整个框架包同哈希 `9CFDD5B9F09714D2`）与 `使用说明.md` 7879 B。
 - **本轮踩到的坑**：冒烟脚本返回退出码 0 但 `.test-temp\sc1125\logs` 为空——真实实例（PID 45004）正持有 `Global\WallpaperGuard.SingleInstance`，新进程只唤醒旧窗口后退出。自包含验证只看 `COREHOST_TRACE` 与环境断言即可，不必等日志。另：`bash ... > .test-temp\xxx.log` 在 Git Bash 里会把路径解析成 `.test-tempxxx.log`，日志要么用绝对路径重定向，要么事后用 Node `renameSync` 挪回。
 
+### 部署（2026-12-06 19:32，用户 m01676「部署」，脚本 `.test-temp/deploy-v1125.ps1`）
+
+- 停 **PID 45004**（1.1.24.0）→ 整份备份 `D:\WallpaperGuard\app.bak-v1124`（`BACKUP_OK 7 files` / `BAK_VERSION=1.1.24.0`）→ `COPIED 7 files`。
+- 校验：`NEW_VERSION=1.1.25.0`、533,504 B、图标 32x32，`WallpaperGuard.dll` `04666C2A27E53AFC` / `Core.dll` `6F805104AB384A34` 与 dist **逐位相同**；`--minimized` 重启 **PID 45328**（`RUN_VERSION=1.1.25.0`）。
+- 配置文件哈希前后同为 `22B4BDD7D5E0996B`（部署不动配置）。
+- 启动日志当日 114 行 / **ERROR 0** / WARN 49：45 条「本轮工坊扫描不完整，未读到的库：E:\SteamLibrary（目录不存在或不可访问）」+ 4 条「跳过孤儿影子回收（只补建不回收）」。两者都是 v1.1.25 新加的保护路径在真实环境里的正常表达（E:\SteamLibrary 被 `D:\steam\steamapps\libraryfolders.vdf` 声明但盘上不存在），**不是回归**。
+- 日志文件必须按 **UTF-8** 读：按 GBK 解码整片是乱码（`鏈疆宸ュ潑…`），会让人误判为「日志损坏」。
+
 ### 坑
 - **首个事件的 `LineEnd` 不等于「文件第一行字节数 + 1」**：日志前两行属于别的 AppID，被 `ParseLine` 过滤掉了，所以 `Events[0]` 对应的是第三行。断言要先用 `Array.FindIndex` 找到那一行再累加字节数（第一次写成 59 vs 实际 213）。
 - **`AdvanceOffsetByEvents` 的「拿不到行尾」用例必须让第 1 条事件的 `LineEnd` 保持默认 0**：如果只给一条事件且 `handled == 1`，会走「全部处理完」分支返回 `nextOffset`，测不到退化路径。
