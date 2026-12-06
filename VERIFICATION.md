@@ -1270,4 +1270,94 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - **自动对账没有做「影子缺失」的反向补齐**：设计如此（见 26.1 末段），删侧仍靠日志事件与整轮对账。
 - **安装器未在本机做「净机无 .NET」实测**：本机只有一台且已装运行时，自包含包的结论来自 `COREHOST_TRACE`（`Executing as a self-contained app`）。
 
+## 27. v1.1.23 自动对账只补建 + 新手指路补全（2026-12-06，含 96/144 两档截图验收）
+
+起因：复查 v1.1.22 代码时发现真实数据安全缺口——自动对账发现缺影子后调的是 `ReconcileAsync`（整轮对账，含 `ProcessOrphanShadowLocked` → `BackupShadowLocked` → `ShadowStore.Backup` 的同卷 `Directory.Move`）。而 `SteamWorkshop.ScanItems` 对读不了的库只 `log.Warn` 后跳过，`FindContentDir` 返回 null 时连 WARN 都没有：多库少读一个库，就会把「其实还在」的壁纸影子搬进备份，影子一搬走这张壁纸永久失去保护。补新手指路是 26 节遗留问题的收尾（安装器完成页与首次运行向导都没指路）。
+
+### 27.1 改动与回归断言
+
+| 需求 | 改法（文件:行号） | 回归断言 |
+|---|---|---|
+| 自动对账只补建 | `GuardEngine.cs` 新增 `BuildMissingShadowsAsync`：抢 `_reconcileGate` → `BeginIndexBatch` → 逐 id 在 `lock (GetItemLock(id))` 内复查 `HasShadow` → `DryRun` 只记日志 → 末尾 `RefreshEnvironment(includeHealth:false)`；`AutoReconcileIfDueAsync` 改为传 `Dictionary<uint, WorkshopItem> content` + `List<uint> contentIds` 后调它，**不再调 `ReconcileAsync`**；`ReconcileSummary` 与 `ReconcileCore` 的孤儿循环一行未动 | `RunP16` 多库误备份回归 8 项（见 27.3） |
+| 安装器指路 | `tools/Setup/InstallerForm.cs` 完成页日志区追加两句点名「主界面右上角的使用说明」 | `RunP16` 文案 1 项 |
+| 向导指路 | `DashboardText.SetupIntro` 末尾追加同一句 | `RunP16` 文案 2 项（断言含「使用说明」+ 断言与底部提示不重复） |
+
+设计约束（写进注释，别再改回去）：判断「内容在、影子不在」有确定证据（内容目录存在），判断「内容不在」没有——所以自动对账只补建、绝不回收；删除侧仍由工坊日志事件与整轮对账负责，它们不依赖这一轮枚举的完整性。
+
+### 27.2 构建与自检
+
+```
+dotnet build src/WallpaperGuard.Core/WallpaperGuard.Core.csproj -c Release             # 0 警告 0 错误
+dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release               # 0 警告 0 错误
+dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release   # 0 警告 0 错误
+WallpaperGuard.SelfTest.dll --phase all                                                # 检查 588 项，失败 0 项，退出码 0
+```
+
+578 → **588**（+10：向导文案 2 + 多库误备份回归 8）。日志 `.test-temp/gate-1123.log`。
+
+### 27.3 多库误备份回归用例（这条在 v1.1.22 实现下会失败）
+
+1. 两库结构：`NewTemp()` 造隔离根，两处 `steamapps/workshop/content/431960`（lib1 / lib2），`libraryfolders.vdf` 同时列出；
+2. 两库各放一张（333 在 lib1、444 在 lib2），`ReconcileAsync()` 后两张影子就位；
+3. **挪走 lib2 的 `content` 目录**——复刻「`ScanItems` 静默跳过整库」；
+4. 在 lib1 新建内容 555（复刻 Steam 新订阅）；
+5. 断言：555 影子照样补建 / 444、333 的影子**原地不动** / 备份目录里没有 444 和 333 / 库恢复后 `ReconcileAsync().Backups == 0`。
+
+第 5 组若在 v1.1.22 的实现下跑，444 会被 `ProcessOrphanShadowLocked` 当孤儿搬进备份（4 项失败）。
+
+### 27.4 提交
+
+| commit | 内容 |
+|---|---|
+| `8bd489c` | fix(v1.1.23): 自动对账只补建不回收孤儿 + 安装器/向导补使用说明指路（13 files changed, +288 −28） |
+| `3891baa` | chore: 门禁脚本移到 .test-temp，项目根只留转发占位（1 file, +2 −14） |
+| `ac0cad3` | docs: 记录 v1.1.23 部署到安装位（PID 26140）（4 files changed, +14 −7） |
+
+### 27.5 发布与安装包
+
+| 项 | 值 |
+|---|---|
+| FileVersion | **1.1.23.0** |
+| exe | 533,504 B，2026-12-06 11:55 publish，`ExtractAssociatedIcon` 32x32 |
+| `WallpaperGuard.dll` | SHA256 前 16 位 **`59AE2A1D1ADEA0FC`** |
+| `WallpaperGuard.Core.dll` | SHA256 前 16 位 **`CF7CBB00572D52B7`** |
+| 框架依赖安装包 | `installer\WallpaperGuard-Setup-1.1.23.exe` **4,254,208 B** |
+| 自包含安装包 | `installer\WallpaperGuard-Setup-1.1.23-selfcontained.exe` **72,339,968 B**（68.99 MB，.NET 8.0.23） |
+
+### 27.6 部署（agent 直接执行，用户 m01713「部署」授权）
+
+用户已在聊天里说「部署」，符合 AGENTS.md 第 8 节，故不再走「用户双击」那条路；`.test-temp/deploy-v1123.ps1` 以 `sandbox_permissions:"danger-full-access"` 直接跑，退出码 0。记录 `.test-temp/deploy-v1123.log`：
+
+- `STOP PID=21396 PATH=D:\WallpaperGuard\app\WallpaperGuard.exe` → `STOPPED`；
+- `BACKUP_OK 7 files`、`BAK_VERSION=1.1.22.0` → 旧版整份备份为 `D:\WallpaperGuard\app.bak-v1122`；
+- `COPIED 7 files` → `NEW_VERSION=1.1.23.0` / `NEW_BYTES=533504` / `NEW_ICON=32x32`，两个 dll 的 SHA16 与 dist **逐位相同**；
+- `--minimized` 重启 **PID 26140**，`RUN_VERSION=1.1.23.0`，工作集 93,532,160 B；
+- 日志 `guard-20261206.log` 11:59:26 走完「DPI 120 / 系数 1.25 / 客户区 1125x850 → 已设置开机自启动 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」，**WARN/ERROR 0**（全文件 16 行）。
+
+### 27.7 UI 验收：96 / 144 两档脚本截图（补上 26.8 的缺口）
+
+用户 m01748「需要」授权后，`.test-temp/v1123-run-shots.ps1` 先停真实实例（`Global\WallpaperGuard.SingleInstance` 会让测试实例只唤醒旧窗口即退出），跑 `.test-temp/v1123-shot.ps1` 按 `--dpi-override 96|144` 各起一个隔离实例（`--config/--log-dir/--state` 全在 `.test-temp` 下，不碰真实数据），`FindMain` 取最大可见窗口、`ShowWindow(9)` + `SetWindowPos` + `PrintWindow(hdc, 2)` 截图，再 `PostMessageW(BM_CLICK)` 点标题为「使用说明」的按钮截说明窗口，最后 `--minimized` 重新拉起真实实例（新 PID 17532）。
+
+| 档 | 主界面 | 使用说明窗口 | 截图 |
+|---|---|---|---|
+| 96 DPI（系数 1.0，客户区 900x680） | 918x727 | 898x667 | `.test-temp/shot-v1123-main-96.png` / `shot-v1123-help-96.png` |
+| 144 DPI（系数 1.399，客户区 1259x951） | 1277x998 | 1249x914 | `.test-temp/shot-v1123-main-144.png` / `shot-v1123-help-144.png` |
+
+实测数据（`EnumChildWindows` + `GetWindowRect` 相对主窗坐标）：
+
+- 96：状态胶囊 93x34 @765,89（右缘 858）；「使用说明」按钮 91x36 @662,88（右缘 753）——**两者间距 12 px，不重叠**；
+- 144：状态胶囊 124x48 @1074,109（右缘 1198）；「使用说明」按钮 120x50 @937,108（右缘 1057）——**间距 17 px，不重叠**；
+- 操作栏 7 个按钮仍单行（96 最右「路径设置」@719+91=810 ≤ 900；144 @951+120=1071 ≤ 1259），备份目录行「清理」+「打开」双按钮不挤、页脚「开机自启动 / 就绪 / 退出程序」同行对齐；
+- 说明窗口两档均为章节列表 9 项 + 正文 + 页脚三件；144 档正文最右文字「删完就找不回来」在 x≈1191 内换行正常，**无裁剪、无横向滚动条**；
+- 目视（嵌入 2x 裁剪）：页头按钮圆角完整、绿色胶囊不与按钮相碰；说明窗口「一、它替你做什么」引言灰字（适用版本：v1.1.23（2026-12-06））正常。
+
+已知外观问题（不在本版修）：说明窗口底部「搜索关键字」仍是原生 `FixedSingle` 黑边框，与圆角控件风格不一致（26.8 已记录）。
+
+### 27.8 这次仍然没做的部分
+
+- **自动对账的「真实 Steam 新订阅」端到端仍未在实机复现**：自检里的端到端用例（26.7）与多库回归（27.3）覆盖了逻辑，但真实环境仍无新订阅事件发生（`D:\WallpaperGuard\shadow` 在部署后新建/刷新 0 个目录）。
+- **安装器未在净机（无 .NET）实测**：同 26.8。
+- **144 DPI「退出程序」左上 1px 蓝线**：第 17 节记录的已知外观问题，本轮 144 截图里该按钮仍在原位置（@1109,904），未修。
+
+
 
