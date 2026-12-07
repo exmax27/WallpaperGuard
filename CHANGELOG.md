@@ -65,7 +65,7 @@
 - 构建 **0 警告 0 错误**：App / SelfTest 两个 csproj，外加新增的 `.test-temp/compilecheck/compilecheck.csproj`（net48 + WinExe，用 `<Compile Include>` 链 `tools/Setup` 的四个源文件）。后者是为这一版加的：`tools/Setup` 是 net48 代码，正常 `dotnet build` 覆盖不到它，以前只能靠 PowerShell 跑 `setuptest.ps1` 才发现编译错误。
 - `SelfTest --phase all` → **725 项 / 0 失败 / 退出码 0**（700 是 ①–⑧ 的数字；⑨ 之后 `RunP18` 覆盖：影子根归属判据 4、正常清理与备份零改动 4、陌生目录不删 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3、**事故防护 19**（外来安装不删 / 事故复刻 / 便携照删 / 无线索照删），`RunP14` 另有 6 条 `--install-dir` 解析断言）。
 - `.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 退出码 0**。其中 D 用例正是这一版要修的那条：登记不上「重启后替换」时日志打出「有 1 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」，且断言 `exe rolled back` / `core still old` / `no pending` 全 PASS。旧实现对同一场景会静默剔掉 pending 并当成功。
-- **端到端卸载演练 `.test-temp/e2e-uninstall.ps1` → 12 项 / 0 失败 / 退出码 0**（用户 m01812「允许提权跑 e2e-uninstall.ps1」授权；这是 ①–⑧ 那轮的实测，⑨ 之后还没重跑——见本节末尾的 ⑨ 门禁段）。演练根 `D:\WallpaperGuard\e2e-122539`，两段各一轮完整「静默安装 → 静默卸载」：
+- **端到端卸载演练 `.test-temp/e2e-uninstall.ps1` → 12 项 / 0 失败 / 退出码 0**（用户 m01812「允许提权跑 e2e-uninstall.ps1」授权；这是 ①–⑧ 那轮的实测。⑨ 之后重跑为 **16 项 / 0 失败**，见本节末尾的 ⑨ 门禁段）。演练根 `D:\WallpaperGuard\e2e-122539`，两段各一轮完整「静默安装 → 静默卸载」：
   - A 段（影子根带归属标记）：安装 7 个文件 + 核对一致 + 两个快捷方式 + 登记项，卸载后 `A install dir removed` / `A shadow root removed` / `A backup intact` / `A registry entry removed` 全 PASS。
   - B 段（ShadowRoot 指向陌生目录）：`B install dir removed` / `B foreign dir survived`（`user-notes.txt` 与 `999999\scene.pkg` 都还在）/ `B backup intact` / `B registry entry removed` 全 PASS。
   - 第一轮跑出 ⑥⑦ 两条真 bug，修完重出安装包再跑才是 12/12。**这两条都是逻辑测试与自检都覆盖不到的地方**——它们只在「真的装上、真的跑卸载器、真的看目录还在不在」时才暴露。
@@ -79,10 +79,13 @@
 - `.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 退出码 0**（`tools/Setup` 的全部编译版本回归，沙箱 `sandbox-180518`）。
 - 两种安装包已用 ⑨ 的代码重出：**4,298,752 B**（SHA256 前 16 位 `332C30E3561F38F7`）/ **72,367,616 B**（`20091406798ABA80`），
   FileVersion 均 1.1.27.0；`dist` 同步为 exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146`。
-- **端到端卸载演练本轮未跑**：提权被 auto-mode 审核拒绝（本轮用户只授权了 dotnet build / setuptest / build-installer）。
-  `e2e-uninstall.ps1` 的 12 项仍是 ①–⑧ 那轮的数字；⑨ 的端到端覆盖要等一次新的「允许提权跑 e2e-uninstall.ps1」。
-  脚本里新加的 **Round C 默认关闭**（`-WithSharedRoundC`）：它把 2026-12-07 的事故原样重放（装到没有 `data` 的目录 → 卸载 →
-  检查真实 `D:\WallpaperGuard\shadow` 的 1090 个子目录一个不少）。默认关是因为防护一旦回归，这一段真的会删用户的影子根。
+- **端到端卸载演练 `.test-temp/e2e-uninstall.ps1 -WithSharedRoundC` → 16 项 / 0 失败 / 退出码 0**（2026-12-07 18:22，用户本轮
+  「重跑端到端 12 项（含 -WithSharedRoundC）」授权；演练根 `D:\WallpaperGuard\e2e-182211`）。Round A 7 条 + Round B 5 条复跑全 PASS；
+  **Round C（事故复刻）3 条全 PASS**：装到没有 `data` 子目录的目录 → 卸载 → 真实 `D:\WallpaperGuard\shadow`
+  **before=1090 / after=1090**（`C shared shadow root untouched`），`C install dir removed` 与 `C registry entry removed` 也 PASS。
+  换言之 2026-12-07 12:24 那条删掉 1090 张影子的路径，现在被 `OwnsDataDir` 的自启动判据拦住了。
+  复核（Node 只读）：`shadow` 1090 个子目录 + `index.json` 完好、mtime 仍停在 18:06:43（没被碰），`app` 仍 7 个文件。
+  Round C 仍然**默认关闭**（要显式 `-WithSharedRoundC`）：防护一旦回归，它真的会删用户的影子根——这次是拿着授权、先数了 1090 才跑的。
 
 ## [1.1.25] — 2026-12-06（第二轮审计：19 条修复，含 3 条数据安全）
 
