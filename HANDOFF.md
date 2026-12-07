@@ -13,7 +13,7 @@ dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGu
 Get-Process WallpaperGuard | Select-Object Id, Path                                # 安装位是否在跑、跑的是哪份
 ```
 
-安装位现役：**v1.1.28.0**（`D:\WallpaperGuard\app`，2026-12-07 20:51 部署）。当前没有必须做的事。
+安装位现役：**v1.1.28.0**（`D:\WallpaperGuard\app`，2026-12-07 20:51 部署）。**v1.1.29 已出包但未部署**（2026-12-07 22:12，`installer\WallpaperGuard-Setup-1.1.29.exe` 4,305,408 B / `-selfcontained.exe` 70,949,888 B；卸载改成清单化，部署脚本可照 `.test-temp/deploy-v1128.ps1` 复制一份改 `$bak`= `app.bak-v1128`、日志名、版本预检）。当前没有必须做的事。
 
 ## 2. 部署流程（唯一正确顺序）
 
@@ -32,6 +32,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 - 脚本正文纯 ASCII 更稳；**含中文的 .ps1 必须前置 BOM**（`EF BB BF`），否则按 GBK 解析报 `ParserError`，且中文比较会假阴性。用 `edit` 工具改这种 .ps1 会丢 BOM，改完要用 Node 写回。
 - 只读的哈希/列目录**不要提权跑 bash**（auto-mode 会以「读哈希无需 full-access」拒绝）；直接在 `run_code` 里用 Node `fs` + `crypto` 读。
+- **卸载行为（v1.1.29 起）**：安装时写 `install-manifest.txt` 登记本程序装了哪些文件，卸载只删清单里登记的；用户自己放进安装目录的文件与子目录一律保留并在日志/结果窗里点名。卸载器自身挂 `cmd` 重试删除（每 2 秒一次、最多 60 次），删空后连带 `rd` 掉安装目录。
 - publish 前先停 `bin` 里跑着的实例，否则 `MSB3027/MSB3021`；停测试实例用 `.test-temp/stop-test-instance.ps1`（按 `Path` 前缀过滤，别把安装位真实实例一起杀了）。
 
 ## 3. 回滚

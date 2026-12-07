@@ -397,6 +397,14 @@ namespace WallpaperGuard.Setup
                     TryDeleteTree(stage);
             }
 
+            // v1.1.29：先清掉上一版留下、这一版不再需要的程序文件（从 465 文件的扁平自包含包
+            // 升级到单文件包时，那 250 个运行时 dll 会原地不动地变成垃圾），再写本版清单。
+            CleanupPreviousVersionFiles(target, planned, log);
+
+            // v1.1.29：把「这次装进来的文件清单」写进安装目录。卸载时只删清单里有的文件——
+            // 用户自己扔进安装目录的东西（日志、截图、随手放的文档）不会被一起清掉。
+            WriteInstallManifest(target, planned, log);
+
             if (startMenu)
             {
                 Shortcut.Create(Path.Combine(StartMenuDir, "WallpaperGuard.lnk"), exePath, target, exePath);
@@ -470,12 +478,26 @@ namespace WallpaperGuard.Setup
             }
 
             var self = Assembly.GetExecutingAssembly().Location;
+
+            // v1.1.29：只删「安装清单」里登记过的文件。旧版是「顶层文件全删」——用户往安装目录里
+            // 放张截图或一份日志，卸载就连它一起删了，而且删掉的东西没有任何记录可查。
+            // 清单读不到（1.1.28 及以前装的）或文件不在清单里时，只认程序自己的运行时 DLL 命名特征，
+            // 其余一律保留并在日志里点名——宁可留个文件让用户手动删，也不能删错。
+            var manifest = ReadInstallManifest(target, log);
+            var kept = new List<string>();
+
             foreach (var file in Directory.EnumerateFiles(target))
             {
                 var name = Path.GetFileName(file);
                 if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
                 {
                     log.AppendLine("  保留 " + name + "（正在运行，重启后可删）");
+                    continue;
+                }
+
+                if (!IsInstalledFile(name, manifest))
+                {
+                    kept.Add(name);
                     continue;
                 }
 
@@ -488,6 +510,15 @@ namespace WallpaperGuard.Setup
                 {
                     log.AppendLine("  跳过 " + name + "（" + ex.Message + "）");
                 }
+            }
+
+            if (kept.Count > 0)
+            {
+                log.AppendLine("  保留 " + kept.Count + " 个不是本程序安装的文件（未删除）：");
+                foreach (var name in kept.Count > 10 ? kept.GetRange(0, 10) : kept)
+                    log.AppendLine("    " + name);
+                if (kept.Count > 10)
+                    log.AppendLine("    …另有 " + (kept.Count - 10) + " 个");
             }
 
             foreach (var dir in Directory.EnumerateDirectories(target))
@@ -507,18 +538,25 @@ namespace WallpaperGuard.Setup
                     continue;
                 }
 
-                if (TryDeleteDirectoryTree(dir, log))
-                    log.AppendLine("  已删除目录 " + Path.GetFileName(dir));
+                // v1.1.29：陌生子目录一律保留。安装目录里不该有本程序创建的子目录（自包含单文件版只有
+                // 3 个文件、框架依赖版全是平铺的），出现目录就说明是用户自己放的东西。
+                log.AppendLine("  保留目录 " + Path.GetFileName(dir) + "（不是本程序创建的）");
             }
+
+            // 清单自己也删掉——它只是卸载时的依据，留着会让人以为还有程序文件。
+            DeleteManifestFile(target, log);
 
             // 卸载器自己删不掉自己（映像还映射着）。正常运行路径上它已经从安装目录复制到了 %TEMP%，
             // 所以这里删的是临时副本——安装目录里那份在上一轮遍历文件时已经被删掉了。
+            // v1.1.29：临时副本没建出来（就地卸载）时也挂了延迟删除，此时安装目录会随之被 rd 掉，
+            // 所以要把这个事实传给下面那步，别一边说「重启后可删」一边又说「目录里还有残留」。
             var selfPath = Assembly.GetExecutingAssembly().Location;
-            if (File.Exists(selfPath) && !TryDeleteSelfAfterExit(selfPath, log))
+            bool selfPendingInPlace = false;
+            if (File.Exists(selfPath) && !TryDeleteSelfAfterExit(selfPath, log, out selfPendingInPlace))
                 log.AppendLine("  卸载程序本身仍在：" + selfPath + "（可手动删除）");
 
             // 最后一步：安装目录空了就删掉它本身——「卸载完目录还在」正是用户报的那个问题。
-            TryDeleteEmptyInstallDir(target, log);
+            TryDeleteEmptyInstallDir(target, log, selfPendingInPlace ? selfPath : null);
 
             log.AppendLine();
             AppendUninstallSummary(log, keepData);
@@ -579,7 +617,11 @@ namespace WallpaperGuard.Setup
         }
 
         /// <summary>安装目录删空了就把目录本身也删掉：留一个空壳目录，用户会以为没卸载干净。</summary>
-        private static void TryDeleteEmptyInstallDir(string target, StringBuilder log)
+        /// <param name="pendingSelf">
+        /// 就地卸载时卸载器自身还会在目录里待一会儿（已挂延迟删除）。忽略它，目录仍然会由那条
+        /// 命令的 rd 收尾，不必在这儿多打一行「目录里还有内容」。
+        /// </param>
+        private static void TryDeleteEmptyInstallDir(string target, StringBuilder log, string pendingSelf)
         {
             try
             {
@@ -589,9 +631,23 @@ namespace WallpaperGuard.Setup
                 // net48 的 Directory.EnumerateFileSystemEntries 是惰性枚举，这里只要「空不空」，
                 // 用 GetFileSystemEntries 一次取回更直接（也不用为 IEnumerator 套 using）。
                 var remaining = Directory.GetFileSystemEntries(target);
+                if (pendingSelf != null)
+                {
+                    var pendingFull = Path.GetFullPath(pendingSelf);
+                    remaining = Array.FindAll(remaining, e =>
+                        !string.Equals(Path.GetFullPath(e), pendingFull, StringComparison.OrdinalIgnoreCase));
+                }
+
                 if (remaining.Length > 0)
                 {
                     log.AppendLine("  安装目录里还有 " + Path.GetFileName(remaining[0]) + " 等未删除的内容，目录本身先留着：" + target);
+                    return;
+                }
+
+                if (pendingSelf != null && File.Exists(pendingSelf))
+                {
+                    // 只剩还在运行的自己：不能替他删目录（rd 会失败），交给延迟删除那条命令收尾。
+                    log.AppendLine("  安装目录里只剩卸载程序自身，本进程退出后连同目录一起删除：" + target);
                     return;
                 }
 
@@ -705,17 +761,33 @@ namespace WallpaperGuard.Setup
         /// 跑在别处（用户直接从安装目录双击）又没有管理员权限时只能如实说「还在」，
         /// 但那不影响前面已经把程序文件删干净。
         /// </summary>
-        private static bool TryDeleteSelfAfterExit(string selfPath, StringBuilder log)
+        private static bool TryDeleteSelfAfterExit(string selfPath, StringBuilder log, out bool pendingInPlace)
         {
+            pendingInPlace = false;
             try
             {
                 var full = Path.GetFullPath(selfPath);
                 var tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');
                 var inTemp = full.StartsWith(tempRoot + "\\", StringComparison.OrdinalIgnoreCase);
 
-                if (inTemp && ScheduleDeleteAfterExit(full))
+                // v1.1.29 补：就地跑（临时副本没建出来，比如 %TEMP% 写不进去）时也走同一条延迟删除。
+                // 以前这里只认 %TEMP%，就地那份只能登记「重启后删除」——那要管理员权限，
+                // 普通用户于是永远看到「卸载程序本身仍在」。实际上正在运行的 exe 只要等它退出，
+                // 普通权限就能删掉（不用改名、不用重启），所以两种情况都用 cmd 延迟删。
+                // 就地时顺带请求删掉安装目录本身：目录里若还有用户自己的东西，rd 会失败，不会误删。
+                var dirToRemove = inTemp ? null : Path.GetDirectoryName(full);
+                if (ScheduleDeleteAfterExit(full, dirToRemove))
                 {
-                    log.AppendLine("  卸载程序（临时副本）会在本进程退出后删除");
+                    if (inTemp)
+                    {
+                        log.AppendLine("  卸载程序（临时副本）会在本进程退出后删除");
+                    }
+                    else
+                    {
+                        pendingInPlace = true;
+                        log.AppendLine("  卸载程序本身会在本进程退出后删除：" + full);
+                    }
+
                     return true;
                 }
 
@@ -736,16 +808,23 @@ namespace WallpaperGuard.Setup
         /// <summary>
         /// 让系统在本进程退出后删掉 <paramref name="path"/>：起一个不带窗口的 cmd，
         /// 等两秒再用 del。路径只来自 Assembly.Location，不拼接任何用户输入。
+        /// <paramref name="dirToRemove"/> 给了就再跟一条 rd——目录里若还有别的东西，rd 自己会失败，
+        /// 所以这条既不需要预先判断空不空，也不会误删用户文件。
         /// </summary>
-        private static bool ScheduleDeleteAfterExit(string path)
+        private static bool ScheduleDeleteAfterExit(string path, string dirToRemove = null)
         {
             try
             {
-                if (path.IndexOf('"') >= 0)
+                if (path.IndexOf('"') >= 0 || (dirToRemove != null && dirToRemove.IndexOf('"') >= 0))
                     return false;
 
-                var start = new ProcessStartInfo("cmd.exe",
-                    "/c choice /t 2 /d /y >nul & del /f /q \"" + path + "\"")
+                // 每 2 秒试一次、最多 60 次（约 2 分钟），删掉了就顺手 rd 掉安装目录再退。
+                // 不能用「等固定 2 秒再删一次」：交互模式下结果窗口要等用户关，固定延时必然扑空。
+                var command = "/c for /l %i in (1,1,60) do @(del /f /q \"" + path + "\" 2>nul"
+                    + (dirToRemove != null ? " & if not exist \"" + path + "\" rd \"" + dirToRemove + "\" 2>nul" : string.Empty)
+                    + " & if not exist \"" + path + "\" exit & choice /t 2 /d /y >nul)";
+
+                var start = new ProcessStartInfo("cmd.exe", command)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -1305,6 +1384,190 @@ namespace WallpaperGuard.Setup
         /// <summary>便携模式（--portable）把配置/状态/日志放在 exe 同级的 data 目录。</summary>
         private const string PortableDataFolderName = "data";
 
+        /// <summary>安装清单（v1.1.29）：一行一个相对路径，卸载只删这里登记过的文件。</summary>
+        internal const string ManifestFileName = "install-manifest.txt";
+
+        /// <summary>
+        /// 把本次安装的文件清单写进安装目录。写失败不影响安装结果（没有清单时卸载会退回
+        /// 「按运行时文件名特征判断」的老规则），但会在日志里说清楚。
+        /// </summary>
+        private static void WriteInstallManifest(string target, List<KeyValuePair<string, byte[]>> planned,
+            StringBuilder log)
+        {
+            try
+            {
+                var lines = new List<string>();
+                foreach (var file in planned)
+                    lines.Add(file.Key);
+
+                // 清单自己也是安装产物，卸载时要能删掉它。
+                lines.Add(ManifestFileName);
+
+                File.WriteAllLines(Path.Combine(target, ManifestFileName), lines.ToArray(),
+                    new UTF8Encoding(false));
+                log.AppendLine("  已写入安装清单（" + lines.Count + " 项）：" + ManifestFileName);
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  安装清单写入失败（" + ex.Message + "），卸载将按文件名特征判断程序文件");
+            }
+        }
+
+        /// <summary>读安装清单；没有/读不动返回 null（调用方退回老规则）。</summary>
+        private static List<string> ReadInstallManifest(string target, StringBuilder log)
+        {
+            var path = Path.Combine(target, ManifestFileName);
+            try
+            {
+                if (!File.Exists(path))
+                    return null;
+
+                var names = new List<string>();
+                foreach (var line in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    var text = line.Trim();
+                    if (text.Length > 0)
+                        names.Add(text);
+                }
+
+                return names.Count == 0 ? null : names;
+            }
+            catch (Exception ex)
+            {
+                if (log != null)
+                    log.AppendLine("  安装清单读取失败（" + ex.Message + "），改按文件名特征判断程序文件");
+                return null;
+            }
+        }
+
+        private static void DeleteManifestFile(string target, StringBuilder log)
+        {
+            try
+            {
+                var path = Path.Combine(target, ManifestFileName);
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  安装清单未能删除（" + ex.Message + "）：" + ManifestFileName);
+            }
+        }
+
+        /// <summary>
+        /// 这个顶层文件是不是本程序装的。有清单就严格按清单；没有清单（1.1.28 及以前装的）
+        /// 才退回「程序文件名特征」——两条都只认自己写的东西，绝不按「目录里的都删」来。
+        /// </summary>
+        internal static bool IsInstalledFile(string fileName, List<string> manifest)
+        {
+            if (string.IsNullOrEmpty(fileName))
+                return false;
+
+            if (string.Equals(fileName, ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (manifest != null)
+            {
+                foreach (var entry in manifest)
+                {
+                    // 清单里可能带子目录（"runtimes\x.dll"），只比末段文件名。
+                    var leaf = entry;
+                    var slash = leaf.LastIndexOfAny(new[] { '\\', '/' });
+                    if (slash >= 0)
+                        leaf = leaf.Substring(slash + 1);
+
+                    if (string.Equals(leaf, fileName, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+
+                return false;
+            }
+
+            return LooksLikeProgramFile(fileName);
+        }
+
+        /// <summary>
+        /// 旧安装目录（没有清单）的文件名特征：主程序/卸载器/使用说明，或 .NET 运行时自带的
+        /// dll/pdb/配置文件。用户随手放进来的 .txt、.jpg、.zip 一律不算——这正是 v1.1.29 的改动点。
+        /// </summary>
+        internal static bool LooksLikeProgramFile(string fileName)
+        {
+            if (string.Equals(fileName, Program.AppExe, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, Program.UninstallExe, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, Program.ManualFile, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var ext = Path.GetExtension(fileName);
+            if (string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ext, ".pdb", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase) ||
+                   fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 装新版时清掉上一版留下、这一版不再需要的程序文件（v1.1.29）。判据与卸载相同：
+        /// 有清单按清单，没清单按文件名特征；且只删「不在本次安装清单里」的。
+        /// </summary>
+        private static void CleanupPreviousVersionFiles(string target, List<KeyValuePair<string, byte[]>> planned,
+            StringBuilder log)
+        {
+            try
+            {
+                var current = new List<string>();
+                foreach (var file in planned)
+                    current.Add(Path.GetFileName(file.Key.Replace('/', '\\')));
+
+                var previous = ReadInstallManifest(target, log);
+                var removed = new List<string>();
+
+                foreach (var file in Directory.EnumerateFiles(target))
+                {
+                    var name = Path.GetFileName(file);
+                    if (string.Equals(name, ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var isCurrent = false;
+                    foreach (var name2 in current)
+                    {
+                        if (string.Equals(name2, name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            isCurrent = true;
+                            break;
+                        }
+                    }
+
+                    if (isCurrent || !IsInstalledFile(name, previous))
+                        continue;
+
+                    try
+                    {
+                        File.Delete(file);
+                        removed.Add(name);
+                    }
+                    catch
+                    {
+                        // 删不掉的留给用户，不影响安装结果。
+                    }
+                }
+
+                if (removed.Count > 0)
+                {
+                    log.AppendLine("  已清理上一版残留的 " + removed.Count + " 个文件");
+                    foreach (var name in removed.Count > 8 ? removed.GetRange(0, 8) : removed)
+                        log.AppendLine("    " + name);
+                    if (removed.Count > 8)
+                        log.AppendLine("    …另有 " + (removed.Count - 8) + " 个");
+                }
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("  上一版残留文件未能清理（" + ex.Message + "）");
+            }
+        }
+
         /// <summary>
         /// 卸载前的安全闸：目录里至少要有一个属于本程序的 exe（主程序或卸载器）。
         /// 只看顶层文件——目录可能只被装了一半（用户中途取消），或干脆是 --dir 写错的别处目录。
@@ -1395,7 +1658,7 @@ namespace WallpaperGuard.Setup
             {
                 var version = Assembly.GetExecutingAssembly().GetName().Version;
                 return version == null
-                    ? "1.1.28"
+                    ? "1.1.29"
                     : version.Major + "." + version.Minor + "." + version.Build;
             }
         }

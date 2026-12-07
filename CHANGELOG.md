@@ -3,6 +3,54 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.29] — 2026-12-07（卸载改成清单化：只删本程序装的文件，用户的文件一个都不碰）
+
+**用户 m00866 原文「卸载是只会删除和本软件相关的内容吧，不相关的文件应该不会受影响吧，哪怕我不小心把一个不相关的文件放到了本软件的安装目录」。答案原来是「会被删掉」——这版改成「不会」。**
+
+### ① 旧实现的真面目：顶层文件和子目录一律全删
+
+v1.1.28 及以前的 `Installer.Uninstall` 只认一个前提——目标目录里有 `WallpaperGuard.exe` 或 `WallpaperGuard-Uninstall.exe`（`LooksLikeInstallDir`），通过之后就 `Directory.EnumerateFiles(target)` **逐个删掉所有顶层文件**，唯一的例外是正在运行的卸载器自己；子目录更直接，除了便携数据目录 `data` 全部 `Directory.Delete(dir, true)`。用户随手放进安装目录的截图、笔记、备份 zip 会跟着一起消失，而且日志里只写「已删除 xxx.png」，看不出是被误删的。
+
+### ② 改成「安装清单」：装过什么才删什么
+
+安装时把本次要装的相对路径（含清单自己）写进 `<安装目录>\\install-manifest.txt`（UTF-8 无 BOM）：
+- `WriteInstallManifest(target, planned, log)` 在文件落盘、换位回滚都处理完之后调用；写失败**只记日志不阻断安装**。
+- 卸载时 `ReadInstallManifest` 读回来，`IsInstalledFile(name, manifest)` 严格按清单比对（大小写不敏感，按 `lastIndexOfAny('\\','/')` 取末段文件名）；命中才删。
+- 清单不存在或读不出（1.1.28 及以前装的）时退回 `LooksLikeProgramFile` 命名特征：主程序 exe / 卸载器 exe / `使用说明.md` / 清单名 / `*.dll` / `*.pdb` / `*.deps.json` / `*.runtimeconfig.json` 才算自家的，其余一律保留。
+- 卸载日志改为「保留 N 个不是本程序安装的文件（未删除）：」+ 逐条列出（最多 10 个），用户能直接看到哪几样被留下了。
+- 子目录策略同步收紧：只有便携数据目录 `data` 会被删（`--keep-data` 时连它也留），**其它任何子目录只打一行「保留目录 X（不是本程序创建的）」**。安装目录里本就不该有本程序创建的子目录——自包含单文件版只有 3 个文件、框架依赖版全是平铺的，出现目录就说明是用户的东西。
+
+顺带解决升级残留：`CleanupPreviousVersionFiles(target, planned, log)` 在写新清单之前，把「上一版清单里有、这一版没有」的程序文件删掉——从 v1.1.28 那种 465 文件扁平包装到单文件包时，会清走那 250 个运行时 dll，不会新旧混在一起。
+
+### ③ 卸载器自己不再赖在目录里
+
+上一版卸载完 `WallpaperGuard-Uninstall.exe` 还留在安装目录，日志写「（可手动删除）」。根因是自救删除只认两条路：在 `%TEMP%` 里跑就挂 `cmd /c choice /t 2 /d /y >nul & del`，否则登记「重启后删除」——而后者要写 `HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager`，**普通权限根本拿不到**，于是就地那份永远删不掉。
+
+v1.1.29 合并成一条：`ScheduleDeleteAfterExit(path, dirToRemove)` 在**两种情况下**都挂延迟删除，并且把「删一次」改成「每 2 秒试一次、最多 60 次（约 2 分钟），删掉了就顺手 `rd` 掉安装目录再退出」。改重试的原因是交互模式：结果窗口（`UninstallResultForm`）要等用户点关闭，进程可能还活几分钟，固定 2 秒必然扑空。`rd` 是安全的兜底——目录里若还有用户文件它自己会失败，不会误删。
+
+配套两处收尾：`TryDeleteSelfAfterExit` 多一个 `out bool pendingInPlace`，把「就地卸载、自己待会儿才消失」这个事实传出去；`TryDeleteEmptyInstallDir(target, log, pendingSelf)` 判断「目录空了没有」时忽略那个待删的自己，并改口说「安装目录里只剩卸载程序自身，本进程退出后连同目录一起删除」，而不是自相矛盾地报「目录里还有内容」。
+
+### 门禁（2026-12-07 22:15 实测）
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build src/WallpaperGuard.App -c Release` | 0 警告 0 错误 |
+| `SelfTest --phase all` | **725 项 / 0 失败 / 退出码 0** |
+| `.test-temp/setuptest.ps1`（新增 [H] 段 16 条） | **52 项 / 0 失败 / 退出码 0**（沙箱 sandbox-221131） |
+| 框架依赖包 | `installer\\WallpaperGuard-Setup-1.1.29.exe` **4,305,408 B** |
+| 自包含包 | `installer\\WallpaperGuard-Setup-1.1.29-selfcontained.exe` **70,949,888 B** |
+
+端到端实测（`.test-temp/e2e-v1129b.ps1`，隔离目录 `.test-temp/e2e2-v1129b-221343`，四个用例全部 exit 0）：
+
+| 用例 | 结果 |
+|---|---|
+| 干净安装 → 卸载（框架依赖，8 文件） | 目录被删掉，`dir exists=False` |
+| 干净安装 → 卸载（自包含，4 文件） | 目录被删掉，`dir exists=False` |
+| 放三个用户文件后卸载（框架依赖） | 只剩 `user-notes.txt` / `user-shot.png` / `my-stuff\\keep.bin`，**卸载器自己不在了**（`self still there=False`） |
+| 放三个用户文件后卸载（自包含） | 同上 |
+
+> 144 DPI 截图仍未跑（本机桌面只有 96 DPI）；本版没动任何 UI 布局，卸载结果窗口的 96 DPI 实拍在 `.test-temp/rfprobe/shot-96.png`。
+
 ## [1.1.28] — 2026-12-07（自包含包收成单个 exe + 卸载结果窗口）
 
 **用户 m00165 原文「还有个问题，selfcontained这类安装包安装完后，软件文件夹内文件太杂乱」；用户 m00009/m00012 原文「卸载功能没问题，就是卸载完会出现这个弹窗，占全屏，还没关闭按钮，只能通过任务栏关闭，希望改进」。两件事同版修。**

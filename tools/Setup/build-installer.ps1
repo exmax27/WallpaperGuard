@@ -4,7 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
 # -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
 param(
-  [string]$Version = '1.1.28',
+  [string]$Version = '1.1.29',
   [switch]$SelfContained,
   [string]$RuntimeVersion = '8.0.23'
 )
