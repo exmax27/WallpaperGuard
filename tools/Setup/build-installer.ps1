@@ -4,7 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
 # -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
 param(
-  [string]$Version = '1.1.27',
+  [string]$Version = '1.1.28',
   [switch]$SelfContained,
   [string]$RuntimeVersion = '8.0.23'
 )
@@ -152,17 +152,60 @@ if ($SelfContained) {
   [System.IO.File]::WriteAllText($configPath, (ConvertTo-Json $newConfig -Depth 32), (New-Object System.Text.UTF8Encoding($false)))
 
   $payloadFiles = (Get-ChildItem $staging -Recurse -File).Count
-  Write-Host ("负载文件：$payloadFiles 个")
+  Write-Host ("负载文件：$payloadFiles 个（打包前的扁平清单）")
 
-  # 4) 压成一个 zip：几百个文件不能各占一条 Win32 资源，否则资源表装不下
-  Write-Host '== 3/4 压缩负载 =='
+  # 3c) 收成单文件（v1.1.28）：用户抱怨「自包含包装完，安装目录里 250 个 dll 太杂乱」。
+  # 离线环境跑不了 PublishSingleFile（那条路径要去 NuGet 取 runtime pack），
+  # 但 SDK 里就有 publish 内部用的那套打包器（singlefilehost.exe + Microsoft.NET.HostModel），
+  # tools\Bundler 只是把它调起来，等价于 publish 的打包步骤。
+  Write-Host '== 3/4 打成单文件 =='
+  $singlefileHost = Get-ChildItem (Join-Path $env:ProgramFiles 'dotnet\packs\Microsoft.NETCore.App.Host.win-x64') -Directory |
+    Sort-Object Name -Descending |
+    ForEach-Object { Join-Path $_.FullName 'runtimes\win-x64\native\singlefilehost.exe' } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $singlefileHost) { throw '找不到 singlefilehost.exe（需要 .NET SDK 的 apphost 包）' }
+
+  $hostModel = Get-ChildItem (Join-Path $env:ProgramFiles 'dotnet\sdk') -Directory |
+    Sort-Object Name -Descending |
+    ForEach-Object { Join-Path $_.FullName 'Microsoft.NET.HostModel.dll' } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $hostModel) { throw '找不到 Microsoft.NET.HostModel.dll（需要 .NET SDK）' }
+  Write-Host "打包器：$hostModel"
+
+  Push-Location $root
+  try {
+    & dotnet build 'tools\Bundler\Bundler.csproj' -c Release "-p:HostModelPath=$hostModel" *> $null
+    if ($LASTEXITCODE -ne 0) { throw '打包工具编译失败' }
+  } finally { Pop-Location }
+
+  $bundlerDll = Join-Path $root 'tools\Bundler\bin\Release\net8.0\win-x64\WallpaperGuard.Bundler.dll'
+  if (-not (Test-Path $bundlerDll)) { throw "打包工具产物不存在：$bundlerDll" }
+  $bundleDir = Join-Path $root '.test-temp\sc-bundle'
+  if (Test-Path $bundleDir) { Remove-Item $bundleDir -Recurse -Force }
+
+  Push-Location $root
+  try {
+    & dotnet $bundlerDll $staging $bundleDir $singlefileHost 'WallpaperGuard' compress
+    if ($LASTEXITCODE -ne 0) { throw '单文件打包失败' }
+  } finally { Pop-Location }
+
+  $appBundle = Join-Path $bundleDir 'WallpaperGuard.exe'
+  if (-not (Test-Path $appBundle)) { throw "单文件产物不存在：$appBundle" }
+
+  # 4) 装进 payload.bundle：一个 zip，但只放这一个条目——条目名就是安装相对路径，
+  # 安装器原样解出来，安装目录里就只有 WallpaperGuard.exe（+ 卸载器 + 使用说明）。
+  # 条目用 NoCompression：exe 内部已经是 LZ 压缩过的，再压一遍白等十几秒、省不了几 MB。
   if (Test-Path $zip) { Remove-Item $zip -Force }
-  # 用 ZipFile 而不是 Compress-Archive：后者按通配符入包时更容易带上父目录名，
-  # 而安装器是把条目名当安装相对路径用的，不能有任何前缀。
+  # 借一个只装着这一个 exe 的临时目录来建包：CreateFromDirectory 的条目名就是相对路径，
+  # 正好是安装器需要的 "WallpaperGuard.exe"（不用手动开 ZipArchive，少一串类型依赖）。
+  $zipSrc = Join-Path $root '.test-temp\sc-zipsrc'
+  if (Test-Path $zipSrc) { Remove-Item $zipSrc -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $zipSrc | Out-Null
+  Copy-Item $appBundle (Join-Path $zipSrc 'WallpaperGuard.exe') -Force
   Add-Type -AssemblyName System.IO.Compression.FileSystem
-  [System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+  [System.IO.Compression.ZipFile]::CreateFromDirectory($zipSrc, $zip, [System.IO.Compression.CompressionLevel]::NoCompression, $false)
   $zipInfo = Get-Item $zip
-  Write-Host ("压缩包：" + [math]::Round($zipInfo.Length / 1MB, 2) + ' MB')
+  Write-Host ("压缩包：" + [math]::Round($zipInfo.Length / 1MB, 2) + ' MB（单文件）')
   $resourceLines.Add('/resource:"' + $zip + '",payload.bundle')
 } else {
   Write-Host '== 2/4 收集主程序文件 =='

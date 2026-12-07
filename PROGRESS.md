@@ -1,10 +1,28 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。其余文档各管一块、都有独有信息：命令与规矩 → `AGENTS.md`；每版为什么这么改 → `CHANGELOG.md`；证据与被排除的假设 → `VERIFICATION.md`；历史门禁数字 → `PROGRESS-ARCHIVE.md`；性能逐轮实测 → `PERF-HISTORY.md`；要不要做某功能 → `PRD.md` 第 9 节；部署 / 回滚 → `HANDOFF.md`；审计 / 收尾验收 / 性能优化三份操作手册 → `AUDIT.md`、`check.md`、`PERF.md`（完整分工见 `AGENTS.md` 第 0 节）。
-> 最后更新：2026-12-07 18:50（文档重构 + 第 4 节行号重核；代码与部署仍是 18:25 那一版）—— **v1.1.27 + ⑨ 事故防护：已过门禁、已出包、已部署、已提交**。三组门禁实测：`SelfTest --phase all` **725 / 0 / 退出码 0**、`.test-temp/setuptest.ps1` **37 / 0 / 0**、端到端卸载演练 **16 / 0 / 0**（含 Round C 事故复刻：真实影子 `before=1090 after=1090`）。
-## 0. 这一版：v1.1.27（四诉求 + ⑨ 事故防护；已部署 2026-12-07 18:25）
+> 最后更新：2026-12-07 20:22（v1.1.28 已出包）—— **v1.1.28：自包含包收成单个 exe（安装目录 465 → 3 个文件）+ 卸载结果窗口 + 安装器 DPI 感知；已过门禁、已出两种包，未部署**。门禁实测：`SelfTest --phase all` **725 / 0 / 退出码 0**、`.test-temp/setuptest.ps1` **37 / 0 / 0**、`dotnet build` **0 警告 0 错误**；隔离安装 + 卸载 + 单文件运行全 exit 0。上一版 v1.1.27 已部署（`D:\WallpaperGuard\app`，12-07 18:25，PID 2156），见第 0.2 节。
+## 0. 这一版：v1.1.28（自包含包单文件化 + 卸载结果窗口；已出包，未部署）
 
-**用户 m00520「卸载后软件的相关目录都还在、软件依旧能打开」+ m00547「影子文件夹也该清除，但备份过的文件不能动」**。构建 0 警告 0 错误（App / SelfTest / 新增的 `.test-temp/compilecheck` net48 编译检查三个都过）；自检 **725 项 / 0 失败**、安装器逻辑测试 **37 项 / 0 失败**、端到端卸载演练 **16 项 / 0 失败**（三者均在 ⑨ 的最终代码 + 最终安装包上实测，e2e 含 Round C 事故复刻）；两种安装包都已用本轮代码重建（**最终版见 0.1 的 ⑨ 门禁段**：4,298,752 B / 72,367,616 B，FileVersion 均 1.1.27.0、图标 32x32）；dist 同步为 1.1.27.0（exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146`，均 SHA256 前 16 位）。
+**用户 m00165 原文「还有个问题，selfcontained这类安装包安装完后，软件文件夹内文件太杂乱」+ m00009/m00012 原文「卸载功能没问题，就是卸载完会出现这个弹窗，占全屏，还没关闭按钮，只能通过任务栏关闭，希望改进」。**
+
+| 文件 | 改了什么 |
+|---|---|
+| `tools/Bundler/Program.cs` + `Bundler.csproj`（新增） | 离线单文件打包器：调用 SDK 里的 `Microsoft.NET.HostModel`，先 `HostWriter.CreateAppHost` 把 `singlefilehost.exe` 绑到 `WallpaperGuard.dll`，再 `Bundler.GenerateBundle` 收进 464 个运行时文件。**因为离线环境跑不了 `PublishSingleFile`（NU1301）**，这条路等价于 publish 的打包步骤 |
+| `tools/Setup/build-installer.ps1` | 默认 `-Version 1.1.28`；自包含分支新增 3c 段：找 `singlefilehost.exe` / `HostModel.dll` → build Bundler → 打出 67.2 MB 单 exe → 只把这一个文件塞进 `payload.bundle`（zip 单条目、NoCompression） |
+| `tools/Setup/app.manifest` | 新增 `<dpiAware>true</dpiAware>`——原来没有 DPI 声明，两个 net48 窗口被系统按位图拉伸，`AutoScaleMode.Dpi` 白设 |
+| `tools/Setup/UninstallResultForm.cs`（新增 168 行） | 卸载结果窗口：固定 720x520、`CenterScreen`、`FixedDialog`，摘要 3 行 + 可滚动详情 + 「关闭」按钮（`AcceptButton`/`CancelButton`），`Esc` 与回车都能关。旧版是系统 MessageBox，几百行文本撑到全屏、按钮出屏 |
+| `tools/Setup/Program.cs` | `RunUninstall` 交互分支改 `ShowDialog` 这个窗口（静默分支照旧只打控制台） |
+| 版本号 | `App.csproj` / `build-installer.ps1` 默认 `-Version` / `setuptest.ps1` 的 version.g.cs / `Installer.AppVersion` 兜底串 → **1.1.28** |
+| `README.md` | 安装包表改 1.1.28；新增「装完只有 3 个文件」段、第 10 节卸载窗口第 5 条、第 11 节三条 Q |
+
+**门禁（2026-12-07 20:16–20:21 实测）**：构建 **0 警告 0 错误**；`SelfTest --phase all` → **725 项 / 0 失败 / 退出码 0**；`.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 0**（沙箱 `sandbox-201637`）；两种包重出：**4,301,824 B**（`D05E6C3FC342C6F8`）/ **70,945,792 B**（`878DA20B22DFB965`），FileVersion 均 1.1.28.0；`dist` 同步 1.1.28.0（exe `CB997FE713355427` / dll `28018BE494DE6BE4` / Core `6E91DD613C3E3044`，图标 32x32）。20:28 因为补了说明书那一段又重出了一次包，所以哈希与 20:16 那轮不同——**哈希标识的是这一份产物快照，不是源码版本**，同版本重出字节会变。
+**端到端实测**：静默安装到 `.test-temp/inst-sc-1128a/app` → 安装目录只有 3 个文件 / 138,144 KB（旧版是 465 个）；从该目录静默卸载 exit 0（只剩运行中的卸载器，预期）；单文件 exe 独立跑 `--uninstall-cleanup` exit 0，内嵌 deps/runtimeconfig 解析正常。**未部署到真实安装位**（`D:\WallpaperGuard\app` 仍是 1.1.27.0，等用户授权）。
+**144 DPI 没截图**：本机桌面只有 96 DPI（`GetDpiForWindow` 返回 96），无法造出 144 DPI 窗口；96 DPI 的卸载窗口截图在 `.test-temp/rfprobe/shot-96.png`，dpiAware 的依据是 manifest 原先缺声明这一事实。
+
+## 0.2 上一版：v1.1.27（四诉求 + ⑨ 事故防护；2026-12-07 18:25 已部署）
+
+**用户 m00520「卸载后软件的相关目录都还在、软件依旧能打开」+ m00547「影子文件夹也该清除，但备份过的文件不能动」**。构建 0 警告 0 错误（App / SelfTest / 新增的 `.test-temp/compilecheck` net48 编译检查三个都过）；自检 **725 项 / 0 失败**、安装器逻辑测试 **37 项 / 0 失败**、端到端卸载演练 **16 项 / 0 失败**（三者均在 ⑨ 的最终代码 + 最终安装包上实测，e2e 含 Round C 事故复刻）；两种安装包都已用本轮代码重建（**最终版见 0.2.1 的 ⑨ 门禁段**：4,298,752 B / 72,367,616 B，FileVersion 均 1.1.27.0、图标 32x32）；dist 同步为 1.1.27.0（exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146`，均 SHA256 前 16 位）。
 
 **端到端演练（`.test-temp/e2e-uninstall.ps1`，用户 m01812 授权）揪出两条逻辑测试覆盖不到的 bug，均已修：**
 - **静默卸载没搬家**：`--from-temp` 只挂在新登记的命令上，老版本注册表里的 `--uninstall` 与用户直接双击走的 `--uninstall --silent` 都不经过它——就地跑、自己删不掉自己，目录于是留着。现在 `Main` 里补一条：要卸载 + 静默 + 自己不在 `%TEMP%` 就先搬家（新抽 `IsTempLocation` 判重，不套娃）。
@@ -12,7 +30,7 @@
 
 **已做（2026-12-07 18:25，用户 m03785「部署 v1.1.27并清理 6 个」）**：① 部署到 `D:\WallpaperGuard\app`（1.1.25.0 → 1.1.27.0，旧版整份备份为 `app.bak-v1125`，重启后 PID 2156，启动日志「WallpaperGuard 启动」+ 对账正常，配置 SHA 前后一致 `22B4BDD7D5E0996B`，影子 1090 子目录前后一致）；② 6 个 `D:\WallpaperGuard\e2e-*` 演练目录全部**送进回收站**（可恢复，非永久删除），`LEFT=0`。
 
-### 0.1 事故 + 防护（⑨，2026-12-07 18:05 记录，**已过门禁**）
+### 0.2.1 事故 + 防护（⑨，2026-12-07 18:05 记录，**已过门禁**）
 
 一次演练安装的卸载把**真实**影子根整根删过：2026-12-07 12:23–12:25 之间 `D:\WallpaperGuard\shadow`（1090 张影子）被删，
 12:25:02 引擎自动对账发现「1090 张新壁纸还没建影子」，12:25:30 补建完成（日志「自动对账完成：建 1090，失败 0」）——
@@ -50,12 +68,13 @@
 
 ## 1. 一句话状态
 
-**能用、已部署、门禁全绿**：`D:\WallpaperGuard\app` 跑的是 **v1.1.27.0**（2026-12-07 18:25 部署，PID 2156），保护真实库的 1090 张影子；最近的四个用户诉求（覆盖安装不失败 / 自动找已装目录 / 卸载真的删干净 / 卸载删影子但不碰备份）与一次真实事故的防护都已落地。没有必须做的事，下一步看第 7 节。
+**能用、门禁全绿、有未部署的新版**：真实安装位 `D:\WallpaperGuard\app` 跑的仍是 **v1.1.27.0**（2026-12-07 18:25 部署，PID 2156），保护真实库的 1090 张影子；**v1.1.28 已出两种安装包并通过隔离安装/卸载/单文件运行实测，等用户授权后再覆盖部署**（用户 m00165 抱怨自包含包装完目录杂乱、m00009 抱怨卸载弹窗全屏无按钮，两者都在 1.1.28 修）。没有必须做的事，下一步看第 7 节。
 
 ### 版本台账（一句话一版；为什么这么改看 `CHANGELOG.md` 对应小节）
 
 | 版本 | 一句话 | 自检项数 | 部署 |
 |---|---|---|---|
+| 1.1.28 | 自包含包收成单个 exe（安装目录 465 → 3 个文件）+ 卸载结果窗口（固定尺寸、有「关闭」）+ 安装器补 DPI 感知 | **725** | **未部署**（包已出，等授权） |
 | 1.1.27 | 卸载真正删干净（影子跟着删、备份一个字不碰）+ ⑨ 事故防护：卸载收尾清理必须核对「这个数据目录是不是这次卸载的」 | **725** | 12-07 18:25，PID 2156，备份 `app.bak-v1125` |
 | 1.1.26 | 安装包自己找到上一次装在哪（`--from-temp` 搬家）；**出过包、从未部署，文档没单列，改动并进 1.1.27** | — | 未部署 |
 | 1.1.25 | 第二轮审计 19 条（3 条数据安全：影子不完整不算成功 / 备份根与影子根重合保护 / 清理中断仍实测） | 673 | 12-06 19:32，PID 45328 |
@@ -85,11 +104,11 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.1.27**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已 publish、已出两种安装包、已部署） |
-| exe | `dist\WallpaperGuard.exe` = **1.1.27.0**，533,504 B，图标 32x32（`ExtractAssociatedIcon` 实测）；`WallpaperGuard.dll` 3,171,840 B / `WallpaperGuard.Core.dll` 159,232 B |
-| 校验（SHA256 前 16 位） | exe **`511BE86D73AD4E1A`** / dll **`68DF79641793BB6C`** / Core **`DBB959E8EAE87146`** —— **与已部署的安装位逐位相同** |
-| 安装包 | `installer\WallpaperGuard-Setup-1.1.27.exe` **4,298,752 B**（`332C30E3561F38F7`）/ `-selfcontained.exe` **72,367,616 B**（`20091406798ABA80`），FileVersion 均 1.1.27.0 |
-| 提交 | v1.1.27：`fe77ba9`（四诉求）→ `8869103`（两条 bug）→ `d79f651`（⑨ 归属核对）→ `30b14bd`（e2e 16 项）→ `da279f6`（部署记录）；历史提交号见 `PROGRESS-ARCHIVE.md` |
+| 版本 | **v1.1.28**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；已 publish、已出两种安装包、**未部署**——装到真实安装位要用户授权） |
+| exe | `dist\WallpaperGuard.exe` = **1.1.28.0**，533,504 B，图标 32x32（`ExtractAssociatedIcon` 实测）；`WallpaperGuard.dll` 3,171,840 B / `WallpaperGuard.Core.dll` 159,232 B |
+| 校验（SHA256 前 16 位） | exe **`0F233C87D798C5A8`** / dll **`1335ECF17F8E871C`** / Core **`1C6C3859C12C0F51`**（v1.1.28；安装位仍是 v1.1.27 的 exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146`） |
+| 安装包 | **1.1.28**：`installer\WallpaperGuard-Setup-1.1.28.exe` **4,301,824 B**（`D05E6C3FC342C6F8`）/ `-1.1.28-selfcontained.exe` **70,945,792 B**（`878DA20B22DFB965`），FileVersion 均 1.1.28.0（自包含包比 1.1.27 小 1.4 MB，因为 Bundler 的 LZ 压缩比裸 zip 好）；1.1.27 的那两个仍在 `installer\` 里可回退 |
+| 提交 | v1.1.28：已提交（提交标题「v1.1.28：自包含安装包收成单个 exe + 卸载结果窗口」，2026-12-07 20:26，单文件打包 + 卸载窗口 + dpiAware + 文档，14 个文件 +186/-36；精确哈希看 `git log -1 --format=%h`）；v1.1.27 的 `fe77ba9` → `8869103` → `d79f651` → `30b14bd` → `da279f6` 见 `PROGRESS-ARCHIVE.md` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
 | **安装位** | `D:\WallpaperGuard\app` —— **当前 v1.1.27.0**（2026-12-07 18:25 部署，用户 m03785 授权，脚本 `.test-temp/deploy-v1127.ps1`）；旧版 1.1.25.0 整份备份为 `app.bak-v1125`（7 文件）。PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准（不是 PID） |
 | 回滚 | 把 `D:\WallpaperGuard\app.bak-v1125`（1.1.25.0）整目录复制回 `app`；更早的 `app.bak-v1124`(1.1.24) / `v1123` / `v1122` / `v1121` / `v1119` / `v1118` / `v1117` / `v1116` / `v1115` / `v1114` / … / `v114` 同名同理 |
@@ -99,10 +118,15 @@
 
 > 历史每版的 dll/Core 哈希与提交号已移到 **`PROGRESS-ARCHIVE.md`**（只在要核对某版二进制时才需要）。
 
-## 3. 门禁现状（最近一次实测，2026-12-07 v1.1.27）
+## 3. 门禁现状（最近一次实测，2026-12-07 v1.1.28）
 
 | 门禁 | 结果 |
 |---|---|
+| 构建（v1.1.28） | **0 警告 0 错误**（2026-12-07 20:16）：`dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release`；安装包构建脚本自身连编两个包都 exit 0 |
+| 自检 `--phase all`（v1.1.28） | **725 项 / 失败 0 / 退出码 0**（2026-12-07 20:16）——本版只动安装器与文档，App/Core 逻辑零改动，项数与 v1.1.27 相同 |
+| 安装器逻辑测试 `.test-temp/setuptest.ps1`（v1.1.28） | **37 项 / 失败 0 / 退出码 0**（2026-12-07 20:16，沙箱 `sandbox-201637`） |
+| 发布 + 两种包（v1.1.28） | `dist` = **1.1.28.0**（exe 533,504 B `0F233C87D798C5A8` / dll `1335ECF17F8E871C` / Core `1C6C3859C12C0F51`，图标 32x32）；包 `installer\WallpaperGuard-Setup-1.1.28.exe` **4,301,824 B**（`D05E6C3FC342C6F8`）/ `-1.1.28-selfcontained.exe` **70,945,792 B**（`878DA20B22DFB965`），FileVersion 均 1.1.28.0 |
+| **自包含包隔离实测（v1.1.28，新增）** | 静默安装到 `.test-temp/inst-sc-1128a/app` → 日志「已解出 3 个文件，共 134.9 MB」「已核对 3 个文件与安装包一致」，目录只有 `WallpaperGuard.exe`(70,498,981 B) + `WallpaperGuard-Uninstall.exe` + `使用说明.md`（共 138,144 KB）；从该目录静默卸载 exit 0（只剩运行中的卸载器，预期）；单文件 exe 单独跑 `--uninstall-cleanup` exit 0 → 内嵌 deps/runtimeconfig 解析正常。**旧版同一条路径是 465 个平铺文件 / 164.8 MB** |
 | 构建（App + SelfTest + net48 编译检查，v1.1.27 第二轮） | **0 警告 0 错误**（2026-12-06 22:41-22:43）：`dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release`、`dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release`、`dotnet build .test-temp/compilecheck/compilecheck.csproj -c Release`（**新增**：net48 + WinExe，用 `<Compile Include>` 链 `tools/Setup/{AssemblyInfo,Installer,InstallerForm,Program}.cs` + 生成的 `version.g.cs`，直接在默认沙箱里编，不需要 PowerShell 提权）三条退出码均 0 |
 | 自检 `--phase all`（v1.1.27 + ⑨） | **725 项 / 失败 0 / 退出码 0**（2026-12-07 18:03 实测，用户 m03545「允许提权跑 dotnet build」授权；700 + ⑨ 新增 25 = `RunP18` 事故防护 19 + `RunP14` 的 `--install-dir` 6）。P18 的 20 条全绿：归属判据 4（含新增的「只有数字命名子文件夹的用户目录不认领」回归）、影子/配置删除与备份零改动 4、陌生目录 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3。注意用 `dotnet exec <绝对 dll 路径> --phase all` 而不是 `dotnet <dll>`——工作目录为 `C:\Windows\Temp` 时 dotnet 会把它当项目目录去枚举，报 `UnauthorizedAccessException: C:\Windows\Temp` |
 | 安装器逻辑测试 `.test-temp/setuptest.ps1`（v1.1.27） | **37 项 / 失败 0 / 退出码 0**（2026-12-06 22:53，用户 m01687「允许提权跑 setuptest.ps1」授权，**本轮新代码实测**）：A 6 / B 6 / C 6 / D 5 / E 5 / F 2 / G 7；sandbox `.test-temp/setuplogic/sandbox-225357`。关键行：D 用例打印「有 1 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」且 `D exe rolled back` / `D core still old` / `D no pending` 全 PASS —— 就是本版要修的那条。脚本已改成每次用 `sandbox-HHmmss` 新目录，避免旧残留影响计数断言；脚本内注释也改成纯 ASCII（PowerShell 按 GBK 读带 BOM 之外的编码时，中文注释会把后一行语句吞掉，曾导致 `New-Item -Path $sbx` 参数变空的假失败） |
@@ -208,7 +232,7 @@
 
 ## 7. 待办候选（按价值排序；当前没有必须做的事）
 
-**当前没有必须做的事**：v1.1.27 的四条用户诉求 + ⑨ 事故防护已全部实现、过门禁（725/37/16）、出包、部署（18:25，PID 2156）、提交 git。下面是「有空可以做的」与「已判定不修的」，不是欠账。
+**当前没有必须做的事**：v1.1.27 的四条用户诉求 + ⑨ 事故防护已全部实现、过门禁（725/37/16）、出包、部署（18:25，PID 2156）、提交 git。**v1.1.28**（自包含包单文件化 + 卸载结果窗口 + dpiAware）也已过门禁、出两包、提交 `7468cf8`，只差部署到真实安装位（等用户授权）。下面是「有空可以做的」与「已判定不修的」，不是欠账。
 
 | 候选 | 价值 | 前置 / 说明 |
 |---|---|---|
@@ -229,7 +253,7 @@
 
 ### 历史待办（已全部收尾，仅备案）
 
-- **v1.1.27**：四诉求 + ⑨ 事故防护 + 部署 + 回收 6 个演练目录 —— 见第 0 节。
+- **v1.1.27**：四诉求 + ⑨ 事故防护 + 部署 + 回收 6 个演练目录 —— 见第 0.2 节。
 - **v1.1.25 / v1.1.24 / v1.1.23 / v1.1.22**：发布链 5 件（publish / 两种安装包 / 96-144 截图 / 部署 / 提交）与审计修复全部完成，逐条见 `CHANGELOG.md` 对应小节。
 - **性能优化（PERF.md 阶段一到第六轮）**：4 条高危 + 5 条中危全部收口，逐轮证据已移到 **`PERF-HISTORY.md`**（本文件不再保留 531 行的历史报告）。
 

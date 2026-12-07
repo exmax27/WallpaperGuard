@@ -165,7 +165,7 @@ namespace WallpaperGuard.Setup
         {
             if (Installer.IsSelfContained)
             {
-                // 自包含包把 .NET 运行时一起装进安装目录，用户不需要另装任何东西。
+                // 自包含包把 .NET 运行时一起打进主程序的单个 exe（v1.1.28），用户不需要另装任何东西。
                 _runtime.Text = "本安装包自带 .NET 8 运行时，无需另装，装完即可用。";
                 _runtime.ForeColor = Color.FromArgb(20, 130, 70);
                 return;

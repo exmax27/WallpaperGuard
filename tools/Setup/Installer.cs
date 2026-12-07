@@ -129,7 +129,10 @@ namespace WallpaperGuard.Setup
             }
         }
 
-        /// <summary>读内嵌 payload。自包含包是一个 zip（payload.bundle），框架依赖包是逐文件资源（payload.&lt;文件名&gt;）。</summary>
+        /// <summary>
+        /// 读内嵌 payload。自包含包是一个 zip（payload.bundle，v1.1.28 起里面只有一个打包好的单文件 exe），
+        /// 框架依赖包是逐文件资源（payload.&lt;文件名&gt;）。两者的条目名都直接当安装相对路径用。
+        /// </summary>
         public static List<KeyValuePair<string, byte[]>> ReadPayload()
         {
             var bundle = TryReadBundle();
@@ -305,7 +308,7 @@ namespace WallpaperGuard.Setup
             if (planned.Count == 0)
                 throw new InvalidOperationException("安装包内没有可安装的文件（payload 资源为空）。");
 
-            // 自包含包有 250 个文件（含 .NET 运行时），逐条打日志会刷爆窗口；超过 40 个只打汇总。
+            // 框架依赖包只有 7 个文件，逐条打日志还行；文件多了（旧版自包含包是 250 个）只打汇总。
             var verbose = planned.Count <= 40;
 
             // 三步走（v1.1.26）：①全部解到安装目录里的临时目录（同卷）→ ②逐个换位，换下来的旧文件留作回滚 →
@@ -388,7 +391,7 @@ namespace WallpaperGuard.Setup
             finally
             {
                 // 只有「有文件没还原」或「有文件等重启替换」时才留下暂存目录；
-                // 其余情况整棵删掉——自包含包会在暂存目录里建出运行时的子目录树，
+                // 其余情况整棵删掉——旧版自包含包会在暂存目录里建出运行时的子目录树，
                 // 只按「是否为空」判断会把一堆空目录永久留在安装目录里（旧实现就漏了这一步）。
                 if (!keepStage)
                     TryDeleteTree(stage);
@@ -1392,7 +1395,7 @@ namespace WallpaperGuard.Setup
             {
                 var version = Assembly.GetExecutingAssembly().GetName().Version;
                 return version == null
-                    ? "1.1.27"
+                    ? "1.1.28"
                     : version.Major + "." + version.Minor + "." + version.Build;
             }
         }

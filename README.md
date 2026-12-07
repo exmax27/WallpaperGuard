@@ -71,8 +71,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 | 安装包 | 大小 | 适用 |
 |---|---|---|
-| `installer\WallpaperGuard-Setup-1.1.27-selfcontained.exe` | **约 69 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
-| `installer\WallpaperGuard-Setup-1.1.27.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
+| `installer\WallpaperGuard-Setup-1.1.28-selfcontained.exe` | **约 68 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
+| `installer\WallpaperGuard-Setup-1.1.28.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
 
 两者都是单文件，已内嵌主程序与《使用说明.md》（说明同时也是程序内的**使用说明**窗口的数据源，装完不需要再找文件）。
 
@@ -81,13 +81,17 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 3. 按需勾选「创建桌面快捷方式」「创建开始菜单快捷方式」「安装完成后立即启动」，点「开始安装」。
 4. 装完会在「应用和功能」里出现 WallpaperGuard 条目，卸载走同一条目（见第 10 节）。
 
-安装器**不需要管理员权限**（`asInvoker`，只写当前用户目录与 HKCU）。它只写程序文件、快捷方式和卸载登记，**不碰**影子目录、备份目录和 `%APPDATA%\WallpaperGuard`。自包含包会解出约 **465 个文件 / 164 MB**（主程序 + 两个 .NET 运行时，含 13 个语言子目录），属正常现象。
+安装器**不需要管理员权限**（`asInvoker`，只写当前用户目录与 HKCU）。它只写程序文件、快捷方式和卸载登记，**不碰**影子目录、备份目录和 `%APPDATA%\WallpaperGuard`。
+
+装完的安装目录**只有 3 个文件**（v1.1.28 起）：`WallpaperGuard.exe`（自包含包会把 .NET 8 运行时打进这一个 exe，约 67 MB）、`WallpaperGuard-Uninstall.exe`、`使用说明.md`。旧版自包含包会平铺出 465 个 dll，原因见第 11 节「安装目录里几百个 dll」。
+
+> 单文件 exe 首次启动会比框架依赖版慢 1–3 秒（运行时要解压/映射一次），之后由系统缓存，**不会在 `%TEMP%` 留下一份 164 MB 的运行时目录**。
 
 静默安装 / 卸载（给脚本用）：
 
 ```bat
-WallpaperGuard-Setup-1.1.27-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
-WallpaperGuard-Setup-1.1.27.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.1.28-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.1.28.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
 WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 ```
 
@@ -247,6 +251,7 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 2. 「设置 → 应用 → 已安装的应用」里找 WallpaperGuard → 卸载（或运行安装目录里的 `WallpaperGuard-Uninstall.exe`）。
 3. 卸载器只删**程序文件、指向本安装目录的快捷方式、卸载登记项、以及确实指向本安装目录的自启动项**；影子目录、备份目录、`%APPDATA%\WallpaperGuard` 全部保留（卸载窗口里会再提醒一次）。
 4. 卸载器自身正在运行，删不掉：会登记为「重启后自动删除」，也可以手动删。
+5. 卸载结束会弹一个**结果窗口**（v1.1.28 起）：上半是 3 行摘要（程序文件 / 配置日志 / 备份目录各一句），下半是可以滚动的完整记录，右下角有「关闭」按钮。旧版是把几百行「已删除 xxx.dll」直接塞进一个系统消息框——占满全屏、没有关闭按钮、只能从任务栏关掉。
 
 ### 用 dist 目录手动装的
 
@@ -261,6 +266,18 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 ---
 
 ## 11. 常见问题
+
+**Q：自包含安装包装完，安装目录里几百个 dll 是什么（v1.1.28 前）**
+
+那些是 .NET 8 运行时本体（`coreclr.dll`、`PresentationFramework*.dll`、`System.*.dll` 等，共 465 个文件 / 164 MB），旧版自包含包把它们平铺在安装目录里才能免装运行时。v1.1.28 起打包脚本用 SDK 自带的 `singlefilehost.exe` + `Microsoft.NET.HostModel`（也就是 `dotnet publish` 内部那套打包器）把运行时收进**主程序 exe 自己**，装完只剩 3 个文件。功能没有变化，只是不再刷屏。
+
+**Q：自包含版第一次启动比别的版本慢**
+
+正常。单文件 exe 首次启动要把内嵌的运行时代码解压/映射一次（约 67 MB），之后由系统缓存，第二次起与普通版无异。它**不会**在 `%TEMP%` 里堆一份 164 MB 的目录。
+
+**Q：卸载窗口怎么没有关闭按钮 / 占满全屏（v1.1.27 及以前）**
+
+旧版占用的是系统 `MessageBox`，内容几百行时它会撑到全屏、按钮被挤出屏幕。v1.1.28 改成独立的固定尺寸窗口：摘要 + 可滚动详情 + 「关闭」按钮，`Esc` 与回车都能关。
 
 **Q：日志里大量“影子建立失败：Access is denied”**
 

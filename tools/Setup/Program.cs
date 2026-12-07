@@ -276,7 +276,12 @@ namespace WallpaperGuard.Setup
             }
 
             var log = Installer.Uninstall(target, opts.KeepData);
-            MessageBox.Show(log, "卸载完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            // v1.1.28：结果不再交给 MessageBox——日志是逐文件列出的几百行「已删除 xxx.dll」，
+            // MessageBox 会按文字自动撑大，一台机器上能长到超出屏幕，右下角的「确定」被挤到看不见，
+            // 用户只能从任务栏关掉那个窗口（用户 m00009）。改用固定尺寸、记录可滚动的结果窗口。
+            using (var form = new UninstallResultForm(log))
+                form.ShowDialog();
         }
 
         /// <summary>

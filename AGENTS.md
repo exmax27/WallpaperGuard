@@ -48,7 +48,8 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 | `src/WallpaperGuard.App/` | 16 个文件（14 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / **HelpForm**（v1.1.22 说明窗口）/ SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / SingleInstanceGuard / WinNotifier |
 | `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，725 项断言（v1.1.27 + ⑨ 事故防护）（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs` 与 `SingleInstanceGuard.cs`，因为 App 是 WinExe 不能被引用；这两个文件都不含 WinForms 类型） |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
-| `tools/Setup/` | **安装包**（net48 WinForms，6 个文件）：Program / Installer / InstallerForm / AssemblyInfo / app.manifest / build-installer.ps1。产物在 `installer/`（已 gitignore，可由脚本重建） |
+| `tools/Setup/` | **安装包**（net48 WinForms，7 个 .cs + app.manifest + build-installer.ps1）：Program / Installer / InstallerForm / **UninstallResultForm**（v1.1.28 卸载结果窗口）/ AssemblyInfo / app.manifest / build-installer.ps1。产物在 `installer/`（已 gitignore，可由脚本重建） |
+| `tools/Bundler/` | **离线单文件打包器**（net8 控制台，v1.1.28）：用 SDK 自带 `singlefilehost.exe` + `Microsoft.NET.HostModel.dll` 把扁平负载打成一个 exe（`dotnet publish -p:PublishSingleFile` 需要 NuGet，本机离线不可用）。`build-installer.ps1 -SelfContained` 会自动构建并调用它 |
 | `assets/` | `icon-src.png` / `tray-src.png`（**唯一图标来源**）+ 生成产物 |
 | `dist/` | 发布产物（xcopy 部署源） |
 
@@ -73,7 +74,7 @@ dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r wi
 
 # 安装包（两种；脚本自己 publish，产物落 installer/，单一版本号参数）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1                    # 框架依赖，约 4 MB
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1 -SelfContained    # 自带 .NET 8 运行时，约 69 MB
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1 -SelfContained    # 自带 .NET 8 运行时、单文件 exe，约 68 MB
 ```
 
 冒烟（隔离配置，不碰真实数据）：
@@ -179,7 +180,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；真实实例占着 `Global\WallpaperGuard.SingleInstance` 时脚本截图跑不了（会只唤醒旧窗口后退出，停实例又需用户授权），此时可改用用户在已部署实例上的真实截图做像素级复核——v1.1.22 即如此（125%，证据在 `VERIFICATION.md` 第 26.6 节）。**v1.1.23（用户 m01748 授权，脚本 `.test-temp/v1123-run-shots.ps1`，证据 `VERIFICATION.md` 第 27.7 节）与 v1.1.24（用户 m00335「停实例截屏」授权，脚本 `.test-temp/v1124-run-shots.ps1`，证据第 28.7 节）都已跑过 96/144**：先停真实实例 → 截图 → 截完 `--minimized` 拉起；两版尺寸一致（主界面 918x727 / 1277x998、说明窗口 898x667 / 1249x914）。停实例的授权要单独在聊天里拿到；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。
-6. 动了 `src/` 就要重出安装包（两种都跑一遍）：脚本自己先 `dotnet publish`，产物落 `installer/`（已 gitignore）。自包含包要额外确认 `COREHOST_TRACE` 里 `Executing as a self-contained app` 且 `dotnet..shared` 引用 0 次。
+6. 动了 `src/` 就要重出安装包（两种都跑一遍）：脚本自己先 `dotnet publish`，产物落 `installer/`（已 gitignore）。**v1.1.28 起自包含包的主程序是 `singlefilehost` 打出来的单文件 exe**（运行时全在内嵌 bundle 里），验收口径相应变化：框架依赖包仍可看 `COREHOST_TRACE`；单文件包改为「装到隔离目录 → 目录里只有 3 个文件 → 直接跑 `WallpaperGuard.exe --uninstall-cleanup --install-dir <隔离目录> --keep-data --cleanup-report <文件>` 退出码 0」来证明内嵌 deps/runtimeconfig 能解析（实测脚本见 `.test-temp` 里 v1.1.28 那轮）。
 
 ## 10. 代码风格
 

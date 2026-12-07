@@ -3,6 +3,55 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.1.28] — 2026-12-07（自包含包收成单个 exe + 卸载结果窗口）
+
+**用户 m00165 原文「还有个问题，selfcontained这类安装包安装完后，软件文件夹内文件太杂乱」；用户 m00009/m00012 原文「卸载功能没问题，就是卸载完会出现这个弹窗，占全屏，还没关闭按钮，只能通过任务栏关闭，希望改进」。两件事同版修。**
+
+### ① 自包含包：安装目录 465 个文件 → 3 个
+
+旧版自包含包把 `Microsoft.NETCore.App` + `Microsoft.WindowsDesktop.App` 两个运行时**平铺**进安装目录（实测 256 个顶层文件 / 465 个条目含 13 个语言子目录，164.8 MB），装完看起来像一堆散件。
+
+**为什么要自己写打包步骤**：本项目离线环境跑不了 `dotnet publish -p:PublishSingleFile=true`——它要去 NuGet 取 runtime pack，实测直接 `NU1301（无法加载源 https://api.nuget.org/v3/index.json 的服务索引）`；本机既没有 `~/.nuget/packages`，也没有 `dotnet\packs` 下的运行时包。但 SDK 里**已经有** publish 内部用的那套打包器：
+- `dotnet\packs\Microsoft.NETCore.App.Host.win-x64\8.0.23\runtimes\win-x64\native\singlefilehost.exe`（9,636,864 B，单文件宿主）
+- `dotnet\sdk\8.0.417\Microsoft.NET.HostModel.dll`（`AppHost.HostWriter` + `Bundle.Bundler`）
+
+于是新增 `tools/Bundler`（net8 控制台，唯一外部引用是那支 HostModel.dll，用 `-p:HostModelPath` 注入）复刻 publish 的打包步骤：先 `HostWriter.CreateAppHost` 把 singlefilehost 打成绑定 `WallpaperGuard.dll` 的宿主，再 `Bundler.GenerateBundle` 把 464 个运行时文件与主程序一起塞进去（`EnableCompression`）。产物 **67.2 MB 单 exe**。
+
+踩过的坑（写进代码注释了）：
+- 宿主文件必须**先生成到另一个目录**再交给 Bundler——Bundler 的输出就叫 `<outputDir>\<hostName>`，宿主源文件直接指过去会撞成 `IOException: The process cannot access the file … because it is being used by another process`。
+- `GenerateBundle` 的参数是 `IReadOnlyList<FileSpec>`，反射调用时传 `List<object>` 会抛 `ArgumentException`；必须先 `MakeGenericType`。
+- 列表里必须**恰好有一个** `BundleRelativePath == hostName` 的 spec，否则报 `Invalid input specification: Must specify the host binary`。
+- PowerShell 5.1 加载不了 HostModel（`Add-Type` 抛 `ReflectionTypeLoadException`），所以只能用 .NET 8 工具，不能纯 PS 脚本。
+
+**payload 形状没变，安装器代码零改动**：资源名仍是 `payload.bundle`、仍是 zip，只是里面从 256 个条目变成 1 个条目 `WallpaperGuard.exe`。安装器把 zip 条目名当安装相对路径用，解出来自然就是单文件；`IsSelfContained`（看有没有 `payload.bundle` 资源）依旧为真，安装窗口的绿字提示照旧对。
+
+实测：静默安装到隔离目录 → 日志「已解出 3 个文件，共 134.9 MB」「已核对 3 个文件与安装包一致」，目录里只有 `WallpaperGuard.exe`(70,498,981 B) + `WallpaperGuard-Uninstall.exe`(70,945,792 B) + `使用说明.md`(8,894 B)；单文件 exe 单独跑 `--uninstall-cleanup` 退出码 0、报告内容正常，说明内嵌 deps/runtimeconfig 解析成功。
+**代价**：包体从 72,367,616 B 降到 70,945,792 B（Bundler 的 LZ 压缩比裸 zip 略好），首次启动要解压/映射一次（不落 `%TEMP%/.net`，实测该目录根本没被创建）。
+
+### ② 卸载结束不再用系统 MessageBox
+
+旧版把整段卸载日志（自包含包会逐条打印「已删除 xxx.dll」，几百行）直接塞进 `MessageBox.Show`。Windows 的 MessageBox 会按文本撑宽——结果是全屏宽、按钮被挤出屏幕、没有关闭按钮，只能从任务栏关。
+
+v1.1.28 改成 `tools/Setup/UninstallResultForm.cs`（168 行）：固定 `ClientSize = 720x520`、`CenterScreen`、`FixedDialog`，标题 + 3 行摘要（`Summary()` 只取以 `·` 开头的结论行）+ 「详细记录（可滚动）」里一个 `ScrollBars.Both / WordWrap=false` 的 `TextBox`，右下角「关闭」按钮，`AcceptButton`/`CancelButton` 都挂它，`Esc` 与回车都能关。`OnShown` 把 `SelectionStart` 归零再 `ScrollToCaret`，避免一打开就停在末尾。静默卸载（`--silent`）仍然只打控制台、不弹窗。
+
+### ③ 安装/卸载窗口在高 DPI 下不再被系统缩放
+
+`tools/Setup/app.manifest` 原来只有 `requestedExecutionLevel asInvoker` + `supportedOS`，**没有 DPI 感知声明**——于是两个 net48 窗口被系统按位图放大，`AutoScaleMode.Dpi` 根本没机会生效。新增 `<dpiAware>true</dpiAware>`（system DPI aware；net48 WinForms 不用 PerMonitorV2，那个要在运行期钩 `WM_DPICHANGED`，收益不抵风险）。
+
+### 门禁（2026-12-07 20:16 实测）
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build src/WallpaperGuard.App -c Release` | 0 警告 0 错误 |
+| `SelfTest --phase all` | **725 项 / 0 失败 / 退出码 0** |
+| `.test-temp/setuptest.ps1` | **37 项 / 0 失败 / 退出码 0**（沙箱 sandbox-201637） |
+| 框架依赖包 | `installer\WallpaperGuard-Setup-1.1.28.exe` **4,301,824 B** / FileVersion 1.1.28.0 |
+| 自包含包 | `installer\WallpaperGuard-Setup-1.1.28-selfcontained.exe` **70,945,792 B** / FileVersion 1.1.28.0 |
+| 隔离安装复核（20:30，含更新后的说明书） | 自包含包只落地 `WallpaperGuard.exe`(70,499,103 B) + `WallpaperGuard-Uninstall.exe`(70,945,792 B) + `使用说明.md`(9,125 B)；框架依赖包落地 7 个文件。两份都 exit 0（加 `--no-register`，因为沙箱拒写 HKCU 卸载登记项） |
+| 隔离安装 + 卸载 + 单文件运行 | 全部 exit 0（安装目录 3 文件 / 134.9 MB） |
+
+> 144 DPI 截图没跑：本机桌面只有 96 DPI，`GetDpiForWindow` 实测返回 96，无法在不改显示设置的前提下造出 144 DPI 窗口。dpiAware 的依据是 manifest 缺声明这一事实（DPI-unaware 一定会被位图拉伸），96 DPI 的窗口截图已保存在 `.test-temp/rfprobe/shot-96.png`。
+
 ## [文档] — 2026-12-07（交接文档重构：一份职责一份文件，PROGRESS 从 196 KB 砍到 45 KB）
 
 **用户 m03834「优化交接文件」。触发原因：交接文档已经坏了三处 —— `HANDOFF.md` 停在 v1.1.18（声称 673 项断言 / PID 35076 / dist 与安装位都是 1.1.18.0，落后九版）；`PROGRESS.md` 196 KB / 902 行，其中第 7 节「待办」塞了 564 行 PERF 历史（占 63%）；`AGENTS.md` 第 4 节与 `HANDOFF.md` 第 4 节各自维护同一批行号，改一次要改两处。目标不变：零上下文接手——先读 `AGENTS.md`（规矩 / 命令 / 坑）+ `PROGRESS.md`（状态 / 定位）即可开工；其余文档按问题定向查，**每份都含有别处没有的信息**，不是可选项。**
