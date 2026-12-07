@@ -1,6 +1,6 @@
 # PROGRESS.md — 当前进度
 
-> 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，改动的理由见 `CHANGELOG.md`，历史数字见 `PROGRESS-ARCHIVE.md` 与 `PERF-HISTORY.md`。
+> 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。其余文档各管一块、都有独有信息：命令与规矩 → `AGENTS.md`；每版为什么这么改 → `CHANGELOG.md`；证据与被排除的假设 → `VERIFICATION.md`；历史门禁数字 → `PROGRESS-ARCHIVE.md`；性能逐轮实测 → `PERF-HISTORY.md`；要不要做某功能 → `PRD.md` 第 9 节；部署 / 回滚 → `HANDOFF.md`；审计 / 收尾验收 / 性能优化三份操作手册 → `AUDIT.md`、`check.md`、`PERF.md`（完整分工见 `AGENTS.md` 第 0 节）。
 > 最后更新：2026-12-07 18:50（文档重构 + 第 4 节行号重核；代码与部署仍是 18:25 那一版）—— **v1.1.27 + ⑨ 事故防护：已过门禁、已出包、已部署、已提交**。三组门禁实测：`SelfTest --phase all` **725 / 0 / 退出码 0**、`.test-temp/setuptest.ps1` **37 / 0 / 0**、端到端卸载演练 **16 / 0 / 0**（含 Round C 事故复刻：真实影子 `before=1090 after=1090`）。
 ## 0. 这一版：v1.1.27（四诉求 + ⑨ 事故防护；已部署 2026-12-07 18:25）
 
