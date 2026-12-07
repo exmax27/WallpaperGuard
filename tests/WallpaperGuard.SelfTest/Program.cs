@@ -1818,6 +1818,111 @@ private static void RunP9()
             var report5 = UninstallCleanup.Run(data5, config5);
             Check(!report5.ShadowRemoved, "配置解析失败时不删影子目录");
             Check(report5.Lines.Any(l => l.Contains("无法解析")), "报告里说明配置解析失败");
+
+            // ---- v1.1.27 事故防护：数据目录不属于这份安装 → 一个影子都不许删 ----
+            // 现场：演练用的外来安装（D:\WallpaperGuard\e2e-*\app）跑卸载时没有 data 子目录，
+            // 主程序按 AppConfig.DataDir 退回 %APPDATA%\WallpaperGuard，读到真实配置里的
+            // ShadowRoot=D:\WallpaperGuard\shadow，把 1090 张影子整根删了。判据本身安全还不够——
+            // 必须在「这个数据目录不是这次被卸载那份安装的」时候，连影子都不碰。
+            var case6 = Path.Combine(root, "case6");
+            var shared = Path.Combine(case6, "shared-data");   // 冒充 %APPDATA%\WallpaperGuard
+            var foreignApp = Path.Combine(case6, "app");       // 冒充 e2e-*\app
+            var homeApp = Path.Combine(case6, "home-app");     // 冒充本机登记的那份安装
+            var sharedShadow = Path.Combine(case6, "shadow");
+            Directory.CreateDirectory(shared);
+            Directory.CreateDirectory(foreignApp);
+            Directory.CreateDirectory(homeApp);
+            Directory.CreateDirectory(Path.Combine(sharedShadow, "123456"));
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(sharedShadow), "test");
+            File.WriteAllText(Path.Combine(sharedShadow, "index.json"), "{}");
+            File.WriteAllText(Path.Combine(sharedShadow, "123456", "project.json"), "{}");
+            var sharedConfig = Path.Combine(shared, "config.json");
+            File.WriteAllText(sharedConfig, "{\"ShadowRoot\":\"" + sharedShadow.Replace("\\", "\\\\") + "\"}");
+
+            // 本机登记的是 homeApp，但这次卸载的是 foreignApp：共享数据目录属于 homeApp，不能动。
+            // 开机自启动同样指向 homeApp（真实机器上就是这个状态：自启动项只有本程序自己会改）。
+            // 自启动项的形态是命令行，且指向的 exe 必须真实存在——造一个占位 exe 让判据走通。
+            File.WriteAllText(Path.Combine(homeApp, "WallpaperGuard.exe"), "stub");
+            var homeCommand = "\"" + Path.Combine(homeApp, "WallpaperGuard.exe") + "\" --minimized";
+            UninstallCleanup.RegisteredInstallDirProbe = () => homeApp;
+            UninstallCleanup.AutoStartInstallDirProbe = () => homeCommand;
+            try
+            {
+                var foreignReport = UninstallCleanup.Run(shared, sharedConfig, false, foreignApp);
+                Check(!foreignReport.ShadowRemoved, "外来安装 + 共享数据目录：影子目录不删");
+                Check(Directory.Exists(Path.Combine(sharedShadow, "123456")), "外来安装：影子子目录原样在盘上");
+                Check(File.Exists(Path.Combine(sharedShadow, "index.json")), "外来安装：index.json 原样保留");
+                Check(foreignReport.Lines.Any(l => l.Contains("不是这份安装")), "报告里说明为什么不删影子");
+                Check(Directory.Exists(shared), "外来安装：共享配置日志目录也不删");
+                Check(foreignReport.Lines.Any(l => l.Contains("属于另一份")), "配置目录同样给出原因");
+
+                // 反过来：这次卸载的正是本机登记的那份安装 → 照常删。
+                var homeReport = UninstallCleanup.Run(shared, sharedConfig, false, homeApp);
+                Check(homeReport.ShadowRemoved, "本机登记的那份安装：共享数据目录的影子照常删除");
+                Check(!Directory.Exists(sharedShadow), "本机登记的那份安装：影子目录确实删除");
+                Check(homeReport.DataRemoved, "本机登记的那份安装：配置日志目录照常删除");
+                Check(!Directory.Exists(shared), "本机登记的那份安装：配置日志目录确实删除");
+            }
+            finally
+            {
+                UninstallCleanup.RegisteredInstallDirProbe = null;
+                UninstallCleanup.AutoStartInstallDirProbe = null;
+            }
+
+            // ---- 事故复刻：登记项被演练安装覆盖，但自启动还指向原安装 → 依旧不许删 ----
+            // 2026-12-07 那次就是「登记项被外来安装写成了自己」，只查登记不足以拦住。
+            Directory.CreateDirectory(Path.Combine(sharedShadow, "888888"));
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(sharedShadow), "test");
+            File.WriteAllText(Path.Combine(sharedShadow, "index.json"), "{}");
+            Directory.CreateDirectory(shared);
+            // 上一段用例把共享配置目录整个删了，这里得把配置写回去，否则「跳过」的原因会变成「没有读到配置」。
+            File.WriteAllText(sharedConfig, "{\"ShadowRoot\":\"" + sharedShadow.Replace("\\", "\\\\") + "\"}");
+            UninstallCleanup.RegisteredInstallDirProbe = () => foreignApp; // 登记项已被覆盖成外来安装
+            UninstallCleanup.AutoStartInstallDirProbe = () => homeCommand;  // 自启动仍是本机那份
+            try
+            {
+                var covered = UninstallCleanup.Run(shared, sharedConfig, false, foreignApp);
+                Check(!covered.ShadowRemoved, "登记项被覆盖但自启动指向别处：影子目录不删（事故复刻）");
+                Check(Directory.Exists(Path.Combine(sharedShadow, "888888")), "事故复刻：影子子目录原样在盘上");
+                Check(covered.Lines.Any(l => l.Contains("不是本机开机自启动的那份")), "报告点名自启动指向别处");
+                Check(!covered.DataRemoved, "事故复刻：共享配置日志目录也不删");
+            }
+            finally
+            {
+                UninstallCleanup.RegisteredInstallDirProbe = null;
+                UninstallCleanup.AutoStartInstallDirProbe = null;
+            }
+
+            // ---- 便携安装：数据目录就在安装目录下面 → 与登记无关，照旧删 ----
+            var portableApp = Path.Combine(case6, "portable-app");
+            var portableData = Path.Combine(portableApp, "data");
+            var portableShadow = Path.Combine(case6, "portable-shadow");
+            Directory.CreateDirectory(portableData);
+            Directory.CreateDirectory(Path.Combine(portableShadow, "654321"));
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(portableShadow), "test");
+            File.WriteAllText(Path.Combine(portableShadow, "index.json"), "{}");
+            var portableConfig = Path.Combine(portableData, "config.json");
+            File.WriteAllText(portableConfig, "{\"ShadowRoot\":\"" + portableShadow.Replace("\\", "\\\\") + "\"}");
+            UninstallCleanup.RegisteredInstallDirProbe = () => Path.Combine(case6, "somewhere-else");
+            try
+            {
+                var portableReport = UninstallCleanup.Run(portableData, portableConfig, false, portableApp);
+                Check(portableReport.ShadowRemoved, "便携安装：data 目录在安装目录里，影子照常删除");
+                Check(!Directory.Exists(portableShadow), "便携安装：影子目录确实删除");
+                Check(portableReport.DataRemoved, "便携安装：data 目录照常删除");
+            }
+            finally
+            {
+                UninstallCleanup.RegisteredInstallDirProbe = null;
+            }
+
+            // ---- 没有 --install-dir 线索（正常启动链）→ 保持旧行为，照常删 ----
+            Directory.CreateDirectory(Path.Combine(sharedShadow, "777777"));
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(sharedShadow), "test");
+            File.WriteAllText(Path.Combine(sharedShadow, "index.json"), "{}");
+            var legacyReport = UninstallCleanup.Run(shared, sharedConfig, false, (string?)null);
+            Check(legacyReport.ShadowRemoved, "没有安装目录线索：按旧行为照常删影子");
+            Check(!Directory.Exists(sharedShadow), "没有安装目录线索：影子目录确实删除");
         }
         finally
         {
@@ -1890,6 +1995,22 @@ private static void RunP9()
             out _, out _).KeepData, "--keep-data 生效");
         WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--cleanup-report" }, out var reportMissing, out _);
         Check(reportMissing.Count > 0, "--cleanup-report 缺值报错");
+
+        // v1.1.27 事故防护：--install-dir 是卸载器告诉清理子进程「给哪个安装目录收尾」的唯一线索。
+        // 它决定清理能不能动共享数据目录（%APPDATA%\WallpaperGuard）里的影子，缺值必须报错。
+        var installDirOptions = WallpaperGuard.App.CommandLineOptions.Parse(
+            new[] { "--uninstall-cleanup", "--install-dir", sample },
+            out var installDirErrors, out _);
+        Equal(0, installDirErrors.Count, "--install-dir 无错误");
+        Equal<string?>(PathUtil.Normalize(sample), installDirOptions.InstallDir, "--install-dir 已归一化");
+        Check(WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--uninstall-cleanup" }, out _, out _).InstallDir == null,
+            "没给 --install-dir 时为空（保持旧行为）");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--install-dir" }, out var installDirMissing, out _);
+        Check(installDirMissing.Count > 0, "--install-dir 缺值报错");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--install-dir", "   " }, out var installDirBlank, out _);
+        Check(installDirBlank.Count > 0, "--install-dir 空串报错");
+        WallpaperGuard.App.CommandLineOptions.Parse(new[] { "--install-dir", "--keep-data" }, out var installDirNext, out _);
+        Check(installDirNext.Count > 0, "--install-dir 后面跟的是另一个参数时报错");
 
         // 未知参数只记警告，行为与旧版一致（忽略），避免老脚本因一个新参数启动失败。
         var unknownOptions = WallpaperGuard.App.CommandLineOptions.Parse(

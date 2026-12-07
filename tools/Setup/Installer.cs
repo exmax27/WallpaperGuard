@@ -444,17 +444,19 @@ namespace WallpaperGuard.Setup
             if (stopped > 0)
                 log.AppendLine("已结束正在运行的实例：" + stopped + " 个");
 
+            // 影子目录与配置日志由主程序自己删（v1.1.27）：影子根的归属判据、便携数据目录的位置
+            // 都在主程序那边，卸载器只有一份 net48 的拷贝，抄过来的判据迟早会和正式实现走岔。
+            // 必须在删安装目录之前做——运行时这两样都不在安装目录里，但万一用户把它们指到了
+            // 安装目录的子目录，先删子目录再删父目录才删得干净。
+            // 也必须排在 DeleteUninstallEntry 前面：主程序判定「这个数据目录归不归这份安装」时
+            // 要读「应用和功能」里的 InstallLocation，登记先被删掉就没有线索了（v1.1.27 事故防护）。
+            RunCleanupViaApp(target, keepData, log);
+
             DeleteShortcuts(target, log);
             DeleteUninstallEntry(target, log);
 
             // 先去掉开机自启动，否则删完文件下次开机还会尝试拉起。
             TryRemoveAutoStart(target, log);
-
-            // 影子目录与配置日志由主程序自己删（v1.1.27）：影子根的归属判据、便携数据目录的位置
-            // 都在主程序那边，卸载器只有一份 net48 的拷贝，抄过来的判据迟早会和正式实现走岔。
-            // 必须在删安装目录之前做——运行时这两样都不在安装目录里，但万一用户把它们指到了
-            // 安装目录的子目录，先删子目录再删父目录才删得干净。
-            RunCleanupViaApp(target, keepData, log);
 
             if (!Directory.Exists(target))
             {
@@ -618,6 +620,13 @@ namespace WallpaperGuard.Setup
                     "WallpaperGuard-cleanup-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
 
                 var arguments = "--uninstall-cleanup --cleanup-report \"" + reportPath + "\"";
+
+                // v1.1.27 事故防护：告诉主程序「这次是给哪个安装目录收尾」。
+                // 没有它，主程序只能看到 --portable 与否：目标目录没有 data 子目录时会退回 %APPDATA%
+                // 的共享配置，照着那份配置里的影子根去删——2026-12-07 真实影子根就是这样被一次
+                // 演练安装的卸载整根删掉的（1090 张，靠自动对账重建回来）。有了它，主程序会核对
+                // 「应用和功能」登记的安装位置，不是本机那份就不动共享数据目录。
+                arguments += " --install-dir \"" + target + "\"";
 
                 // 便携模式（--portable）把配置/状态/日志放在 <安装目录>\data：不告诉主程序这一点，
                 // 它会去读 %APPDATA% 里那份（可能根本不存在，也可能是另一台机器的旧配置），

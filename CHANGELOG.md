@@ -49,16 +49,40 @@
 - 改法：`IsOwnShadowRoot` 现在只认**真正的凭据**——归属标记文件，或 `index.json` / `index.json.bak`。注释里写明「认领可以宽、删除必须严」这条分层原则，避免以后有人图省事再改回去。
 - 回归保护：`RunP18` 新增一条断言，造一个只有 `2024\我的照片说明.txt` + `简历.docx` 的目录，要求 `IsOwnShadowRoot` 返回 false。这条用例在旧判据下必 FAIL。
 
+**⑨ P0 一次演练安装的卸载把真实影子根整根删了（`UninstallCleanup.OwnsDataDir` + `--install-dir`，收尾自查才发现）**
+- 事故：2026-12-07 12:23–12:25 之间，真实影子根 `D:\WallpaperGuard\shadow`（1090 张影子）被整根删除，12:25:02 引擎自动对账发现「1090 张新壁纸还没建影子」并 12:25:30 补建完成（日志「自动对账完成：建 1090，失败 0」）——**数据没有丢，但这是本程序第一次真的删掉用户的影子目录**。
+- 机制：①那个窗口里跑着端到端演练，安装目标是 `D:\WallpaperGuard\e2e-*\app`，它没有 `data` 子目录；②`Installer.RunCleanupViaApp` 只在 `<target>\data` 存在时才追加 `--portable`，于是主程序 `AppConfig.DataDir` 退回 `%APPDATA%\WallpaperGuard`；③那份**真实**配置里 `ShadowRoot=D:\WallpaperGuard\shadow`，有归属标记 → `IsOwnShadowRoot` 为真 → 整根删。安装目录本身因为被运行中的 1.1.25 实例锁住而活下来，正好与观测（影子没了、程序还在）吻合。
+- 为什么 ⑧ 的「判据更严」拦不住：影子根确实是**本程序**的影子根，判据没错；错的是**这次清理不该代表那份安装去删它**。「这目录是不是影子」与「这份清理有没有资格删这个数据目录的影子」是两件事，本版把后者补上。
+- 改法（三道）：
+  1. `Installer.RunCleanupViaApp` 追加 **`--install-dir "<安装目录>"`**，让清理子进程知道自己是在给哪棵树收尾；
+  2. `UninstallCleanup.Run` 新增第 4 个参数 `installDirOrNull`，并用 `OwnsDataDir` 判定归属——数据目录在安装目录之下（便携）→ 归它；没有线索（正常启动链）→ 按旧行为；否则要求「**开机自启动指向的安装目录**」与「**「应用和功能」登记的 InstallLocation**」都等于这次要卸载的目录，任一指向别处就只记一行说明、一个影子都不碰；
+  3. `Installer.Uninstall` 把 `RunCleanupViaApp` 提到 `DeleteUninstallEntry` **之前**——主程序判归属要读登记项，先删就自断线索。
+- 为什么认自启动项：登记项会被后装的安装包覆盖（这次就是），而自启动项只有本程序自己会写，且 `StartupManager.Apply` 里已有「指向别处就不动」的保护；两项都指向别处才算外来。
+- 回归保护：`RunP18` 新增「外来安装 + 共享数据目录」「登记项被覆盖但自启动指向别处（事故复刻）」「便携安装照删」「没有线索照删」四组共 19 条断言；`RunP14` 新增 6 条 `--install-dir` 解析断言。事故复刻那条在只查登记项的实现下必 FAIL。
+
 ### 门禁（v1.1.27 实测）
 
 - 构建 **0 警告 0 错误**：App / SelfTest 两个 csproj，外加新增的 `.test-temp/compilecheck/compilecheck.csproj`（net48 + WinExe，用 `<Compile Include>` 链 `tools/Setup` 的四个源文件）。后者是为这一版加的：`tools/Setup` 是 net48 代码，正常 `dotnet build` 覆盖不到它，以前只能靠 PowerShell 跑 `setuptest.ps1` 才发现编译错误。
-- `SelfTest --phase all` → **700 项 / 0 失败 / 退出码 0**（`RunP18` 的 20 条覆盖：影子根归属判据 4、正常清理与备份零改动 4、陌生目录不删 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3）。
+- `SelfTest --phase all` → **725 项 / 0 失败 / 退出码 0**（700 是 ①–⑧ 的数字；⑨ 之后 `RunP18` 覆盖：影子根归属判据 4、正常清理与备份零改动 4、陌生目录不删 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3、**事故防护 19**（外来安装不删 / 事故复刻 / 便携照删 / 无线索照删），`RunP14` 另有 6 条 `--install-dir` 解析断言）。
 - `.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 退出码 0**。其中 D 用例正是这一版要修的那条：登记不上「重启后替换」时日志打出「有 1 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」，且断言 `exe rolled back` / `core still old` / `no pending` 全 PASS。旧实现对同一场景会静默剔掉 pending 并当成功。
-- **端到端卸载演练 `.test-temp/e2e-uninstall.ps1` → 12 项 / 0 失败 / 退出码 0**（用户 m01812「允许提权跑 e2e-uninstall.ps1」授权）。演练根 `D:\WallpaperGuard\e2e-122539`，两段各一轮完整「静默安装 → 静默卸载」：
+- **端到端卸载演练 `.test-temp/e2e-uninstall.ps1` → 12 项 / 0 失败 / 退出码 0**（用户 m01812「允许提权跑 e2e-uninstall.ps1」授权；这是 ①–⑧ 那轮的实测，⑨ 之后还没重跑——见本节末尾的 ⑨ 门禁段）。演练根 `D:\WallpaperGuard\e2e-122539`，两段各一轮完整「静默安装 → 静默卸载」：
   - A 段（影子根带归属标记）：安装 7 个文件 + 核对一致 + 两个快捷方式 + 登记项，卸载后 `A install dir removed` / `A shadow root removed` / `A backup intact` / `A registry entry removed` 全 PASS。
   - B 段（ShadowRoot 指向陌生目录）：`B install dir removed` / `B foreign dir survived`（`user-notes.txt` 与 `999999\scene.pkg` 都还在）/ `B backup intact` / `B registry entry removed` 全 PASS。
   - 第一轮跑出 ⑥⑦ 两条真 bug，修完重出安装包再跑才是 12/12。**这两条都是逻辑测试与自检都覆盖不到的地方**——它们只在「真的装上、真的跑卸载器、真的看目录还在不在」时才暴露。
 - 两种安装包 FileVersion 均 1.1.27.0、图标 32x32；按 UTF-16LE 在二进制里搜到 `--from-temp` / `--uninstall-cleanup` / `--confirmed` / `卸载完成。`，确认新开关确实进了包而不是只改了源码。
+
+### 门禁（⑨ 事故防护，2026-12-07 18:05 用户授权后实测）
+
+- 构建 **0 警告 0 错误** ×3：App / SelfTest / `.test-temp/compilecheck`（net48）。用户本轮原话「允许提权跑 dotnet build」。
+- `SelfTest --phase all` → **725 项 / 0 失败 / 退出码 0**（上一版 700，⑨ 新增 25 条：`RunP18` 19 条 + `RunP14` 6 条）。P18 里那条
+  「登记项被覆盖但自启动指向别处 → 影子目录不删（事故复刻）」是这次事故的判据回归位；只查登记项的写法在这条下必 FAIL。
+- `.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 退出码 0**（`tools/Setup` 的全部编译版本回归，沙箱 `sandbox-180518`）。
+- 两种安装包已用 ⑨ 的代码重出：**4,298,752 B**（SHA256 前 16 位 `332C30E3561F38F7`）/ **72,367,616 B**（`20091406798ABA80`），
+  FileVersion 均 1.1.27.0；`dist` 同步为 exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146`。
+- **端到端卸载演练本轮未跑**：提权被 auto-mode 审核拒绝（本轮用户只授权了 dotnet build / setuptest / build-installer）。
+  `e2e-uninstall.ps1` 的 12 项仍是 ①–⑧ 那轮的数字；⑨ 的端到端覆盖要等一次新的「允许提权跑 e2e-uninstall.ps1」。
+  脚本里新加的 **Round C 默认关闭**（`-WithSharedRoundC`）：它把 2026-12-07 的事故原样重放（装到没有 `data` 的目录 → 卸载 →
+  检查真实 `D:\WallpaperGuard\shadow` 的 1090 个子目录一个不少）。默认关是因为防护一旦回归，这一段真的会删用户的影子根。
 
 ## [1.1.25] — 2026-12-06（第二轮审计：19 条修复，含 3 条数据安全）
 

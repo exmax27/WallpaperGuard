@@ -19,7 +19,8 @@ internal sealed record CommandLineOptions(
     string? DataDir,
     bool UninstallCleanup = false,
     bool KeepData = false,
-    string? CleanupReportPath = null)
+    string? CleanupReportPath = null,
+    string? InstallDir = null)
 {
     /// <summary>便携模式的数据目录名：与 exe 同级的 data 文件夹。</summary>
     internal const string PortableDataFolderName = "data";
@@ -59,6 +60,8 @@ internal sealed record CommandLineOptions(
         var uninstallCleanup = false;
         var keepData = false;
         string? cleanupReportPath = null;
+        // v1.1.27：卸载收尾要判断「这次清的是不是本机登记的那份安装」，卸载器把安装目录原样传进来。
+        string? installDir = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -121,6 +124,9 @@ internal sealed record CommandLineOptions(
                 case "--cleanup-report":
                     cleanupReportPath = ReadPath("--cleanup-report", args, ref i, problems);
                     break;
+                case "--install-dir":
+                    installDir = ReadPath("--install-dir", args, ref i, problems);
+                    break;
                 default:
                     // 旧版静默忽略：启动脚本打错一个字会被当成“正常启动”，排查时毫无线索。
                     unknown.Add(args[i]);
@@ -159,7 +165,8 @@ internal sealed record CommandLineOptions(
             dataDir,
             uninstallCleanup,
             keepData,
-            cleanupReportPath);
+            cleanupReportPath,
+            installDir);
     }
 
     /// <summary>

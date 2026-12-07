@@ -31,8 +31,12 @@ public static class UninstallCleanup
     /// <summary>
     /// 执行清理。<paramref name="dataDir"/> 是配置/状态/日志所在目录，
     /// <paramref name="configPath"/> 为空时按 <c>dataDir\config.json</c> 找。
+    /// <paramref name="keepData"/> 为真时保留配置与日志（影子目录照删）。
+    /// <paramref name="installDirOrNull"/> 是被卸载的安装目录，用来判断「这份清理是不是在给本机登记的那份安装收尾」；
+    /// 为 null 时按「没有安装目录线索」处理（正常启动链）。
     /// </summary>
-    public static UninstallCleanupReport Run(string dataDir, string? configPath, bool keepData = false)
+    public static UninstallCleanupReport Run(string dataDir, string? configPath, bool keepData = false,
+        string? installDirOrNull = null)
     {
         var lines = new List<string>();
         var failed = false;
@@ -46,6 +50,11 @@ public static class UninstallCleanup
         var configToRead = configPath;
         if (string.IsNullOrWhiteSpace(configToRead))
             configToRead = Path.Combine(dataRoot, "config.json");
+
+        // v1.1.27 事故防护：卸载器会把安装目录传进来，先问一句「这个数据目录归这份安装吗」。
+        // 演练装到 D:\WallpaperGuard\e2e-*\app 的那一份跑卸载时没有 data 子目录，主程序退回
+        // %APPDATA% 的共享配置，照着真实影子根 D:\WallpaperGuard\shadow 把 1090 张整根删了。
+        var ownsData = OwnsDataDir(dataRoot, installDirOrNull, lines);
 
         var config = ReadConfig(configToRead, lines);
 
@@ -68,6 +77,12 @@ public static class UninstallCleanup
             {
                 // 指到了用户自己的目录（或别的程序的数据）：删掉就是不可挽回的数据丢失。
                 lines.Add("跳过影子目录清理：" + shadow + " 没有本程序的归属标记，判断不是影子目录");
+            }
+            else if (!ownsData)
+            {
+                // 影子确实像影子，但这个数据目录不属于这次被卸载的那份安装。
+                lines.Add("跳过影子目录清理：" + shadow + " 属于另一份 WallpaperGuard 安装（" +
+                          installDirOrNull + "），不是这份安装的影子目录");
             }
             else if (TryDeleteTree(shadow, out var shadowError))
             {
@@ -99,6 +114,11 @@ public static class UninstallCleanup
         {
             lines.Add("跳过配置目录清理：" + dataRoot + " 看起来是系统目录，不像本程序的数据目录");
         }
+        else if (!ownsData)
+        {
+            // 这个数据目录属于另一份安装，删了它那边下次启动就成了首次运行。
+            lines.Add("跳过配置目录清理：" + dataRoot + " 属于另一份 WallpaperGuard 安装，不是这份安装的");
+        }
         else if (TryDeleteTree(dataRoot, out var dataError))
         {
             dataRemoved = true;
@@ -111,6 +131,175 @@ public static class UninstallCleanup
         }
 
         return new UninstallCleanupReport(lines, shadowRemoved, dataRemoved, backupRoot, failed);
+    }
+
+    /// <summary>
+    /// 这份清理有没有资格动它读到的那个数据目录里的影子与配置（v1.1.27 事故防护）。
+    /// 判据按「数据目录属不属于这份安装」：
+    /// ① 数据目录就在安装目录下面（便携安装的 <c>&lt;安装目录&gt;\data</c>）→ 属于，照旧删；
+    /// ② 没有安装目录线索（正常启动链里就是 null）→ 无法判断，按旧行为继续；
+    /// ③ 数据目录在安装目录外面，那就应该是「这份安装是它唯一的主人」——本机「应用和功能」里登记的位置
+    ///    必须就是这次要卸载的目录；登记指向别处（或根本没有登记）时不敢动：2026-12-07 真实影子根
+    ///    <c>D:\WallpaperGuard\shadow</c> 就是被一份演练安装的卸载按 %APPDATA% 的共享配置整根删掉的。
+    /// </summary>
+    private static bool OwnsDataDir(string dataRoot, string? installDirOrNull, List<string> lines)
+    {
+        if (string.IsNullOrWhiteSpace(installDirOrNull))
+            return true;
+
+        string installDir;
+        string dataDir;
+        try
+        {
+            installDir = PathUtil.Normalize(installDirOrNull);
+            dataDir = PathUtil.Normalize(dataRoot);
+        }
+        catch
+        {
+            lines.Add("安装目录无效：" + installDirOrNull + "，这次不动影子与配置目录");
+            return false;
+        }
+
+        if (IsUnder(dataDir, installDir))
+            return true;
+
+        // ① 开机自启动还指向另一份**确实存在**的安装 → 这个数据目录是它的，不能动。
+        // 这一步比下面的「应用和功能」登记更可靠：登记项会被后来者（包括一次演练安装）覆盖，
+        // 而自启动项只有本程序自己会改，且改的时候有「指向别处就不动」的保护（StartupManager.Apply）。
+        var autoStart = ReadAutoStartInstallDir();
+        if (autoStart != null && !string.Equals(autoStart, installDir, StringComparison.OrdinalIgnoreCase))
+        {
+            lines.Add("安装目录 " + installDir + " 不是本机开机自启动的那份（自启动指向 " + autoStart +
+                      "），这次不动影子与配置目录");
+            return false;
+        }
+
+        // ② 再看「应用和功能」里登记的安装位置。
+        var registered = ReadRegisteredInstallDir();
+        if (registered == null)
+        {
+            // 没有登记项（xcopy 部署、老版本安装包没写登记）：没有反证，按旧行为继续。
+            lines.Add("没有找到「应用和功能」登记，无法核对安装位置：" + installDir);
+            return true;
+        }
+
+        if (string.Equals(registered, installDir, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        lines.Add("安装目录 " + installDir + " 不是本机登记的那份（登记在 " + registered +
+                  "），这次不动影子与配置目录");
+        return false;
+    }
+
+    /// <summary><paramref name="path"/> 是否在 <paramref name="root"/> 下面（含相等）。</summary>
+    private static bool IsUnder(string path, string root)
+    {
+        if (string.Equals(path, root, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var prefix = root.TrimEnd('\\') + "\\";
+        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 自检用的测试缝：注入「应用和功能」里登记的安装位置（null 表示本机没有登记）。
+    /// 生产路径永远是 null，走下面读注册表的实现。
+    /// </summary>
+    public static Func<string?>? RegisteredInstallDirProbe { get; set; }
+
+    /// <summary>自检用的测试缝：注入开机自启动项指向的安装目录（null 表示没有自启动项）。</summary>
+    public static Func<string?>? AutoStartInstallDirProbe { get; set; }
+
+    /// <summary>
+    /// 开机自启动项指向的安装目录（取不到或指向的 exe 已不存在时返回 null）。
+    /// 残留的自启动项（文件已被删）不算线索——那时它指向的安装已经不存在了。
+    /// </summary>
+    private static string? ReadAutoStartInstallDir()
+    {
+        string? command;
+        if (AutoStartInstallDirProbe != null)
+        {
+            command = AutoStartInstallDirProbe();
+        }
+        else
+        {
+            try
+            {
+                using var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Run", false);
+                command = run?.GetValue("WallpaperGuard") as string;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(command))
+            return null;
+
+        var exe = ExtractExecutable(command!);
+        if (exe == null || !File.Exists(PathUtil.Long(exe)))
+            return null;
+
+        try
+        {
+            return Path.GetDirectoryName(PathUtil.Normalize(exe));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>从注册表命令行里取 exe 路径（与 StartupManager.ExtractExecutable 同规则）。</summary>
+    private static string? ExtractExecutable(string command)
+    {
+        var text = command.Trim();
+        if (text.Length == 0)
+            return null;
+
+        if (text[0] == '"')
+        {
+            var end = text.IndexOf('"', 1);
+            return end > 1 ? text.Substring(1, end - 1) : null;
+        }
+
+        var space = text.IndexOf(' ');
+        return space < 0 ? text : text.Substring(0, space);
+    }
+
+    /// <summary>「应用和功能」里登记的安装位置；读不到返回 null。</summary>
+    private static string? ReadRegisteredInstallDir()
+    {
+        if (RegisteredInstallDirProbe != null)
+        {
+            var probed = RegisteredInstallDirProbe();
+            if (string.IsNullOrWhiteSpace(probed))
+                return null;
+            try
+            {
+                return PathUtil.Normalize(probed);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WallpaperGuard", false);
+            if (key?.GetValue("InstallLocation") is string location && !string.IsNullOrWhiteSpace(location))
+                return PathUtil.Normalize(location);
+        }
+        catch
+        {
+            // 注册表不可读时按「没有登记」处理。
+        }
+
+        return null;
     }
 
     /// <summary>

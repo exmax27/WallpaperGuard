@@ -52,7 +52,7 @@ internal static class Program
                               string.Join(Environment.NewLine, optionErrors) + Environment.NewLine + Environment.NewLine +
                               "可用参数：--config <路径> --log-dir <目录> --state <文件> --data-dir <目录> --portable " +
                               "--smoke-ms <毫秒> --dpi-override <96|120|144> --setup --no-wizard --skip-startup --minimized " +
-                              "--uninstall-cleanup --keep-data --cleanup-report <文件>";
+                              "--uninstall-cleanup --keep-data --cleanup-report <文件> --install-dir <目录>";
                 try
                 {
                     using var tempLogger = new Logger(options.LogDirectory);
@@ -213,7 +213,9 @@ internal static class Program
         UninstallCleanupReport report;
         try
         {
-            report = UninstallCleanup.Run(AppConfig.DataDir, options.ConfigPath, options.KeepData);
+            // v1.1.27 事故防护：--install-dir 让 Core 能判断「这次卸载是不是在给本机登记的那份安装收尾」。
+            // 没有它时清理无法区分「给这份安装收尾」与「外来的另一份安装顺手把共享影子删了」。
+            report = UninstallCleanup.Run(AppConfig.DataDir, options.ConfigPath, options.KeepData, options.InstallDir);
         }
         catch (Exception ex)
         {
