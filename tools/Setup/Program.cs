@@ -34,6 +34,14 @@ namespace WallpaperGuard.Setup
             if (opts.FromTemp && RelaunchSelfFromTemp(opts.Silent))
                 return;
 
+            // v1.1.27 补：旧版（<=1.1.26）注册的卸载命令里没有 --from-temp，用户也可能直接双击
+            // WallpaperGuard-Uninstall.exe --uninstall --silent。就地跑的结果是「自己删不掉自己」，
+            // 目录于是留着——正是用户报的「卸载完目录还在」。静默模式下在这里补一次搬家；
+            // 已在临时目录里就不再复制（按路径判断，不会套娃）。交互模式走 RunUninstall 里确认后的搬家。
+            if (opts.Uninstall && opts.Silent && !IsTempLocation(Assembly.GetExecutingAssembly().Location) &&
+                RelaunchSelfFromTemp(true))
+                return;
+
             if (opts.Silent)
             {
                 AttachConsole(-1);
@@ -160,6 +168,21 @@ namespace WallpaperGuard.Setup
             }
         }
 
+        /// <summary>这个路径是不是在系统临时目录里（判断「我现在就是临时副本」用）。</summary>
+        private static bool IsTempLocation(string path)
+        {
+            try
+            {
+                var full = Path.GetFullPath(path);
+                var tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');
+                return full.StartsWith(tempRoot + "\\", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// 其余参数照抄，但**不再带 --from-temp**——带着它复制出来的副本会继续把自己再复制一次，无限套娃。
         /// 路径可能带空格，一律加引号。
@@ -271,8 +294,7 @@ namespace WallpaperGuard.Setup
                 if (string.IsNullOrEmpty(self) || !File.Exists(self))
                     return false;
 
-                var tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');
-                if (Path.GetFullPath(self).StartsWith(tempRoot + "\\", StringComparison.OrdinalIgnoreCase))
+                if (IsTempLocation(self))
                     return false; // 已经在临时副本里跑了
 
                 CleanupStaleTempCopies();

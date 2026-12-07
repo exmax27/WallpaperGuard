@@ -1737,6 +1737,16 @@ private static void RunP9()
             File.WriteAllText(Path.Combine(foreign, "我的笔记.txt"), "别删我");
             Check(!UninstallCleanup.IsOwnShadowRoot(foreign), "别人的目录（无标记、无 index.json）→ 不认领");
 
+            // 端到端演练里实测到的事故：用户目录里恰好有一个数字命名的子文件夹（2024、999999……），
+            // 老的判据（LooksLikeLegacyShadowRoot：任意 uint 名子目录即认领）会把它当影子根整目录删掉。
+            // 认领可以宽（漏认的代价是多重一张影子），删除必须严（删错的代价是用户数据）。
+            var numericChild = Path.Combine(root, "user-folder-with-number");
+            Directory.CreateDirectory(Path.Combine(numericChild, "2024"));
+            File.WriteAllText(Path.Combine(numericChild, "2024", "我的照片说明.txt"), "别删我");
+            File.WriteAllText(Path.Combine(numericChild, "简历.docx"), "别删我");
+            Check(!UninstallCleanup.IsOwnShadowRoot(numericChild),
+                "用户目录里只有数字命名的子文件夹（无标记、无 index.json）→ 不认领，不删");
+
             // ---- 正常一次：影子删掉、配置日志删掉、备份原封不动 ----
             var case1 = Path.Combine(root, "case1");
             var data = Path.Combine(case1, "data");

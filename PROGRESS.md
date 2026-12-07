@@ -1,21 +1,27 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。命令与规矩见 `AGENTS.md`，历史见 `CHANGELOG.md`。
-> 最后更新：2026-12-06 22:57（**v1.1.27 已过全部门禁（用户 m01711 授权跑三条）**：构建 **0 警告 0 错误**（App / SelfTest / 新增 `.test-temp/compilecheck` 的 net48 编译检查三条）、`SelfTest --phase all` **699 项 / 0 失败 / 退出码 0**、`.test-temp/setuptest.ps1` **37 项 / 0 失败 / 退出码 0**（含本版要修的「登记不上就整批回滚」D 用例）、**两种安装包都已用本轮代码重出**（4,295,680 B / 72,366,080 B，FileVersion 均 1.1.27.0、图标 32x32）。**未做**：端到端真实卸载（会写 HKCU 卸载登记项，需用户单独授权）、部署到 `D:\WallpaperGuard\app`（需用户说「部署」）。)
+> 最后更新：2026-12-07 12:26（**v1.1.27 已过全部门禁，含端到端真实卸载演练**：构建 **0 警告 0 错误**（App / SelfTest / 新增 `.test-temp/compilecheck` 的 net48 编译检查三条）、`SelfTest --phase all` **700 项 / 0 失败 / 退出码 0**、`.test-temp/setuptest.ps1` **37 项 / 0 失败 / 退出码 0**、**`.test-temp/e2e-uninstall.ps1` 12 项 / 0 失败 / 退出码 0**（用户 m01812 授权；两轮「静默安装 → 静默卸载」：安装目录与影子目录真删净、备份原样、陌生目录不动、登记项回滚干净）、**两种安装包都已用最终代码重出**（4,295,680 B / 72,366,080 B，FileVersion 均 1.1.27.0、图标 32x32）。**演练揪出并修掉两条逻辑测试覆盖不到的 bug**：静默卸载没走搬家分支（目录留着）、删除判据太宽（会删用户自己的数字命名文件夹）。**未做**：部署到 `D:\WallpaperGuard\app`（需用户说「部署」）、清理 `D:\WallpaperGuard\e2e-*` 演练目录（需用户同意）。)
 
 > 上一版最后更新：2026-12-06 19:32（**v1.1.25 第二轮审计修复（19 条）已过门禁：构建 0 警告 0 错误、`SelfTest --phase all` **673 项 / 0 失败 / 退出码 0**（用户 m00046「按优先级把能做的都做了」）；**已 publish（dist = 1.1.25.0）、已出两种安装包（4,274,688 B / 72,349,184 B，自包含包 COREHOST_TRACE 实证）、96/144 截图已于 19:20 跑完、已部署（19:32，安装位 1.1.25.0 / PID 45328，旧版备份 `app.bak-v1124`）**）**：这一版同样不新增功能，只修 2026-12-06 第二轮审计报告里判定的 19 条（3 条数据安全 + 16 条静默失效/边界），逐条见 `CHANGELOG.md` 1.1.25 条。上一版 2026-12-06 18:16（**v1.1.24 审计修复 + 收尾两条 P1（老影子根判据统一、删掉没人读的备份根标记）已过门禁：构建 0 警告 0 错误、`SelfTest --phase all` **642 项 / 0 失败 / 退出码 0**（用户 m00192「授权提权跑门禁」）；**已 publish（18:05 最终版，dist = 1.1.24.0，dll `D5C6A7F26330F31A` / Core `5BA700D80ACC327A`）、已出两种安装包（4,265,984 B / 72,345,088 B，自包含包 COREHOST_TRACE 实证）、已跑 96/144 截图验收（918x727 / 1277x998、898x667 / 1249x914）、改动已提交 git（`60b0bd0` → `441e60d` → `23ec6f1` → `e070030`）、已部署（18:14，PID 37972，旧版备份 `app.bak-v1123`）**）：按用户 m00496「把能修的都修了」修掉 2026-12-06 审计报告里能修的 20 项（2 个 P0 + 6 个 P1 + 12 个 P2），核心是「不再把还在的壁纸影子误搬进备份」与「影子根/备份根的归属校验」两件事，详见下面第 1 节第一段与 `CHANGELOG.md`；**未完成的 5 件事（publish / 安装包 / 96-144 截图 / 部署 / git 提交）写在 `HANDOFF.md` 第 7 节开头的「v1.1.25 交接补记」**）
 
 ## 0. v1.1.27（已过全部门禁，未部署）
 
-**用户 m00520「卸载后软件的相关目录都还在、软件依旧能打开」+ m00547「影子文件夹也该清除，但备份过的文件不能动」**。构建 0 警告 0 错误（App / SelfTest / 新增的 `.test-temp/compilecheck` net48 编译检查三个都过）；自检 **699 项 / 0 失败**、安装器逻辑测试 **37 项 / 0 失败**（均在本轮最终代码上实测）；两种安装包都已用本轮代码重建 **4,295,680 B / 72,366,080 B**（FileVersion 均 1.1.27.0、图标 32x32）；dist 为 1.1.27.0（exe `9E8615A68A7AFF5F` / dll `C4D37F9667BEE8D3` / Core `C6B2CFB7E168AD42`，均 SHA256 前 16 位）。**还没做**：真实环境跑一遍卸载、部署到 `D:\WallpaperGuard\app`。
+**用户 m00520「卸载后软件的相关目录都还在、软件依旧能打开」+ m00547「影子文件夹也该清除，但备份过的文件不能动」**。构建 0 警告 0 错误（App / SelfTest / 新增的 `.test-temp/compilecheck` net48 编译检查三个都过）；自检 **700 项 / 0 失败**、安装器逻辑测试 **37 项 / 0 失败**、端到端卸载演练 **12 项 / 0 失败**（三者均在本轮最终代码 + 最终安装包上实测）；两种安装包都已用本轮代码重建 **4,295,680 B / 72,366,080 B**（FileVersion 均 1.1.27.0、图标 32x32）；dist 为 1.1.27.0（exe `9E8615A68A7AFF5F` / dll `C4D37F9667BEE8D3` / Core `C6B2CFB7E168AD42`，均 SHA256 前 16 位）。
+
+**端到端演练（`.test-temp/e2e-uninstall.ps1`，用户 m01812 授权）揪出两条逻辑测试覆盖不到的 bug，均已修：**
+- **静默卸载没搬家**：`--from-temp` 只挂在新登记的命令上，老版本注册表里的 `--uninstall` 与用户直接双击走的 `--uninstall --silent` 都不经过它——就地跑、自己删不掉自己，目录于是留着。现在 `Main` 里补一条：要卸载 + 静默 + 自己不在 `%TEMP%` 就先搬家（新抽 `IsTempLocation` 判重，不套娃）。
+- **删除判据太宽（数据安全）**：`UninstallCleanup.IsOwnShadowRoot` 原样复用 `ShadowStore.LooksLikeLegacyShadowRoot`，后者**看到任意一个 uint 名子目录就认领**——演练 B 段把 ShadowRoot 指到含 `user-notes.txt` 与 `999999\scene.pkg` 的陌生目录，被整目录删掉。现在只认归属标记或 `index.json` / `.bak`，`RunP18` 加了「只有 `2024\` 子文件夹的用户目录不认领」这条回归断言（旧判据下必 FAIL）。
+
+**还没做**：部署到 `D:\WallpaperGuard\app`（需用户说「部署」）、清理 `D:\WallpaperGuard\e2e-*` 演练目录（需用户同意）。
 
 | 文件 | 改了什么 |
 |---|---|
-| `src/WallpaperGuard.Core/UninstallCleanup.cs`（新增 257 行） | `Run(dataDir, configPath, keepData)` 只读配置 → 删影子根（`IsOwnShadowRoot` 判据与 `ShadowStore` 一致）→ 删配置日志目录（`IsDangerousRoot` 挡卷根/用户目录）→ **备份根只有一行「保留未动」，无任何删除分支** |
+| `src/WallpaperGuard.Core/UninstallCleanup.cs`（新增 257 行） | `Run(dataDir, configPath, keepData)` 只读配置 → 删影子根（`IsOwnShadowRoot`）→ 删配置日志目录（`IsDangerousRoot` 挡卷根/用户目录）→ **备份根只有一行「保留未动」，无任何删除分支**。<br>**`IsOwnShadowRoot` 的删除判据比 `ShadowStore.LooksLikeLegacyShadowRoot` 更严**（端到端演练揪出）：只认归属标记 `.wallpaperguard-shadow` 或 `index.json` / `index.json.bak`；不再认「任意 uint 名子目录」——那会把用户目录里一个叫 `2024` 的普通文件夹当影子根整目录删掉 |
 | `src/WallpaperGuard.App/Program.cs` | `--uninstall-cleanup` 入口放在**单实例锁之前**（否则刚被杀掉的实例占着互斥量会静默返回）；`RunUninstallCleanup` 把结果写 `--cleanup-report` 指定的文件 |
 | `src/WallpaperGuard.App/CommandLineOptions.cs` | 新增 `--uninstall-cleanup` / `--keep-data` / `--cleanup-report`，record 追加三个默认参数 |
 | `tools/Setup/Installer.cs` | `Uninstall(target, keepData)` 重写：调主程序做影子/配置清理 → 删程序文件 → 删子目录 → 删自身临时副本 → **安装目录空了就删目录**；`WriteUninstallEntry` 的卸载命令改为带 `--from-temp`；`ApplyFiles` 登记不上「重启后替换」时**整批回滚**；`CanScheduleOnReboot` 预判 HKLM 可写 |
-| `tools/Setup/Program.cs` | **卸载目标不再靠猜**：新增 `ResolveTarget(opts)`——给了 `--dir` 就用它，否则用**卸载器自己所在的目录**（那里真有 `WallpaperGuard.exe` 才算），最后才回落旧的 `DefaultTargetDir`；`--from-temp` 把自己复制到 `%TEMP%\Wallguard-Uninstall-*.exe` 再跑（`RelaunchSelfFromTemp` + `StripFromTemp` 防套娃 + `CleanupStaleTempCopies` 清 1 天前的孤儿），**只有真的拉起副本才 exit**（失败回落就地卸载）；手工双击卸载器时非静默分支确认后改由带 `--confirmed` 的临时副本干活（原进程占着目录里的 exe，自己删不掉自己） |
+| `tools/Setup/Program.cs` | **卸载目标不再靠猜**：新增 `ResolveTarget(opts)`——给了 `--dir` 就用它，否则用**卸载器自己所在的目录**（那里真有 `WallpaperGuard.exe` 才算），最后才回落旧的 `DefaultTargetDir`；`--from-temp` 把自己复制到 `%TEMP%\Wallguard-Uninstall-*.exe` 再跑（`RelaunchSelfFromTemp` + `StripFromTemp` 防套娃 + `CleanupStaleTempCopies` 清 1 天前的孤儿），**只有真的拉起副本才 exit**（失败回落就地卸载）；手工双击卸载器时非静默分支确认后改由带 `--confirmed` 的临时副本干活（原进程占着目录里的 exe，自己删不掉自己）。<br>**再加一条（端到端演练揪出）**：`Main` 里 `--from-temp` 之后补「要卸载 + `--silent` + 自己不在 `%TEMP%` → `RelaunchSelfFromTemp`」。老版本（≤1.1.26）注册表里的命令没有 `--from-temp`、用户也可能直接双击跑 `--uninstall --silent`，那条路原本既不搬家也不确认，就地运行必然「自己删不掉自己」→ 目录留着。判重用新抽的 `IsTempLocation(path)` |
 | `tools/Setup/InstallerForm.cs` | 安装向导那句「卸载时也不会被删除」改成新行为 |
 | `使用说明.md` 第八节 | 重写：会删程序文件/安装目录/影子目录/配置日志，**备份目录永不删**，`--keep-data` 可保留配置日志 |
 | `.test-temp/SetupTests.cs` | `SeedOld` 改不带 BOM 的字节写入（E 用例假失败根因）；A/B/C 的 stage 断言改对；D 拆成「登记不上→回滚」与「登记成功→等重启」两个用例；新增 G 目录判断 7 项 |
@@ -68,15 +74,16 @@
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
 | 日志 | `%APPDATA%\WallpaperGuard\logs\guard-yyyyMMdd.log` |
 
-## 3. 门禁现状（最近一次实测，2026-12-06 v1.1.27）
+## 3. 门禁现状（最近一次实测，2026-12-07 v1.1.27）
 
 | 门禁 | 结果 |
 |---|---|
 | 构建（App + SelfTest + net48 编译检查，v1.1.27 第二轮） | **0 警告 0 错误**（2026-12-06 22:41-22:43）：`dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release`、`dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release`、`dotnet build .test-temp/compilecheck/compilecheck.csproj -c Release`（**新增**：net48 + WinExe，用 `<Compile Include>` 链 `tools/Setup/{AssemblyInfo,Installer,InstallerForm,Program}.cs` + 生成的 `version.g.cs`，直接在默认沙箱里编，不需要 PowerShell 提权）三条退出码均 0 |
-| 自检 `--phase all`（v1.1.27） | **699 项 / 失败 0 / 退出码 0**（2026-12-06 22:55 本轮代码实测，用户 m01711「允许提权跑 SelfTest --phase all」授权；v1.1.25 基线 673 + `RunP18` 19 + `RunP14` 命令行 6 + 1）。P18 的 19 条全绿：归属判据 3、影子/配置删除与备份零改动 4、陌生目录 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3。注意用 `dotnet exec <绝对 dll 路径> --phase all` 而不是 `dotnet <dll>`——工作目录为 `C:\Windows\Temp` 时 dotnet 会把它当项目目录去枚举，报 `UnauthorizedAccessException: C:\Windows\Temp` |
+| 自检 `--phase all`（v1.1.27） | **700 项 / 失败 0 / 退出码 0**（2026-12-07 12:24 本轮最终代码实测，用户 m01711「允许提权跑 SelfTest --phase all」授权；v1.1.25 基线 673 + `RunP18` 20 + `RunP14` 命令行 6 + 1）。P18 的 20 条全绿：归属判据 4（含新增的「只有数字命名子文件夹的用户目录不认领」回归）、影子/配置删除与备份零改动 4、陌生目录 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3。注意用 `dotnet exec <绝对 dll 路径> --phase all` 而不是 `dotnet <dll>`——工作目录为 `C:\Windows\Temp` 时 dotnet 会把它当项目目录去枚举，报 `UnauthorizedAccessException: C:\Windows\Temp` |
 | 安装器逻辑测试 `.test-temp/setuptest.ps1`（v1.1.27） | **37 项 / 失败 0 / 退出码 0**（2026-12-06 22:53，用户 m01687「允许提权跑 setuptest.ps1」授权，**本轮新代码实测**）：A 6 / B 6 / C 6 / D 5 / E 5 / F 2 / G 7；sandbox `.test-temp/setuplogic/sandbox-225357`。关键行：D 用例打印「有 1 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」且 `D exe rolled back` / `D core still old` / `D no pending` 全 PASS —— 就是本版要修的那条。脚本已改成每次用 `sandbox-HHmmss` 新目录，避免旧残留影响计数断言；脚本内注释也改成纯 ASCII（PowerShell 按 GBK 读带 BOM 之外的编码时，中文注释会把后一行语句吞掉，曾导致 `New-Item -Path $sbx` 参数变空的假失败） |
 | 发布（v1.1.27） | **已 publish（2026-12-06 22:33）**：`dist\WallpaperGuard.exe` = **1.1.27.0**、533,504 B、图标 32x32；dll `C4D37F9667BEE8D3` / Core `C6B2CFB7E168AD42` / exe `9E8615A68A7AFF5F` |
 | 安装包（v1.1.27） | **两种都已用本轮代码重出**：框架依赖 `installer\WallpaperGuard-Setup-1.1.27.exe` **4,295,680 B**（22:44）、自包含 `-selfcontained.exe` **72,366,080 B**（69.01 MB，负载 464 文件、压缩包 68.6 MB，22:56 重跑 `-SelfContained`）；FileVersion 均 **1.1.27.0**、`ExtractAssociatedIcon` 均 32x32（`.test-temp/verify-pkgs.ps1` 实测）。二进制里按 UTF-16LE 搜到 `--from-temp` / `--uninstall-cleanup` / `--confirmed` / `卸载完成。`，说明新命令行开关确实进了包 |
+| **端到端卸载演练 `.test-temp/e2e-uninstall.ps1`（v1.1.27）** | **12 项 / 失败 0 / 退出码 0**（2026-12-07 12:25，用户 m01812「允许提权跑 e2e-uninstall.ps1」授权，**最终安装包实测**）。两轮完整「静默安装 → 静默卸载」，演练根 `D:\WallpaperGuard\e2e-122539`：<br>A 段（影子根带归属标记）7 条全 PASS：`A setup exit 0` / `A installed exe` / `A registry entry written` / `A install dir removed` / `A shadow root removed` / `A backup intact` / `A registry entry removed`。<br>B 段（ShadowRoot 指向陌生目录）5 条全 PASS：`B setup exit 0` / `B install dir removed` / `B foreign dir survived`（`user-notes.txt` 与 `999999\scene.pkg` 都还在）/ `B backup intact` / `B registry entry removed`。<br>**第一轮跑出两条真 bug**（静默卸载不搬家 → 目录留着；`IsOwnShadowRoot` 太宽 → 陌生目录被删），修完重出安装包再跑才 12/12。演练只碰 `D:\WallpaperGuard\e2e-<时间戳>\**` 与会前不存在的 `HKCU\...\Uninstall\WallpaperGuard`；真实影子（1092 个子目录）、`%APPDATA%\WallpaperGuard`、`D:\WallpaperGuard\app` 与 PID 45328 全程未动 |
 | 部署（v1.1.27） | **未部署**（安装位仍是 v1.1.25.0） |
 | 构建（Core + App + SelfTest，v1.1.25） | **0 警告 0 错误**（2026-12-06 19:00：`dotnet build` App 与 SelfTest 两个 csproj，输出 `.test-temp/build-app-v1125f.out` / `build-test-v1125g.out`，退出码均 0） |
 | 自检 `--phase all`（v1.1.25） | **673 项 / 失败 0 / 退出码 0**（2026-12-06 19:00；v1.1.24 基线 642 + 31 项：命令行 7、日志行偏移 4、`RunP17` 引擎侧 9、扫描完整性 / ACF 合并 / 运行参数钳位 / 目录重合等 11）；输出 `.test-temp/all-v1125g.out` |

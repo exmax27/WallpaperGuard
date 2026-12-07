@@ -152,7 +152,13 @@ public static class UninstallCleanup
             if (File.Exists(ShadowStore.ShadowMarkerPath(root)))
                 return true;
 
-            return ShadowStore.LooksLikeLegacyShadowRoot(root);
+            // 删除用的判据必须比「认领」更严。ShadowStore.LooksLikeLegacyShadowRoot 只要看到
+            // 任意一个 uint 命名的子目录就返回 true——那是为了不让老版本影子根被当成陌生目录拒绝，
+            // 但拿来当删除依据太宽：用户自己的目录里只要有个叫 2024 / 999999 的子文件夹，整个目录
+            // 就会被删掉（端到端演练里实测复现过）。删除只认真正的凭据：index.json 或它的 .bak。
+            var longRoot = PathUtil.Long(root);
+            return File.Exists(Path.Combine(longRoot, "index.json")) ||
+                   File.Exists(Path.Combine(longRoot, "index.json.bak"));
         }
         catch
         {

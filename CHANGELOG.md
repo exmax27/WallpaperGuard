@@ -40,11 +40,24 @@
 **⑥ P2 `使用说明.md` 第八节重写**
 - 旧版第 4 条写着「它**不会**碰影子目录、备份目录和 `%APPDATA%\WallpaperGuard`」，与新行为完全相反。现在写清「会删什么 / 永远不删什么 / 想保留就加 `--keep-data`」，并保留那句要紧的提醒：**删影子之前先确认备份目录里已经有了**（源文件被 Steam 删掉时，影子可能是唯一副本）。
 
+**⑦ P1 静默卸载没走搬家分支，目录照样留着（`tools/Setup/Program.cs`，端到端演练才发现）**
+- 上面的 ① 只给**新登记**的命令加了 `--from-temp`、只给**交互模式**加了确认后的换位。可是两条现实路径都不经过它们：①老版本（≤1.1.26）已经写进注册表的卸载命令里没有 `--from-temp`；②用户按说明直接双击安装目录里的 `WallpaperGuard-Uninstall.exe`。这两条走 `--uninstall --silent`，就地运行、自己删不掉自己，日志于是打出「  保留 WallpaperGuard-Uninstall.exe（正在运行，重启后可删）」+「  安装目录里还有 WallpaperGuard-Uninstall.exe 等未删除的内容，目录本身先留着」——用户报的「卸载完目录还在」原样复现。
+- 改法：`Main` 里 `--from-temp` 分支之后再补一条——**只要是要卸载、是静默模式、且自己不在临时目录里，就先搬家再跑**。是否已经在临时目录用新抽出的 `IsTempLocation`（`Path.GetTempPath()` 前缀比较）判断，不会套娃。`RelaunchFromTemp` 里原来内联的同款判断也改成调它，两处同一语义。
+
+**⑧ P0 删除判据太宽，会删掉用户自己的文件夹（`UninstallCleanup.IsOwnShadowRoot`，端到端演练才发现）**
+- ①里写的「影子根必须通过 `IsOwnShadowRoot`」用的是 `ShadowStore.LooksLikeLegacyShadowRoot`——它**只要看到任意一个 uint 命名的子目录就返回 true**。那个判据给「认领」用是对的（漏认一个老影子根的代价只是多重一张），但拿来当**删除**依据就会把用户目录整个删掉：端到端演练 B 段把 ShadowRoot 指向一个放着 `user-notes.txt` 和 `999999\scene.pkg` 的陌生目录，日志直接打出「  已删除影子目录：…\foreign-tavern」。现实里一个叫 `2024`、`2025`、`999999` 的普通子文件夹太常见了。
+- 改法：`IsOwnShadowRoot` 现在只认**真正的凭据**——归属标记文件，或 `index.json` / `index.json.bak`。注释里写明「认领可以宽、删除必须严」这条分层原则，避免以后有人图省事再改回去。
+- 回归保护：`RunP18` 新增一条断言，造一个只有 `2024\我的照片说明.txt` + `简历.docx` 的目录，要求 `IsOwnShadowRoot` 返回 false。这条用例在旧判据下必 FAIL。
+
 ### 门禁（v1.1.27 实测）
 
 - 构建 **0 警告 0 错误**：App / SelfTest 两个 csproj，外加新增的 `.test-temp/compilecheck/compilecheck.csproj`（net48 + WinExe，用 `<Compile Include>` 链 `tools/Setup` 的四个源文件）。后者是为这一版加的：`tools/Setup` 是 net48 代码，正常 `dotnet build` 覆盖不到它，以前只能靠 PowerShell 跑 `setuptest.ps1` 才发现编译错误。
-- `SelfTest --phase all` → **699 项 / 0 失败 / 退出码 0**（`RunP18` 的 19 条覆盖：影子根归属判据 3、正常清理与备份零改动 4、陌生目录不删 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3）。
+- `SelfTest --phase all` → **700 项 / 0 失败 / 退出码 0**（`RunP18` 的 20 条覆盖：影子根归属判据 4、正常清理与备份零改动 4、陌生目录不删 3、缺配置 2、`--keep-data` 2、坏配置 2、报告文案 3）。
 - `.test-temp/setuptest.ps1` → **37 项 / 0 失败 / 退出码 0**。其中 D 用例正是这一版要修的那条：登记不上「重启后替换」时日志打出「有 1 个被占用的文件没能登记为「下次重启时替换」（这类登记需要管理员权限），已整批回滚到安装前的状态。」，且断言 `exe rolled back` / `core still old` / `no pending` 全 PASS。旧实现对同一场景会静默剔掉 pending 并当成功。
+- **端到端卸载演练 `.test-temp/e2e-uninstall.ps1` → 12 项 / 0 失败 / 退出码 0**（用户 m01812「允许提权跑 e2e-uninstall.ps1」授权）。演练根 `D:\WallpaperGuard\e2e-122539`，两段各一轮完整「静默安装 → 静默卸载」：
+  - A 段（影子根带归属标记）：安装 7 个文件 + 核对一致 + 两个快捷方式 + 登记项，卸载后 `A install dir removed` / `A shadow root removed` / `A backup intact` / `A registry entry removed` 全 PASS。
+  - B 段（ShadowRoot 指向陌生目录）：`B install dir removed` / `B foreign dir survived`（`user-notes.txt` 与 `999999\scene.pkg` 都还在）/ `B backup intact` / `B registry entry removed` 全 PASS。
+  - 第一轮跑出 ⑥⑦ 两条真 bug，修完重出安装包再跑才是 12/12。**这两条都是逻辑测试与自检都覆盖不到的地方**——它们只在「真的装上、真的跑卸载器、真的看目录还在不在」时才暴露。
 - 两种安装包 FileVersion 均 1.1.27.0、图标 32x32；按 UTF-16LE 在二进制里搜到 `--from-temp` / `--uninstall-cleanup` / `--confirmed` / `卸载完成。`，确认新开关确实进了包而不是只改了源码。
 
 ## [1.1.25] — 2026-12-06（第二轮审计：19 条修复，含 3 条数据安全）
