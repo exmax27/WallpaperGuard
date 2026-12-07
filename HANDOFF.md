@@ -13,7 +13,7 @@ dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGu
 Get-Process WallpaperGuard | Select-Object Id, Path                                # 安装位是否在跑、跑的是哪份
 ```
 
-安装位现役：**v1.1.28.0**（`D:\WallpaperGuard\app`，2026-12-07 20:51 部署）。**v1.1.29 已出包但未部署**（2026-12-07 22:12，`installer\WallpaperGuard-Setup-1.1.29.exe` 4,305,408 B / `-selfcontained.exe` 70,949,888 B；卸载改成清单化，部署脚本可照 `.test-temp/deploy-v1128.ps1` 复制一份改 `$bak`= `app.bak-v1128`、日志名、版本预检）。当前没有必须做的事。
+安装位现役：**v1.1.29.0**（`D:\WallpaperGuard\app`，2026-12-07 22:22 部署，PID 35392，旧版整份备份 `app.bak-v1128`）。当前没有必须做的事。
 
 ## 2. 部署流程（唯一正确顺序）
 
@@ -41,6 +41,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 想回到 | 复制这个目录 |
 |---|---|
+| 1.1.28.0 | `D:\WallpaperGuard\app.bak-v1128`（7 文件） |
 | 1.1.27.0 | `D:\WallpaperGuard\app.bak-v1127`（7 文件） |
 | 1.1.25.0 | `app.bak-v1125`（7 文件） |
 | 1.1.24.0 | `app.bak-v1124` |
@@ -69,6 +70,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 时间 | 版本 | 旧版备份 | PID | 关键实测 |
 |---|---|---|---|---|
+| 2026-12-07 22:22 | 1.1.29 | `app.bak-v1128` | 35392 | exe `F5734E452C2E7AE3` / dll `3745663103EA3949` / Core `CAF6A32910FB202F` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 5 条（`E:\SteamLibrary` 噪声 + 跳过孤儿回收），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 20:51 | 1.1.28 | `app.bak-v1127` | 37800 | exe `CB997FE713355427` / dll `28018BE494DE6BE4` / Core `6E91DD613C3E3044` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 只有 `E:\SteamLibrary` 噪声、ERROR 0；界面 DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 18:25 | 1.1.27 | `app.bak-v1125` | 2156 | exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146` 与 dist 逐位相同；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志只有 `E:\SteamLibrary` WARN |
 | 2026-12-06 19:32 | 1.1.25 | `app.bak-v1124` | 45328 | dll `04666C2A27E53AFC` / Core `6F805104AB384A34`；日志 114 行、WARN 49（E:\SteamLibrary）、ERROR 0 |
