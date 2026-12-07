@@ -13,7 +13,7 @@ dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGu
 Get-Process WallpaperGuard | Select-Object Id, Path                                # 安装位是否在跑、跑的是哪份
 ```
 
-安装位现役：**v1.1.27.0**（`D:\WallpaperGuard\app`，2026-12-07 18:25 部署）。当前没有必须做的事。
+安装位现役：**v1.1.28.0**（`D:\WallpaperGuard\app`，2026-12-07 20:51 部署）。当前没有必须做的事。
 
 ## 2. 部署流程（唯一正确顺序）
 
@@ -26,7 +26,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 5. **`--minimized` 重启**，等日志走完「WallpaperGuard 启动 → 界面缩放 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」。
 6. **事后核对**：`%APPDATA%\WallpaperGuard\config.json` 的 SHA16 前后一致（真实配置没被碰）、`D:\WallpaperGuard\shadow` 子目录数前后一致、当日日志 `WARNERR` 只有已知的 `E:\SteamLibrary` 扫描不完整噪声。
 
-现成脚本：`.test-temp/deploy-v1127.ps1`（改 `$bak` / 日志名 / 版本预检三处即可复用；固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION`）。
+现成脚本：`.test-temp/deploy-v1128.ps1`（最新的那份；改 `$bak` / 日志名 / 版本预检三处即可复用；固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION`）。
 
 **部署侧的坑**（其余环境坑见 `AGENTS.md` 第 8 节）：
 
@@ -40,7 +40,8 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 想回到 | 复制这个目录 |
 |---|---|
-| 1.1.25.0 | `D:\WallpaperGuard\app.bak-v1125`（7 文件） |
+| 1.1.27.0 | `D:\WallpaperGuard\app.bak-v1127`（7 文件） |
+| 1.1.25.0 | `app.bak-v1125`（7 文件） |
 | 1.1.24.0 | `app.bak-v1124` |
 | 1.1.23.0 | `app.bak-v1123` |
 | 1.1.22.0 | `app.bak-v1122` |
@@ -67,6 +68,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 时间 | 版本 | 旧版备份 | PID | 关键实测 |
 |---|---|---|---|---|
+| 2026-12-07 20:51 | 1.1.28 | `app.bak-v1127` | 37800 | exe `CB997FE713355427` / dll `28018BE494DE6BE4` / Core `6E91DD613C3E3044` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 只有 `E:\SteamLibrary` 噪声、ERROR 0；界面 DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 18:25 | 1.1.27 | `app.bak-v1125` | 2156 | exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146` 与 dist 逐位相同；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志只有 `E:\SteamLibrary` WARN |
 | 2026-12-06 19:32 | 1.1.25 | `app.bak-v1124` | 45328 | dll `04666C2A27E53AFC` / Core `6F805104AB384A34`；日志 114 行、WARN 49（E:\SteamLibrary）、ERROR 0 |
 | 2026-12-06 18:14 | 1.1.24 | `app.bak-v1123` | 37972 | dll `D5C6A7F26330F31A` / Core `5BA700D80ACC327A`；日志 46 行、WARN 3、ERROR 0 |
