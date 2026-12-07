@@ -2,11 +2,11 @@
 
 WallpaperGuard 是一个 Windows 托盘小工具：在后台盯着 Steam 创意工坊日志，为 Wallpaper Engine 已订阅壁纸建立**硬链接影子副本**；当壁纸被下架、Steam 未知删除或更新时，尽量保住原始文件，避免“订阅还在、文件没了”的不可恢复情况。
 
-当前版本：**v1.1.23**（2026-12-06）
+当前版本：**v1.1.27**（2026-12-07）
 
 > 只想尽快上手？在程序里点主界面右上角的 **「使用说明」**（或右键托盘图标 →「使用说明…」）就能看，不用去安装目录翻文件。也可以直接打开 **[`使用说明.md`](使用说明.md)** —— 三步上手 / 日常操作 / 常见问题，一份读完。
 >
-> 开发者/接手的 AI：请先读 [`AGENTS.md`](AGENTS.md) 与 [`PROGRESS.md`](PROGRESS.md)（约 7.4K token 即可开工），本文件是面向用户的功能说明（更细的配置与 FAQ）。
+> 开发者/接手的 AI：先读 [`AGENTS.md`](AGENTS.md)（规矩 / 命令 / 坑，约 12K token）与 [`PROGRESS.md`](PROGRESS.md)（现在什么状态、改 X 去哪，约 13.5K）；其余文档各有独有信息（部署流程、每版为什么这么改、验证证据、历史数字、需求范围、三份通用操作手册），见 `AGENTS.md` 第 0 节的文档地图，按问题定向查。本文件是面向用户的功能说明（更细的配置与 FAQ）。
 
 ---
 
@@ -71,8 +71,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 | 安装包 | 大小 | 适用 |
 |---|---|---|
-| `installer\WallpaperGuard-Setup-1.1.23-selfcontained.exe` | **约 69 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
-| `installer\WallpaperGuard-Setup-1.1.23.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
+| `installer\WallpaperGuard-Setup-1.1.27-selfcontained.exe` | **约 69 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
+| `installer\WallpaperGuard-Setup-1.1.27.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
 
 两者都是单文件，已内嵌主程序与《使用说明.md》（说明同时也是程序内的**使用说明**窗口的数据源，装完不需要再找文件）。
 
@@ -86,8 +86,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 静默安装 / 卸载（给脚本用）：
 
 ```bat
-WallpaperGuard-Setup-1.1.23-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
-WallpaperGuard-Setup-1.1.23.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.1.27-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.1.27.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
 WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 ```
 
@@ -307,7 +307,7 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
     dotnet build -c Release
     dotnet run --project tests/WallpaperGuard.SelfTest -c Release
 
-自检共 **639 项**，覆盖 P0-P5、P8-P17：路径/日志/ACF、硬链接影子与备份、日志解析与偏移、对账五场景、引擎生命周期、主界面文本格式化、默认配置路径与通知断言、暂停监控、磁盘余量与影子体检、清理旧备份、命令行解析、单实例作用域、v1.1.22 的自动对账判定（P16）与内置说明书解析，以及 v1.1.24 的审计修复回归（P17：目录归属标记、扫描不完整时不再回收孤儿影子、严格完整性判定、日志清理只动自己的文件、加载链钳位、向导两类新拒绝）。退出码 0 表示全部通过。完整构建、自检、真实规模与发布验证结果见 [VERIFICATION.md](VERIFICATION.md)。
+自检共 **725 项**，覆盖 P0-P5、P8-P18：路径/日志/ACF、硬链接影子与备份、日志解析与偏移、对账五场景、引擎生命周期、主界面文本格式化、默认配置路径与通知断言、暂停监控、磁盘余量与影子体检、清理旧备份、命令行解析、单实例作用域、v1.1.22 的自动对账判定（P16）与内置说明书解析，以及 v1.1.24 的审计修复回归（P17：目录归属标记、扫描不完整时不再回收孤儿影子、严格完整性判定、日志清理只动自己的文件、加载链钳位、向导两类新拒绝）与 v1.1.27 的卸载收尾清理（P18：影子根归属判据、陌生目录不删、`--keep-data`、事故防护）。退出码 0 表示全部通过。完整构建、自检、真实规模与发布验证结果见 [VERIFICATION.md](VERIFICATION.md)。
 
 真实数据**只读**扫描（不会写 Steam）：
 

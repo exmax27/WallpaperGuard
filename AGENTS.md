@@ -1,21 +1,23 @@
 # AGENTS.md — WallpaperGuard 接手须知
 
-> 目标：**零上下文接手**。读完本文件 + `PROGRESS.md` 就能开工，不必读源码。
-> 阅读顺序：**AGENTS.md → PROGRESS.md**（合计约 7.4K token；体积数字为上表实测估值，会随版本增长）。其余文档**按需**，不要通读。
+> 目标：**零上下文接手**。先读本文件（约 12K tok）就能开工；这张表告诉你**每个事实在哪份文件里**，需要哪个再翻哪一段。
+> **没有「必须一次读完」的一组文件**：第 3–9 节已把命令、架构、不变量、坑、门禁讲全；下面每一份都含有**别处没有的信息**，只是按问题定向查比通读省事——真到那类问题上，它就不是可选项了。
 
-## 0. 读什么、别读什么（省 token 的关键）
+## 0. 文档地图：每份文件里有什么（全都有用，按需定向查）
 
-| 文档 | 体积 | 什么时候读 |
-|---|---|---|
-| `AGENTS.md`（本文件） | ≈4.5K tok | **必读**：规矩、极简架构、坑 |
-| `PROGRESS.md` | ≈2.9K tok | **必读**：现在什么状态、改 X 去哪、待办 |
-| `CHANGELOG.md` | ≈5.6K tok | 只在问“这版为什么这么改 / 某版本干过什么”时读对应小节 |
-| `README.md` | ≈4.8K tok | 只在改**面向用户**的功能说明/安装/FAQ 时读 |
-| `VERIFICATION.md` | ≈11.4K tok | 只在需要**复现证据/具体测得的数字**时，按节号读单节（1-16、18-22 节按版本，17 节是 144 DPI 蓝线排查，21 节是 v1.1.14 黑底与托盘的像素证据，23 节是 v1.1.15 自愈/便携/多库，24 节是 v1.1.16 影子缺失气泡，25 节是 v1.1.17 审计修复的验证与部署） |
-| `PRD.md` | ≈3.9K tok | 只在改**需求范围**（要不要做某功能）时读第 9 节“不做”清单 |
-| `DEVELOPMENT_PLAN.md` | ≈5.9K tok | 只在排期新阶段时读，历史计划价值低 |
-| `HANDOFF.md` | ≈5.4K tok | **默认不读**：v1.1.17 全量快照（468 项 / 安装位 1.1.17.0 / 结构行号 / 部署历史 / 回滚 / 坑清单），只在需要“整体导览或某版部署记录”时读；版本与门禁数字以 `PROGRESS.md` 为准 |
-| `AUDIT.md` / `check.md` | — | 通用提示词模板，与本项目无关，**不要读** |
+| 文档 | 它独有、别处查不到的东西 | 体积（实测） | 什么时候翻 |
+|---|---|---|---|
+| `AGENTS.md`（本文件） | 命令表、启动链、不变量、环境坑、门禁清单、代码风格 | 约 12K tok | **开工先读**；是规矩的唯一权威 |
+| `PROGRESS.md` | 现在什么状态：版本台账、当前门禁数字、**快速定位表（改 X 去哪个文件的哪一行）**、已知边界、待办候选、技术债 | 约 13.5K tok | **动手前读**；「改哪 / 还差什么」几乎都翻它 |
+| `HANDOFF.md` | 部署 6 步逐条、备份目录 ↔ 版本映射、23 次部署的 PID / 哈希 / 字节数、回滚步骤 | 约 2.4K tok | 部署、回滚、回答「上一版备份叫什么」 |
+| `CHANGELOG.md` | 每一版的**理由**与**踩过的坑**：为什么判据收窄、为什么回退某个优化、哪次差点删数据 | 约 60K tok | 问「这版为什么这么改」；按版本号定位单节，别通读 |
+| `VERIFICATION.md` | 逐条**证据**：截图、实测数字、被排除的假设（17 节 144 DPI 蓝线 10 组排除、23 节自愈/便携/多库、25 节审计修复、26–28 节 v1.1.22–1.1.24 截图与部署） | 约 50K tok | 要复现某结论、或要证明「这个 bug 真不是 X」 |
+| `PROGRESS-ARCHIVE.md` | v1.1.25 及以前每次门禁的实跑明细、每版 dll/Core 哈希与部署实测值 | 约 13K tok | 回答「这个数字 / 提交号哪来的」 |
+| `PERF-HISTORY.md` | 六轮性能优化的方法、测量口径修正、逐项收益与回退理由 | 约 23K tok | 再动性能时；结论已摘进 `PROGRESS.md` 第 7 节 |
+| `README.md` | 面向用户的说明：功能、安装、FAQ、卸载行为 | 约 8.6K tok | 改用户可见行为 / 文案 / 安装步骤 |
+| `PRD.md` | 需求范围与第 9 节「不做」清单 | 约 4.5K tok | 判断某功能**该不该做** |
+| `DEVELOPMENT_PLAN.md` | 阶段划分与每阶段门禁定义 | 约 6.2K tok | 排新阶段、对齐验收标准 |
+| `AUDIT.md`（9 KB）/ `check.md`（4 KB）/ `PERF.md`（5 KB） | 三份通用**操作手册**：代码审计与修复、功能收尾只读验收、性能与资源优化——各自带阶段划分、检查清单、报告格式，与本项目代码无关 | 约 6K tok 合计（9 KB + 4 KB + 5 KB） | 要跑「审计一轮」「收尾验收」「性能优化」时，按里面写的阶段执行；不跑这三类任务就别读 |
 
 接手时只需两条命令确认“环境是好的”，不要跑全量验证：
 
@@ -168,7 +170,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **暂停期间「立即对账」必须传 `ignorePause: true`**（v1.1.25）：`GuardEngine.ReconcileAsync` 在暂停时直接返回空 summary，主界面与托盘的入口都显式传了这个参数；漏传会表现为「点了立即对账什么都没发生」（自检 `RunP17` 有两条断言盯这个）。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.27.0**（2026-12-07 18:25 部署，用户 m03785「部署 v1.1.27并清理 6 个」授权，脚本 `.test-temp/deploy-v1127.ps1`；部署后 PID 2156（重启后会变）；旧版 1.1.25.0 整份备份为 `app.bak-v1125`（7 文件），再前的 1.1.24.0 为 `app.bak-v1124`（7 文件），再前的 1.1.23.0 为 `app.bak-v1123`（7 文件）、1.1.22.0 为 `app.bak-v1122`（7 文件）；PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；1.1.21.0 为 `app.bak-v1121`（7 文件），再前的 1.1.19.0 为 `app.bak-v1119`（7 文件），再前的 1.1.18.0 为 `app.bak-v1118`、1.1.17.0 为 `app.bak-v1117`），旧版备份在 `D:\WallpaperGuard\app.bak-v1115`（1.1.15）、`D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，流程见本文件 `HANDOFF.md` 第 8 节第 3 条）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**当前 1.1.27.0**（2026-12-07 18:25 部署，用户 m03785「部署 v1.1.27并清理 6 个」授权，脚本 `.test-temp/deploy-v1127.ps1`；部署后 PID 2156（重启后会变）；旧版 1.1.25.0 整份备份为 `app.bak-v1125`（7 文件），再前的 1.1.24.0 为 `app.bak-v1124`（7 文件），再前的 1.1.23.0 为 `app.bak-v1123`（7 文件）、1.1.22.0 为 `app.bak-v1122`（7 文件）；PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；1.1.21.0 为 `app.bak-v1121`（7 文件），再前的 1.1.19.0 为 `app.bak-v1119`（7 文件），再前的 1.1.18.0 为 `app.bak-v1118`、1.1.17.0 为 `app.bak-v1117`），旧版备份在 `D:\WallpaperGuard\app.bak-v1115`（1.1.15）、`D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，部署/回滚流程见 `HANDOFF.md` 第 2、3 节）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 
