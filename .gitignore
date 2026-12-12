@@ -14,6 +14,9 @@ installer/
 # 代理工具索引缓存（16 MB 生成物，非源码）
 .dsh-super-code/
 
+# DSH 本机配置（规则文件，随机器而异，不进仓库）
+.dsh/
+
 # IDE / 用户级文件
 .vs/
 *.user

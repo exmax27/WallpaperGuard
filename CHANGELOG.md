@@ -37,7 +37,7 @@
 
 `src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`（1.2.0）、`tools/Setup/build-installer.ps1` 的 `-Version` 默认值、`Installer.AppVersion` 的兜底串——三处都改成 1.2.0，并由脚本那句校验钉住前两处。
 
-### ⑥ 门禁（2026-12-12 实测，未部署）
+### ⑥ 门禁（2026-12-12 实测，含部署）
 
 | 项 | 结果 |
 |---|---|
@@ -45,7 +45,7 @@
 | `SelfTest --phase all` | **746 项 / 0 失败 / 退出码 0**（733 → 746，`RunP12` 新增 13 条自愈断言；单跑 `--phase p12` 66 项） |
 | 两种安装包 | **4,311,040 B**（`72C8EADBBF32AD3C`）/ **70,952,960 B**（`5D89054D4D3594AF`），FileVersion 均 1.2.0.0，图标 32x32（包内 `使用说明.md` 9,748 B，含 v1.2.0 版本行与「影子体检自愈」问答） |
 | 隔离安装验收 | 框架依赖包装完 8 文件、自包含包装完 4 文件，都是 1.2.0.0；包内 `使用说明.md` 首行是 v1.2.0；两包各跑 `--uninstall-cleanup --keep-data` 均 exit 0，真实影子与配置未动 |
-| 部署 | **未部署**：真实安装位仍是 1.1.30.0（PID 17040 那次），升级需用户另行授权 |
+| 部署 | **2026-12-12 15:41 已部署**（用户 m01237「部署」，脚本 `tools/deploy/deploy-app.ps1`）：旧版 1.1.30.0 整份备份 `app.bak-v1130`（7 文件），`NEW_VERSION=1.2.0.0` / `NEW_ICON=32x32` / exe·dll·Core 与 dist 逐位相同，配置 SHA16 前后 `FF450C07FD344B31`，影子 1119 → 1119，日志走到「监控中（绿）」，WARN 只有已知 `E:\SteamLibrary` 噪声、ERROR 0 |
 
 ## [1.1.30] — 2026-12-10（Steam 删除指令统一备份：主动取消也不再直接删影子；已部署）
 

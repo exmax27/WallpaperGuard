@@ -13,7 +13,7 @@ dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGu
 Get-Process WallpaperGuard | Select-Object Id, Path                                # 安装位是否在跑、跑的是哪份
 ```
 
-安装位现役：**v1.1.30.0**（`D:\WallpaperGuard\app`，2026-12-10 23:02 部署，PID 17040，旧版整份备份 `app.bak-v1129`）。**v1.2.0 已出包但未部署**（2026-12-12；要部署请先在聊天里拿到「部署」授权，旧目录备份为 `app.bak-v1130`）。当前没有必须做的事。
+安装位现役：**v1.2.0.0**（`D:\WallpaperGuard\app`，2026-12-12 15:41 部署，用户 m01237「部署」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.1.30.0 整份备份为 `app.bak-v1130`，7 文件）。当前没有必须做的事。
 
 ## 2. 部署流程（唯一正确顺序）
 
@@ -26,7 +26,15 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 5. **`--minimized` 重启**，等日志走完「WallpaperGuard 启动 → 界面缩放 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」。
 6. **事后核对**：`%APPDATA%\WallpaperGuard\config.json` 的 SHA16 前后一致（真实配置没被碰）、`D:\WallpaperGuard\shadow` 子目录数前后一致、当日日志 `WARNERR` 只有已知的 `E:\SteamLibrary` 扫描不完整噪声。
 
-现成脚本：`.test-temp/deploy-v1130.ps1`（最新的那份；改 `$bak` / 日志名 / 版本预检三处即可复用；固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION`）。
+现成脚本：**`tools/deploy/deploy-app.ps1`**（v1.2.0 起放进仓库并参数化——`.test-temp/` 下的临时脚本会被 auto-mode 判「未审计」直接拒）。用法：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy/deploy-app.ps1 `
+  -Target "D:\WallpaperGuard\app" -Backup "D:\WallpaperGuard\app.bak-v1130" `
+  -ExpectVersion 1.2.0.0 -ExpectBefore 1.1.30.0 -ExpectBytes 533504
+```
+
+固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / 三个 `HASH …same=` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION` / `WARNERR_TAIL60` / `DONE`；任何一步对不上就 throw 停下，不会半装。配套 `tools/deploy/restart-app.ps1` 只在部署后实例意外退出时用来按 `--minimized` 重新拉起（正常部署流程不需要它）；`tools/deploy/proc-check.ps1` 是只读自查（打印安装位进程 PID/路径/启动时间/内存 + HKCU Run 里的自启动命令），用于第 6 步事后核对。
 
 **部署侧的坑**（其余环境坑见 `AGENTS.md` 第 8 节）：
 
@@ -72,6 +80,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 时间 | 版本 | 旧版备份 | PID | 关键实测 |
 |---|---|---|---|---|
+| 2026-12-12 15:41 | 1.2.0 | `app.bak-v1130` | 28864（部署脚本拉起的；15:42:33 退出后由 `tools/deploy/restart-app.ps1` 以 30992 重新拉起） | exe `40FFA212F3DB550B` / dll `4C3451475453B8C6` / Core `613B8C4847BECDFF` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`；影子 1119 → 1119；日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 只有已知 `E:\SteamLibrary` 扫描不完整噪声，ERROR 0；DPI 120 系数 1.25 客户区 1125x850；部署后独立复核索引 1119 条 0 不符 / 0 缺失 / 0 无记录 |
 | 2026-12-10 23:02 | 1.1.30 | `app.bak-v1129` | 17040 | exe `C9170C15FFEFF7A5` / dll `CA42E88BD784AE79` / Core `D8DFD207033542C2` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`；影子 1119 → 1119；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 22 条（均为已知 `E:\SteamLibrary` 扫描不完整噪声 + 影子体检 stale 索引告警），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 22:22 | 1.1.29 | `app.bak-v1128` | 35392 | exe `F5734E452C2E7AE3` / dll `3745663103EA3949` / Core `CAF6A32910FB202F` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 5 条（`E:\SteamLibrary` 噪声 + 跳过孤儿回收），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 20:51 | 1.1.28 | `app.bak-v1127` | 37800 | exe `CB997FE713355427` / dll `28018BE494DE6BE4` / Core `6E91DD613C3E3044` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 只有 `E:\SteamLibrary` 噪声、ERROR 0；界面 DPI 120 系数 1.25 客户区 1125x850 |
