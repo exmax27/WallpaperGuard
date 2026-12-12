@@ -9,11 +9,11 @@
 ```bash
 cd "D:/Work place/DSH/wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release          # 期望 0 警告 0 错误
-dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all   # 期望 746 项 / 0 失败
+dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all   # 期望 770 项 / 0 失败
 Get-Process WallpaperGuard | Select-Object Id, Path                                # 安装位是否在跑、跑的是哪份
 ```
 
-安装位现役：**v1.2.0.0**（`D:\WallpaperGuard\app`，2026-12-12 15:41 部署，用户 m01237「部署」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.1.30.0 整份备份为 `app.bak-v1130`，7 文件）。当前没有必须做的事。
+安装位现役：**v1.2.2.0**（`D:\WallpaperGuard\app`，2026-12-12 19:05 部署，用户 m03311「部署」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.2.0.0 整份备份为 `app.bak-v120`，7 文件）。当前没有必须做的事。
 
 ## 2. 部署流程（唯一正确顺序）
 
@@ -30,8 +30,8 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy/deploy-app.ps1 `
-  -Target "D:\WallpaperGuard\app" -Backup "D:\WallpaperGuard\app.bak-v1130" `
-  -ExpectVersion 1.2.0.0 -ExpectBefore 1.1.30.0 -ExpectBytes 533504
+  -Target "D:\WallpaperGuard\app" -Backup "D:\WallpaperGuard\app.bak-v120" `
+  -ExpectVersion 1.2.2.0 -ExpectBefore 1.2.0.0 -ExpectBytes 533504
 ```
 
 固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / 三个 `HASH …same=` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION` / `WARNERR_TAIL60` / `DONE`；任何一步对不上就 throw 停下，不会半装。配套 `tools/deploy/restart-app.ps1` 只在部署后实例意外退出时用来按 `--minimized` 重新拉起（正常部署流程不需要它）；`tools/deploy/proc-check.ps1` 是只读自查（打印安装位进程 PID/路径/启动时间/内存 + HKCU Run 里的自启动命令），用于第 6 步事后核对。
@@ -49,6 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy/deploy-app.ps1 
 
 | 想回到 | 复制这个目录 |
 |---|---|
+| 1.2.0.0 | `D:\WallpaperGuard\app.bak-v120`（部署 1.2.2 时生成） |
 | 1.1.30.0 | `D:\WallpaperGuard\app.bak-v1130`（部署 1.2.0 时生成） |
 | 1.1.29.0 | `D:\WallpaperGuard\app.bak-v1129`（7 文件） |
 | 1.1.28.0 | `D:\WallpaperGuard\app.bak-v1128`（7 文件） |
@@ -80,6 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy/deploy-app.ps1 
 
 | 时间 | 版本 | 旧版备份 | PID | 关键实测 |
 |---|---|---|---|---|
+| 2026-12-12 19:05 | 1.2.2 | `app.bak-v120` | 15372 | exe `C0C7238B4B661F66` / dll `518CEE15078DE4D9` / Core `64492BA24308B5AF` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`；影子 **1120 → 1120**；日志 8 行全是 INFO（启动 / DPI 120 系数 1.25 / 自启动已是当前命令 / 托盘图标 4 条），**无 WARN / ERROR / 自愈 / 全量重建**；`.wallpaperguard-shadow` 归属标记由 `RestoreMarker` 在 19:05:51.887 自动补写（114 B） |
 | 2026-12-12 15:41 | 1.2.0 | `app.bak-v1130` | 28864（部署脚本拉起的；15:42:33 退出后由 `tools/deploy/restart-app.ps1` 以 30992 重新拉起） | exe `40FFA212F3DB550B` / dll `4C3451475453B8C6` / Core `613B8C4847BECDFF` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`；影子 1119 → 1119；日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 只有已知 `E:\SteamLibrary` 扫描不完整噪声，ERROR 0；DPI 120 系数 1.25 客户区 1125x850；部署后独立复核索引 1119 条 0 不符 / 0 缺失 / 0 无记录 |
 | 2026-12-10 23:02 | 1.1.30 | `app.bak-v1129` | 17040 | exe `C9170C15FFEFF7A5` / dll `CA42E88BD784AE79` / Core `D8DFD207033542C2` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`；影子 1119 → 1119；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 22 条（均为已知 `E:\SteamLibrary` 扫描不完整噪声 + 影子体检 stale 索引告警），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 22:22 | 1.1.29 | `app.bak-v1128` | 35392 | exe `F5734E452C2E7AE3` / dll `3745663103EA3949` / Core `CAF6A32910FB202F` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 5 条（`E:\SteamLibrary` 噪声 + 跳过孤儿回收），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |

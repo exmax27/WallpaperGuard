@@ -27,15 +27,16 @@
 - **`ShadowStore.RestoreMarker()`**（`src/WallpaperGuard.Core/ShadowStore.cs`）：`EnsureOwnership` 只在构造时跑一次，根被外部删掉重建后标记永久缺失（后果是卸载清理以「没有归属标记」为由跳过删除，用户以为没卸干净）。新方法在根存在且标记缺失时补写，返回是否真的写了。
 - **`GuardEngine.AutoReconcileIfDueAsync`**（`src/WallpaperGuard.Core/GuardEngine.cs:458` 之后）：`ShadowIds()` 为 0 而 `IndexedCount > 0` 时记一条 **ERROR**——`影子目录像是被外部清空了：索引里有 N 张，磁盘上一张都没有（路径）。这一轮会把它们全部重建，请确认不是误删。`——并顺手 `RestoreMarker()`；非空时也补一次标记。以前这种情况日志里只有一条平平的「发现 1120 张」，看不出是根被删了。
 
-### ④ 门禁（2026-12-12 实测，未部署）
+### ④ 门禁（2026-12-12 实测，含部署）
 
 | 项 | 结果 |
 |---|---|
 | `dotnet build`（App / SelfTest） | 均 0 警告 0 错误 |
 | `SelfTest --phase all` | **770 项 / 0 失败 / 退出码 0**（763 → 770 共 +7：case4 补一条「沙箱里的影子照删」+1、case4b 两条 +2、`RestoreMarker` 四条 +4） |
-| **回归验证** | 修复前跑完 `--phase all` → `shadow` 目录数 **0**；修复后 → **1120 个数字目录 + index.json** 原样还在（2026-12-12 19:03 复跑确认）。归属标记 `.wallpaperguard-shadow` 目前仍缺——安装位跑的 1.2.0.0 没有 `RestoreMarker`，要等 1.2.2 部署后的第一轮对账才会补写 |
+| **回归验证** | 修复前跑完 `--phase all` → `shadow` 目录数 **0**；修复后 → **1120 个数字目录 + index.json** 原样还在（2026-12-12 19:03 复跑确认）。归属标记 `.wallpaperguard-shadow` 当时仍缺（安装位跑的 1.2.0.0 没有 `RestoreMarker`）；**19:05 部署 1.2.2 后第一轮对账已自动补写**（114 B，C/M 时间 19:05:51.887，与启动同毫秒） |
 | 安装包 | `WallpaperGuard-Setup-1.2.2.exe` 4,313,600 B / sha16 `ECD2456CE7AFCA6D`；`…-selfcontained.exe` 70,953,984 B / sha16 `49343F1C86F1E923`；FileVersion 1.2.2.0 |
 | 安装包验收（`.test-temp/gate122c`） | 两包 `ExtractAssociatedIcon` 均 32x32；框架依赖装 8 文件、自包含装 4 文件，FileVersion 1.2.2.0；包内说明书第 3 行 `v1.2.2`；两包 `--uninstall-cleanup` 退出码 0，报告均写明「不动真实影子与配置」；真实影子根前后都是 1120 张 |
+| **部署（2026-12-12 19:05）** | `tools/deploy/deploy-app.ps1` → 停 PID 30992（tries=1）/ `BACKUP_OK 7 files -> app.bak-v120` / `COPIED 7 files` / `NEW_VERSION=1.2.2.0` `NEW_BYTES=533504` `NEW_ICON=32x32` / 三哈希 `same=True` / `RUN_PID=15372` / 配置 SHA16 前后 `FF450C07FD344B31` / 影子 **1120 → 1120** / `DONE`（EXIT=0）；新实例日志 8 行全 INFO，无 WARN / ERROR / 自愈 / 全量重建 |
 
 ## [1.2.1] — 2026-12-12（日志降噪：刷新失败改指数退避 + 同一组提示去重）
 
