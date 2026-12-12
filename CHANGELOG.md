@@ -3,6 +3,40 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.2.2] — 2026-12-12（自检不再误删真实影子根 + 影子根丢失时告警并补归属标记）
+
+### ① 现象：一天之内真实影子根被整根删了六次
+
+12-12 的真实日志里出现六轮「全量重建」——每一轮都是 `自动对账：发现 1119/1120 张新壁纸还没建影子` 然后一口气重建完（15:06:29 / 15:22:34 / 16:33:34 / 16:39:36 / 18:43 / 18:50）。`D:\WallpaperGuard\shadow` 的创建时间停在 16:39:36.512，与当轮日志的 `发现 1120 张` **同一毫秒**——说明根目录当时根本不存在，是 `Build` 里第一张影子的 `Directory.CreateDirectory` 把它重新建出来的（`CreateDirectory` 对已存在的目录不改创建时间）。
+
+排查过程里逐一排除了：索引损坏（全天 0 条「影子索引损坏」）、长路径/权限（进程外枚举得 1120）、D 盘是网络盘（`DriveType=3`）、误备份（全天 0 条「备份完成」）、回收站（`$I` 记录里没有任何一条指向 shadow，是永久删除）、Defender/系统日志/计划任务（14:50–16:50 无吻合事件）。源码侧也确认程序运行期**没有**删整根的路径：`ShadowStore` 的所有 `Directory.Delete` 都只针对单张或临时目录，`PathUtil.DeleteDirectory` 全仓库 0 个调用点，唯一能删整根的是 `UninstallCleanup.TryDeleteTree`。
+
+### ② 根因：自检自己用空配置跑了一遍卸载清理
+
+`FileSystemWatcher` 盯住 `D:\WallpaperGuard\shadow` 后复现：**只要跑 `SelfTest --phase all`，删除事件就逐条出现**（`Deleted …\shadow\<id>\…` → `Deleted …\shadow\index.json` → `Deleted …\shadow`）。按 `--phase` 二分，落在 **p18（卸载收尾清理）**。
+
+具体是 `RunP18` 的 case4：它写了一份 `{}` 空配置来测「配置里没东西时怎么清理」。`UninstallCleanup.ReadConfig` 用 `JsonSerializer.Deserialize<AppConfig>` 读它——**缺字段不会报错，`ShadowRoot` 直接退回 `AppConfig` 的出厂默认值 `D:\WallpaperGuard\shadow`**。接下来的判据全部通过：目录存在 → `IsOwnShadowRoot` 为真（根下有 `index.json` 就算自己的影子根）→ `OwnsDataDir` 为真（没有 `--install-dir` 线索时按旧行为放行）→ `TryDeleteTree(shadow)` → **整根删除**。于是每跑一次全量自检，本机真实影子根就被删一次，运行中的实例在两分钟内把 1120 张全部重建（`BuildMissingShadowsAsync` 的 `HasShadow` 是磁盘判定，根没了就必然全建）。
+
+**教训：反序列化出来的默认值不是用户的选择。** 删除路径只认配置里**显式写下**的字段。
+
+### ③ 改了什么
+
+- **`UninstallCleanup.ReadConfig`**（`src/WallpaperGuard.Core/UninstallCleanup.cs`）多返回一个 `out bool shadowDeclared`，用新增的 `DeclaresProperty(json, name)`（`JsonDocument` 逐属性、不区分大小写、坏 JSON 返回 false）判断配置里到底有没有 `ShadowRoot` 这个字段。
+- **`UninstallCleanup.Run`** 新增第一道分支：`!shadowDeclared` → 报告写 `跳过影子目录清理：配置文件里没有影子目录字段（…），不按默认路径删`，**连 `Directory.Exists` 都不看**。后面原有的「无效路径 / 已不存在 / 无归属标记 / 属于另一份安装」四道闸不变。
+- **`RunP18` case4 改写**：不再用 `{}`，而是在沙箱内自建一份影子根（带 `.wallpaperguard-shadow` 标记 + `index.json`）并**显式写进配置**，断言「自己那份被正常删掉」。新增 **case4b**：配置里不写 `ShadowRoot` → 断言报告里出现「没有影子目录字段」且 `ShadowRemoved == false`。
+- **`ShadowStore.RestoreMarker()`**（`src/WallpaperGuard.Core/ShadowStore.cs`）：`EnsureOwnership` 只在构造时跑一次，根被外部删掉重建后标记永久缺失（后果是卸载清理以「没有归属标记」为由跳过删除，用户以为没卸干净）。新方法在根存在且标记缺失时补写，返回是否真的写了。
+- **`GuardEngine.AutoReconcileIfDueAsync`**（`src/WallpaperGuard.Core/GuardEngine.cs:458` 之后）：`ShadowIds()` 为 0 而 `IndexedCount > 0` 时记一条 **ERROR**——`影子目录像是被外部清空了：索引里有 N 张，磁盘上一张都没有（路径）。这一轮会把它们全部重建，请确认不是误删。`——并顺手 `RestoreMarker()`；非空时也补一次标记。以前这种情况日志里只有一条平平的「发现 1120 张」，看不出是根被删了。
+
+### ④ 门禁（2026-12-12 实测，未部署）
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build`（App / SelfTest） | 均 0 警告 0 错误 |
+| `SelfTest --phase all` | **770 项 / 0 失败 / 退出码 0**（763 → 770 共 +7：case4 补一条「沙箱里的影子照删」+1、case4b 两条 +2、`RestoreMarker` 四条 +4） |
+| **回归验证** | 修复前跑完 `--phase all` → `shadow` 目录数 **0**；修复后 → **1120 个数字目录 + index.json** 原样还在（2026-12-12 19:03 复跑确认）。归属标记 `.wallpaperguard-shadow` 目前仍缺——安装位跑的 1.2.0.0 没有 `RestoreMarker`，要等 1.2.2 部署后的第一轮对账才会补写 |
+| 安装包 | `WallpaperGuard-Setup-1.2.2.exe` 4,313,600 B / sha16 `ECD2456CE7AFCA6D`；`…-selfcontained.exe` 70,953,984 B / sha16 `49343F1C86F1E923`；FileVersion 1.2.2.0 |
+| 安装包验收（`.test-temp/gate122c`） | 两包 `ExtractAssociatedIcon` 均 32x32；框架依赖装 8 文件、自包含装 4 文件，FileVersion 1.2.2.0；包内说明书第 3 行 `v1.2.2`；两包 `--uninstall-cleanup` 退出码 0，报告均写明「不动真实影子与配置」；真实影子根前后都是 1120 张 |
+
 ## [1.2.1] — 2026-12-12（日志降噪：刷新失败改指数退避 + 同一组提示去重）
 
 **用户原文「E:\SteamLibrary这个文件没用了，第 2、3 条修掉」**（第 2 条 = 库里那条失效的库登记；第 3 条 = 日志被同一条 WARN 刷屏）。

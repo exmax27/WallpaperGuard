@@ -455,7 +455,24 @@ public sealed class GuardEngine
             // 于是卷一时不可用之后红色错误态会一直挂着，用户以为还在坏。
             ClearAutoReconcileError();
 
-            var missing = AutoReconcilePolicy.MissingShadows(contentIds, _shadows.ShadowIds(), _config.IgnoreItemIds);
+            var shadowIds = _shadows.ShadowIds();
+
+            // v1.2.2：影子根被外部整根清空时，ShadowIds() 静默返回空列表，于是这一轮把全部壁纸
+            // 判成「还没建影子」重建一遍。2026-12-12 就是这么丢了 1120 张（每跑一次自检丢一次），
+            // 日志里只有一条普通的「发现 1120 张」，看不出是根被删了。这里显式点出来，并把归属
+            // 标记补回去（标记只在构造时写，根被删掉后不会自己回来）。
+            if (shadowIds.Count == 0 && _shadows.IndexedCount > 0)
+            {
+                _log.Error($"影子目录像是被外部清空了：索引里有 {_shadows.IndexedCount} 张，磁盘上一张都没有" +
+                           $"（{_shadows.ShadowRoot}）。这一轮会把它们全部重建，请确认不是误删。");
+                _shadows.RestoreMarker();
+            }
+            else if (shadowIds.Count > 0)
+            {
+                _shadows.RestoreMarker();
+            }
+
+            var missing = AutoReconcilePolicy.MissingShadows(contentIds, shadowIds, _config.IgnoreItemIds);
             if (missing.Count == 0)
                 return;
 

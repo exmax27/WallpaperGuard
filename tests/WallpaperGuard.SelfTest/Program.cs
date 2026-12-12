@@ -1847,15 +1847,36 @@ private static void RunP9()
             Check(!report3.ShadowRemoved, "没有配置时不删任何影子目录");
             Check(report3.Lines.Any(l => l.Contains("没有找到配置文件")), "报告里说明缺配置");
 
-            // ---- --keep-data：配置日志留着 ----
+            // ---- --keep-data：配置日志留着（影子照删）----
+            // 注意：配置里必须显式写影子根。写 "{}" 会让 ShadowRoot 退回 AppConfig 的生产默认值
+            // D:\WallpaperGuard\shadow，于是这条用例会把本机真实的影子根整根删掉（2026-12-12 实测：
+            // 每跑一次 --phase all 就丢一次 1120 张影子，运行中的实例再花 15 秒重建）。
             var case4 = Path.Combine(root, "case4");
             var data4 = Path.Combine(case4, "data");
+            var shadow4 = Path.Combine(case4, "shadow");
             Directory.CreateDirectory(data4);
+            Directory.CreateDirectory(Path.Combine(shadow4, "246810"));
+            ShadowStore.WriteMarkerFile(ShadowStore.ShadowMarkerPath(shadow4), "test");
+            File.WriteAllText(Path.Combine(shadow4, "index.json"), "{}");
             var config4 = Path.Combine(data4, "config.json");
-            File.WriteAllText(config4, "{}");
+            File.WriteAllText(config4, "{\"ShadowRoot\":\"" + shadow4.Replace("\\", "\\\\") + "\"}");
             var report4 = UninstallCleanup.Run(data4, config4, true);
             Check(Directory.Exists(data4) && !report4.DataRemoved, "--keep-data 保留配置与日志");
             Check(report4.Lines.Any(l => l.Contains("--keep-data")), "报告里点名按 --keep-data 保留");
+            Check(report4.ShadowRemoved && !Directory.Exists(shadow4), "--keep-data 不保护影子：沙箱里的影子照删");
+
+            // ---- 配置里没有影子目录字段：绝不按出厂默认路径去删 ----
+            // 2026-12-12 的事故就是这样：某条用例写了 "{}"，反序列化后 ShadowRoot 是
+            // D:\WallpaperGuard\shadow（AppConfig 的生产默认值），卸载清理照着它把本机 1120 张
+            // 真实影子整根删了。删除只认配置里显式写下的路径。
+            var case4b = Path.Combine(root, "case4b");
+            var data4b = Path.Combine(case4b, "data");
+            Directory.CreateDirectory(data4b);
+            var config4b = Path.Combine(data4b, "config.json");
+            File.WriteAllText(config4b, "{}");
+            var report4b = UninstallCleanup.Run(data4b, config4b, true);
+            Check(!report4b.ShadowRemoved, "配置里没写影子目录：不按默认路径删");
+            Check(report4b.Lines.Any(l => l.Contains("没有影子目录字段")), "报告里说明为什么不删影子");
 
             // ---- 坏配置：不崩，且不按默认路径去删 ----
             var case5 = Path.Combine(root, "case5");
@@ -2538,6 +2559,24 @@ private static void RunP9()
             Check(legacyStore.RootOwned, "老版本影子根（有数字子目录、无标记）自动认领");
             Check(File.Exists(ShadowStore.ShadowMarkerPath(legacyConfig.ShadowRoot)), "认领老影子根后补写标记");
             Equal(1, legacyStore.ShadowIds().Count, "老影子根里的影子仍然可见");
+
+            // ---- 运行期标记丢失要能补回来（v1.2.2）----
+            // 2026-12-12：影子根被外部整根删掉后重建，标记只在构造时写过，于是永久缺失，
+            // 卸载清理会以「没有归属标记」为由跳过删除。RestoreMarker 负责把它补回去。
+            var restoreConfig = new AppConfig
+            {
+                SteamPath = Path.Combine(root, "steam"),
+                ShadowRoot = Path.Combine(root, "shadow-restore"),
+                BackupRoot = Path.Combine(root, "backup")
+            };
+            Directory.CreateDirectory(Path.Combine(restoreConfig.ShadowRoot, "4321"));
+            var restoreStore = new ShadowStore(restoreConfig, log);
+            var restoreMarker = ShadowStore.ShadowMarkerPath(restoreConfig.ShadowRoot);
+            Check(File.Exists(restoreMarker), "新影子根建好后有标记");
+            Check(!restoreStore.RestoreMarker(), "标记还在时不重复写");
+            File.Delete(restoreMarker);
+            Check(restoreStore.RestoreMarker(), "标记丢了能补写");
+            Check(File.Exists(restoreMarker), "补写后标记确实在盘上");
 
             // ---- 崩溃残留的临时目录要在启动对账时清掉 ----
             var staleBuilding = Path.Combine(freshConfig.ShadowRoot, ".999.building-0123456789abcdef");

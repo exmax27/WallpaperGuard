@@ -196,6 +196,34 @@ public sealed class ShadowStore
         }
     }
 
+    /// <summary>
+    /// 运行期补写归属标记（v1.2.2）。<see cref="EnsureOwnership"/> 只在构造时跑一次，
+    /// 影子根要是在运行期被外部删掉重建（2026-12-12 事故：根被整根删掉 → 全量重建 1120 张），
+    /// 标记就永久缺失了，卸载清理会以「没有归属标记」为由跳过删除，用户以为没卸干净。
+    /// 返回 true 表示这次真的补写了。
+    /// </summary>
+    public bool RestoreMarker()
+    {
+        try
+        {
+            if (!Directory.Exists(PathUtil.Long(_config.ShadowRoot)))
+                return false;
+
+            var marker = ShadowMarkerPath(_config.ShadowRoot);
+            if (File.Exists(marker))
+                return false;
+
+            WriteMarkerFile(marker, "WallpaperGuard 影子目录。此文件用于确认目录归属，删除后本程序会视情况重新认领。");
+            _log.Info($"影子目录归属标记已补写：{_config.ShadowRoot}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"影子目录标记补写失败：{_config.ShadowRoot}：{ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>写归属标记；已存在则不动（绝不覆盖用户/其他实例已写的内容）。</summary>
     public static void WriteMarkerFile(string markerPath, string content)
     {

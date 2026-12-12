@@ -2,7 +2,7 @@
 
 WallpaperGuard 是一个 Windows 托盘小工具：在后台盯着 Steam 创意工坊日志，为 Wallpaper Engine 已订阅壁纸建立**硬链接影子副本**；当壁纸被下架、Steam 未知删除或更新时，尽量保住原始文件，避免“订阅还在、文件没了”的不可恢复情况。
 
-当前版本：**v1.2.1**（2026-12-12）
+当前版本：**v1.2.2**（2026-12-12）
 
 > 只想尽快上手？在程序里点主界面右上角的 **「使用说明」**（或右键托盘图标 →「使用说明…」）就能看，不用去安装目录翻文件。也可以直接打开 **[`使用说明.md`](使用说明.md)** —— 三步上手 / 日常操作 / 常见问题，一份读完。
 >
@@ -71,8 +71,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 | 安装包 | 大小 | 适用 |
 |---|---|---|
-| `installer\WallpaperGuard-Setup-1.2.1-selfcontained.exe` | **约 68 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
-| `installer\WallpaperGuard-Setup-1.2.1.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
+| `installer\WallpaperGuard-Setup-1.2.2-selfcontained.exe` | **约 68 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
+| `installer\WallpaperGuard-Setup-1.2.2.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
 
 两者都是单文件，已内嵌主程序与《使用说明.md》（说明同时也是程序内的**使用说明**窗口的数据源，装完不需要再找文件）。
 
@@ -90,8 +90,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 静默安装 / 卸载（给脚本用）：
 
 ```bat
-WallpaperGuard-Setup-1.2.1-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
-WallpaperGuard-Setup-1.2.1.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.2.2-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.2.2.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
 WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 ```
 

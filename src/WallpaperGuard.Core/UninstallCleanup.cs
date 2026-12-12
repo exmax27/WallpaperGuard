@@ -56,7 +56,7 @@ public static class UninstallCleanup
         // %APPDATA% 的共享配置，照着真实影子根 D:\WallpaperGuard\shadow 把 1090 张整根删了。
         var ownsData = OwnsDataDir(dataRoot, installDirOrNull, lines);
 
-        var config = ReadConfig(configToRead, lines);
+        var config = ReadConfig(configToRead, lines, out var shadowDeclared);
 
         if (config != null)
         {
@@ -65,7 +65,15 @@ public static class UninstallCleanup
                 lines.Add("备份目录保留未动：" + backupRoot);
 
             var shadow = SafeFullPath(config.ShadowRoot);
-            if (shadow == null)
+            if (!shadowDeclared)
+            {
+                // 配置里没写影子目录时，反序列化出来的 ShadowRoot 是 AppConfig 的**生产默认值**
+                // （D:\WallpaperGuard\shadow），拿它去删等于「按出厂设置删用户真实数据」。
+                // 2026-12-12 就是这么丢掉 1120 张影子的：自检里一条 "--keep-data" 用例写了 "{}"，
+                // 每跑一次 --phase all 就把本机真实影子根整根删一次。删除路径一律要求配置显式声明。
+                lines.Add("跳过影子目录清理：配置文件里没有影子目录字段（" + configToRead + "），不按默认路径删");
+            }
+            else if (shadow == null)
             {
                 lines.Add("跳过影子目录清理：配置里的影子目录无效（" + config.ShadowRoot + "）");
             }
@@ -306,8 +314,9 @@ public static class UninstallCleanup
     /// 只读地读出配置里的影子根与备份根。读不到（文件不存在 / 解析失败）返回 null——
     /// 卸载流程绝不能因为「配置坏了」就中断，也不能在这里顺手写回一份默认配置。
     /// </summary>
-    private static AppConfig? ReadConfig(string configPath, List<string> lines)
+    private static AppConfig? ReadConfig(string configPath, List<string> lines, out bool shadowDeclared)
     {
+        shadowDeclared = false;
         try
         {
             if (!File.Exists(configPath))
@@ -317,15 +326,43 @@ public static class UninstallCleanup
             }
 
             var json = File.ReadAllText(configPath);
-            return JsonSerializer.Deserialize<AppConfig>(json, new JsonSerializerOptions
+            var config = JsonSerializer.Deserialize<AppConfig>(json, new JsonSerializerOptions
             {
                 PropertyNameCaseInsensitive = true
             });
+
+            // 「配置里写了影子目录」和「反序列化出来的值」是两件事：缺字段时那个值是出厂默认值，
+            // 不是用户的选择。删除只认用户显式写下的路径（见 Run 里的说明）。
+            shadowDeclared = DeclaresProperty(json, nameof(AppConfig.ShadowRoot));
+            return config;
         }
         catch (Exception ex)
         {
             lines.Add("配置文件无法解析，跳过影子目录清理：" + configPath + "（" + ex.Message + "）");
             return null;
+        }
+    }
+
+    /// <summary>JSON 顶层有没有这个字段（不区分大小写）。坏 JSON 返回 false——删除路径宁可跳过。</summary>
+    private static bool DeclaresProperty(string json, string name)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+
+            foreach (var property in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
         }
     }
 
