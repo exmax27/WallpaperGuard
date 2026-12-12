@@ -1496,6 +1496,8 @@ public sealed class GuardEngine
     /// <summary>
     /// 后台跑一次影子体检（逐目录实测文件数，影子多时要秒级）。同一时间只跑一次；
     /// 结果写进状态后 UI 下次刷新就能看到，不阻塞对账与轮询循环。
+    /// v1.2.0 起体检兼做自愈：索引与磁盘不符、且内容目录还在时，按当前内容重建这张影子
+    /// （只重建、不删任何东西）；内容读不到就原样保留，继续走下面的告警。
     /// </summary>
     private void ScheduleHealthScan()
     {
@@ -1503,11 +1505,47 @@ public sealed class GuardEngine
             return;
 
         var token = _stop.Token;
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
             try
             {
-                var health = _shadows.InspectHealth(token);
+                var mismatchedIds = new List<uint>();
+                var health = _shadows.InspectHealth(token, mismatchedIds);
+
+                if (mismatchedIds.Count > 0)
+                {
+                    if (_config.DryRun)
+                    {
+                        _log.Info($"演练：影子与索引不符 {mismatchedIds.Count} 张，将按当前内容重建（本次不改索引）。");
+                    }
+                    else
+                    {
+                        // 重建会动影子目录，必须和对账/备份串行：同一把 _reconcileGate。
+                        await _reconcileGate.WaitAsync(token).ConfigureAwait(false);
+                        ShadowRepairResult repair;
+                        try
+                        {
+                            repair = _shadows.RepairMismatchedShadows(mismatchedIds, FindContentPath, GetAcfTime, token);
+                        }
+                        finally
+                        {
+                            _reconcileGate.Release();
+                        }
+
+                        if (repair.Repaired > 0)
+                        {
+                            // 重建成功的这几张刚刚按内容写进索引，体检数字随之更新，不必再全量扫一遍。
+                            health = health with
+                            {
+                                Healthy = health.Healthy + repair.Repaired,
+                                Mismatched = health.Mismatched - repair.Repaired
+                            };
+                            _log.Info(
+                                $"影子体检自愈：按当前内容重建 {repair.Repaired} 张（内容读不到跳过 {repair.SkippedNoContent}，重建失败 {repair.Failed}）。");
+                        }
+                    }
+                }
+
                 _shadowHealth = health;
                 if (!health.Clean)
                 {

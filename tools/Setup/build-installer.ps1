@@ -4,7 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
 # -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
 param(
-  [string]$Version = '1.1.29',
+  [string]$Version = '1.2.0',
   [switch]$SelfContained,
   [string]$RuntimeVersion = '8.0.23'
 )
@@ -17,6 +17,15 @@ if (-not (Test-Path (Join-Path $root 'src\WallpaperGuard.App'))) {
 }
 $dist = Join-Path $root 'dist'
 $out  = Join-Path $root 'installer'
+
+# 版本号单一来源（v1.2.0）：主程序 csproj 的 <Version> 与这里的 -Version 必须一致，
+# 否则会出现「exe 是 1.2.0、安装包文件名是 1.1.31」这种对不上的组合。
+$csprojPath = Join-Path $root 'src\WallpaperGuard.App\WallpaperGuard.App.csproj'
+$declaredVersion = ([xml](Get-Content $csprojPath -Raw)).Project.PropertyGroup.Version |
+                   Where-Object { $_ } | Select-Object -First 1
+if ($declaredVersion -ne $Version) {
+  throw ('安装包版本 ' + $Version + ' 与主程序 csproj 的 <Version>' + $declaredVersion + '</Version> 不一致；先把两处统一再打包。')
+}
 
 # 1) 找 Roslyn 编译器
 $csc = Join-Path $env:ProgramFiles 'dotnet\sdk\8.0.417\Roslyn\bincore\csc.dll'

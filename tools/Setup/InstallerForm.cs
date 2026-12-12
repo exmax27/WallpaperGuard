@@ -135,12 +135,13 @@ namespace WallpaperGuard.Setup
             _status.ForeColor = Color.FromArgb(110, 118, 130);
             // v1.1.26：默认目录改成「先找已安装的那份」之后，这里要说清楚找没找到、找到的是哪一版，
             // 否则用户只会看到路径凭空变成另一个目录。
+            // v1.2.0：方向由 Installer.VersionAction 判定（升级 / 降级 / 同版本重装），
+            // 不再把“升级”写死——否则拿旧包盖回去时窗口会骗人。
             var existingVersion = Installer.ReadInstallVersion(opts.TargetDir);
-            _status.Text = existingVersion == null
-                ? "准备就绪。"
-                : "检测到已安装版本 " + existingVersion + "，本次将原地升级为 " + Installer.AppVersion + "。";
+            _status.Text = Installer.UpgradeStatusText(existingVersion, Installer.AppVersion);
             if (existingVersion != null)
-                Text = "WallpaperGuard 安装程序 " + Installer.AppVersion + "（升级 " + existingVersion + "）";
+                Text = "WallpaperGuard 安装程序 " + Installer.AppVersion + "（" +
+                       Installer.VersionAction(existingVersion, Installer.AppVersion) + " " + existingVersion + "）";
             Controls.Add(_status);
 
             _install.Text = "开始安装";

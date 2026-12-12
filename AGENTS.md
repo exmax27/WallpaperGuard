@@ -24,7 +24,7 @@
 ```bash
 cd "D:\Work place\DSH\wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release   # 期望 0 警告 0 错误
-dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 725 项 / 0 失败 / 退出码 0
+dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all  # 期望 746 项 / 0 失败 / 退出码 0
 ```
 
 ## 1. 项目是什么
@@ -46,7 +46,7 @@ WallpaperGuard.SelfTest (控制台自检)   ──> WallpaperGuard.Core      ←
 |---|---|
 | `src/WallpaperGuard.Core/` | 19 个文件（18 个 .cs + csproj）：GuardEngine / ShadowStore / BackupInventory / BackupCleaner / DiskSpace / WorkshopLog / SteamWorkshop / KeyValues / AppConfig / PathUtil / Logger / Notifier / DashboardText / NativeMethods / DpiLayout / SetupProbe / **AutoReconcilePolicy**（v1.1.22 自动对账判定，纯函数）/ **ManualText**（v1.1.22 说明书解析，纯函数） |
 | `src/WallpaperGuard.App/` | 16 个文件（14 个 .cs + app.manifest + csproj）：Program / TrayContext / DashboardForm / CleanupForm / **HelpForm**（v1.1.22 说明窗口）/ SetupWizardForm / UiControls / AppIcon / ShellLauncher / StartupManager / CommandLineOptions / ShowDashboardSignal / SingleInstanceGuard / WinNotifier |
-| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，725 项断言（v1.1.27 + ⑨ 事故防护）（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs` 与 `SingleInstanceGuard.cs`，因为 App 是 WinExe 不能被引用；这两个文件都不含 WinForms 类型） |
+| `tests/WallpaperGuard.SelfTest/` | `Program.cs` 单文件，746 项断言（v1.2.0 影子体检自愈 +13）（另以 `<Compile Include>` 链入 App 的 `CommandLineOptions.cs` 与 `SingleInstanceGuard.cs`，因为 App 是 WinExe 不能被引用；这两个文件都不含 WinForms 类型） |
 | `tools/IconPack/` | 控制台工具：用户原图 → 多尺寸 ICO（不重绘） |
 | `tools/Setup/` | **安装包**（net48 WinForms，7 个 .cs + app.manifest + build-installer.ps1）：Program / Installer / InstallerForm / **UninstallResultForm**（v1.1.28 卸载结果窗口）/ AssemblyInfo / app.manifest / build-installer.ps1。产物在 `installer/`（已 gitignore，可由脚本重建）。**v1.1.29 起安装时写 `install-manifest.txt`（登记本程序装了哪些文件），卸载只删清单里登记的文件**；`Installer.cs` 里清单三件套 `ManifestFileName` / `WriteInstallManifest` / `ReadInstallManifest` / `IsInstalledFile` / `LooksLikeProgramFile` / `CleanupPreviousVersionFiles` |
 | `tools/Bundler/` | **离线单文件打包器**（net8 控制台，v1.1.28）：用 SDK 自带 `singlefilehost.exe` + `Microsoft.NET.HostModel.dll` 把扁平负载打成一个 exe（`dotnet publish -p:PublishSingleFile` 需要 NuGet，本机离线不可用）。`build-installer.ps1 -SelfContained` 会自动构建并调用它 |
@@ -73,6 +73,7 @@ dotnet run --project tools/IconPack/IconPack.csproj -c Release -- "D:\Work place
 dotnet publish src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release -r win-x64 --self-contained false -o dist
 
 # 安装包（两种；脚本自己 publish，产物落 installer/，单一版本号参数）
+# 版本号 1.2.0 起是「主.次.修订」三段语义化编号；-Version 必须等于 csproj <Version>，脚本会校验
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1                    # 框架依赖，约 4 MB
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1 -SelfContained    # 自带 .NET 8 运行时、单文件 exe，约 68 MB
 ```
@@ -171,16 +172,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.
 - **git 已启用**（2026-12-02 起；git 2.56.1，`C:/Program Files/Git/cmd/git.exe`）：仓库根就是项目根，默认分支 `master`，提交身份是**仓库级**占位 `WallpaperGuard Dev <dev@localhost>`（未改全局）。忽略清单见 `.gitignore`（`bin/` `obj/` `dist/` `.test-temp/` `.dsh-super-code/` `.vs/` 等）；`.gitattributes` 固定 `* text=auto eol=lf`、`*.png`/`*.ico` 为 binary。改完按第 9 节过门禁、同步 `PROGRESS.md` + `CHANGELOG.md` 后一起提交（`CHANGELOG.md` 仍负责解释“为什么这么改”，`git log` 只记改了什么）。跑 git 与跑 dotnet 一样需要 `sandbox_permissions:"danger-full-access"`。
 - **暂停期间「立即对账」必须传 `ignorePause: true`**（v1.1.25）：`GuardEngine.ReconcileAsync` 在暂停时直接返回空 summary，主界面与托盘的入口都显式传了这个参数；漏传会表现为「点了立即对账什么都没发生」（自检 `RunP17` 有两条断言盯这个）。
 - **停自己启动的测试实例要用路径过滤**：`.test-temp/stop-test-instance.ps1` 只停 `Path` 以仓库根开头的 `WallpaperGuard.exe`（否则会误杀 `D:\WallpaperGuard\app` 的真实实例）；bin 里的 exe 被占用会导致 App 构建报 `MSB3027/MSB3021`（不是代码错）。
-- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**安装位当前 1.1.29.0**（2026-12-07 22:22 部署，用户 m01306「部署 v1.1.29 到 D:\WallpaperGuard\app」，脚本 `.test-temp/deploy-v1129.ps1`；部署后 PID 35392（重启后会变）；旧版 1.1.28.0 整份备份为 `app.bak-v1128`（7 文件），再前的 1.1.27.0 为 `app.bak-v1127`（7 文件），再前的 1.1.25.0 为 `app.bak-v1125`（7 文件），再前的 1.1.24.0 为 `app.bak-v1124`（7 文件），再前的 1.1.23.0 为 `app.bak-v1123`（7 文件）、1.1.22.0 为 `app.bak-v1122`（7 文件）；PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；1.1.21.0 为 `app.bak-v1121`（7 文件），再前的 1.1.19.0 为 `app.bak-v1119`（7 文件），再前的 1.1.18.0 为 `app.bak-v1118`、1.1.17.0 为 `app.bak-v1117`），旧版备份在 `D:\WallpaperGuard\app.bak-v1115`（1.1.15）、`D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，部署/回滚流程见 `HANDOFF.md` 第 2、3 节）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
+- **真实安装位**：`D:\WallpaperGuard\app`（用户双击这里的 exe；**安装位当前 1.1.30.0**（2026-12-10 23:02 部署，用户 m00449「部署」，脚本 `.test-temp/deploy-v1130.ps1`；部署后 PID 17040（重启后会变）；旧版 1.1.29.0 整份备份为 `app.bak-v1129`（7 文件），再前的 1.1.28.0 为 `app.bak-v1128`（7 文件），再前的 1.1.27.0 为 `app.bak-v1127`（7 文件），再前的 1.1.24.0 为 `app.bak-v1124`（7 文件），再前的 1.1.23.0 为 `app.bak-v1123`（7 文件）、1.1.22.0 为 `app.bak-v1122`（7 文件）；PID 每次重启都变，以 `Get-Process WallpaperGuard | % Path` 是否为 `D:\WallpaperGuard\app\*` 为准；1.1.21.0 为 `app.bak-v1121`（7 文件），再前的 1.1.19.0 为 `app.bak-v1119`（7 文件），再前的 1.1.18.0 为 `app.bak-v1118`、1.1.17.0 为 `app.bak-v1117`），旧版备份在 `D:\WallpaperGuard\app.bak-v1115`（1.1.15）、`D:\WallpaperGuard\app.bak-v114`（1.1.4）、`app.bak-v117`（1.1.7）、`app.bak-v118`（1.1.8）、`app.bak-v119`（1.1.9）、`app.bak-v1110`（1.1.10）、`app.bak-v1111`（1.1.11）、`app.bak-v1112`（1.1.12）、`app.bak-v1113`（1.1.13）、`app.bak-v1114`（1.1.14）；覆盖安装位必须先在聊天里拿到「部署」授权，部署/回滚流程见 `HANDOFF.md` 第 2、3 节）；真实配置在 `%APPDATA%\WallpaperGuard\config.json`，**不是** `D:\WallpaperGuard\config.json`。
 
 ## 9. 改完必须过的门禁
 
 1. 构建 0 警告 0 错误；
-2. `SelfTest --phase all` → 725 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(167，含 `Clone` 深拷贝 4 项 + 数据目录切换/复位 5 项) / `RunP1`(273) / `RunP2`(328) / `RunP3`(517) / `RunP4`(606，含备份容量 7 项 + `BackupInventory.AddItem` 纯函数 10 项 + v1.1.16 的「影子缺失」子场景 6 项 + 第三轮 `.bak` 回退 4 项) / `RunP4IndexBatch`(467，索引批量落盘 11 项) / `RunP4Events`(779) / `RunP5`(868) / `RunP10`(915，暂停监控) / `RunP8`(1006，含容量与清理文案) / `RunP9`(1085) / `RunP11`(1152，首次运行引导探测 + 路径设置文案 + 自愈判定与多库摘要) / `RunP12`(1341，磁盘余量 + 影子体检) / `RunP13`(1457，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1605)) / `RunP14`(1700，命令行解析：归一化 / 缺值 / 空串 / 非整数 / 值本身是参数 / 未知参数只警告 / `QuotedArgument` 剥引号与**盘符根保尾** / `RunP15`(v1.1.21 单实例作用域：`MutexName`/`EventName` 按 scope 拼装、两 scope 互不相同、`Acquire` 正常与回退两条分支（注入 `MutexFactory` 假工厂，不动系统全局对象）、命名互斥量语义，18 项) / `RunP16`(v1.1.22 自动对账：`Clamp` 7 + `IsDue` 6 + `MissingShadows` 6 + 配置默认值与旧配置兼容 3 + 说明解析 20（切节/圆点/去粗体/SubHeading/Numbered/表格/代码块/`Matches`/`Flatten`/`Inline`）+ 文案 6 + 内嵌资源 4 + 端到端自动接管 7，共 58 项；**v1.1.23 追加 10 项**：向导说明指向「使用说明」1 + 向导底部提示不重复 1 + 多库误备份回归 8（两库接管 333/444 → 挪走一个库的 `content` 目录复刻「静默跳过整库」→ 断言新内容 555 照样补建、444/333 影子原地不动、备份目录里没有它们、库恢复后 `ReconcileAsync().Backups == 0`）——**v1.1.22 的实现在这条用例下会失败**，当时自动对账调的是含孤儿回收的 `ReconcileAsync`，现在只走 `BuildMissingShadowsAsync`（只补建、不回收）；共 68 项) / `RunP17`(v1.1.24 审计修复 49 项：归属标记四种认领情形、`CleanupStaleTemporaries`、`IsDestinationComplete` 严格相等、`Logger` 只清自己命名域、`ApplyRuntimeLimits` 钳位、向导 `DriveRoot`/`ForeignDirectory` 与两条文案、`SteamWorkshop.Scan` 完整性四种成因、**扫描不完整时不回收孤儿影子 / 恢复后照旧回收**的整轮门控) / `RunP18`(v1.1.27 卸载收尾清理：影子根归属判据 4 + 正常清理与备份零改动 4 + 陌生目录不删 3 + 缺配置 2 + `--keep-data` 2 + 坏配置 2 + 报告文案 3 + **⑨ 事故防护 19**（外来安装不删 / 事故复刻「登记项被覆盖但自启动指向别处」/ 便携照删 / 无线索照删）)）；
+2. `SelfTest --phase all` → 746 项、0 失败、退出码 0（改逻辑要同步补断言：`tests/WallpaperGuard.SelfTest/Program.cs` 的 `RunP0`(167，含 `Clone` 深拷贝 4 项 + 数据目录切换/复位 5 项) / `RunP1`(273) / `RunP2`(328) / `RunP3`(517) / `RunP4`(606，含备份容量 7 项 + `BackupInventory.AddItem` 纯函数 10 项 + v1.1.16 的「影子缺失」子场景 6 项 + 第三轮 `.bak` 回退 4 项) / `RunP4IndexBatch`(467，索引批量落盘 11 项) / `RunP4Events`(779) / `RunP5`(868) / `RunP10`(915，暂停监控) / `RunP8`(1006，含容量与清理文案) / `RunP9`(1085) / `RunP11`(1152，首次运行引导探测 + 路径设置文案 + 自愈判定与多库摘要) / `RunP12`(1341，磁盘余量 + 影子体检) / `RunP13`(1457，清理旧备份：文案 + `CleanupResultText` 四结局 + List 过滤倒序 + dryRun/Skipped/回收站失败保留 + 引擎端到端 + **回收站读不到时一张不删** + `VolumesWithoutGrowth` 四条纯函数断言，夹具 `FakeRecycler`(1605)) / `RunP14`(1700，命令行解析：归一化 / 缺值 / 空串 / 非整数 / 值本身是参数 / 未知参数只警告 / `QuotedArgument` 剥引号与**盘符根保尾** / `RunP15`(v1.1.21 单实例作用域：`MutexName`/`EventName` 按 scope 拼装、两 scope 互不相同、`Acquire` 正常与回退两条分支（注入 `MutexFactory` 假工厂，不动系统全局对象）、命名互斥量语义，18 项) / `RunP16`(v1.1.22 自动对账：`Clamp` 7 + `IsDue` 6 + `MissingShadows` 6 + 配置默认值与旧配置兼容 3 + 说明解析 20（切节/圆点/去粗体/SubHeading/Numbered/表格/代码块/`Matches`/`Flatten`/`Inline`）+ 文案 6 + 内嵌资源 4 + 端到端自动接管 7，共 58 项；**v1.1.23 追加 10 项**：向导说明指向「使用说明」1 + 向导底部提示不重复 1 + 多库误备份回归 8（两库接管 333/444 → 挪走一个库的 `content` 目录复刻「静默跳过整库」→ 断言新内容 555 照样补建、444/333 影子原地不动、备份目录里没有它们、库恢复后 `ReconcileAsync().Backups == 0`）——**v1.1.22 的实现在这条用例下会失败**，当时自动对账调的是含孤儿回收的 `ReconcileAsync`，现在只走 `BuildMissingShadowsAsync`（只补建、不回收）；共 68 项) / `RunP17`(v1.1.24 审计修复 49 项：归属标记四种认领情形、`CleanupStaleTemporaries`、`IsDestinationComplete` 严格相等、`Logger` 只清自己命名域、`ApplyRuntimeLimits` 钳位、向导 `DriveRoot`/`ForeignDirectory` 与两条文案、`SteamWorkshop.Scan` 完整性四种成因、**扫描不完整时不回收孤儿影子 / 恢复后照旧回收**的整轮门控) / `RunP18`(v1.1.27 卸载收尾清理：影子根归属判据 4 + 正常清理与备份零改动 4 + 陌生目录不删 3 + 缺配置 2 + `--keep-data` 2 + 坏配置 2 + 报告文案 3 + **⑨ 事故防护 19**（外来安装不删 / 事故复刻「登记项被覆盖但自启动指向别处」/ 便携照删 / 无线索照删）)）；
 3. publish 后 `ExtractAssociatedIcon` 能读到图标；
 4. UI 改动：至少跑 96 与 144 两档截图复核（`--dpi-override 96|144`，无裁剪、页脚对齐），改缩放逻辑还要同步 `RunP9` 断言；真实实例占着 `Global\WallpaperGuard.SingleInstance` 时脚本截图跑不了（会只唤醒旧窗口后退出，停实例又需用户授权），此时可改用用户在已部署实例上的真实截图做像素级复核——v1.1.22 即如此（125%，证据在 `VERIFICATION.md` 第 26.6 节）。**v1.1.23（用户 m01748 授权，脚本 `.test-temp/v1123-run-shots.ps1`，证据 `VERIFICATION.md` 第 27.7 节）与 v1.1.24（用户 m00335「停实例截屏」授权，脚本 `.test-temp/v1124-run-shots.ps1`，证据第 28.7 节）都已跑过 96/144**：先停真实实例 → 截图 → 截完 `--minimized` 拉起；两版尺寸一致（主界面 918x727 / 1277x998、说明窗口 898x667 / 1249x914）。停实例的授权要单独在聊天里拿到；
 5. 同步 `PROGRESS.md`（版本与门禁数据）与 `CHANGELOG.md`（新条目），必要时补 `VERIFICATION.md` 一节。
 6. 动了 `src/` 就要重出安装包（两种都跑一遍）：脚本自己先 `dotnet publish`，产物落 `installer/`（已 gitignore）。**v1.1.28 起自包含包的主程序是 `singlefilehost` 打出来的单文件 exe**（运行时全在内嵌 bundle 里），验收口径相应变化：框架依赖包仍可看 `COREHOST_TRACE`；单文件包改为「装到隔离目录 → 目录里只有 **4** 个文件（`WallpaperGuard.exe` / `WallpaperGuard-Uninstall.exe` / `使用说明.md` / `install-manifest.txt`）→ 直接跑 `WallpaperGuard.exe --uninstall-cleanup --install-dir <隔离目录> --keep-data --cleanup-report <文件>` 退出码 0」来证明内嵌 deps/runtimeconfig 能解析（实测脚本见 `.test-temp` 里 v1.1.28 那轮）。
+
+
+### 版本号策略（v1.2.0 起，改版本号前必读）
+
+**格式：`主.次.修订` 三段语义化编号**（例：`1.2.0`）。不再“每次发版只动最后一位”。
+
+| 位 | 什么时候加 | 例子 |
+|---|---|---|
+| 主版本 | 不兼容改动：`index.json` / `config.json` / `state.json` 格式变了，旧版读不了新数据，或反向不兼容 | `2.0.0` |
+| 次版本 | 加功能或改行为，但旧配置、旧影子、旧备份目录照常可用（本版 `1.2.0` 就是这种） | `1.2.0` |
+| 修订位 | 只修 bug，行为不变，不需要用户做任何事 | `1.2.1` |
+
+- **三处单一来源必须同时改**：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`、`tools/Setup/build-installer.ps1` 的 `-Version` 默认值、`tools/Setup/Installer.cs` 的 `AppVersion` 兜底串。脚本会校验前两处一致，**不一致直接 throw**。
+- **安装包对版本方向只提示、不拦截**：`Installer.VersionAction(installed, current)` 返回 `升级` / `降级` / `重装`，`UpgradeStatusText` 拼状态行；安装行为永远是把 payload 原地覆盖过去——用户双击安装包就是要装这一版。**别加“禁止降级”之类的比较逻辑**，那会让回滚和重复安装都失效。
+- **老安装位升级不需要任何迁移代码**：`index.json` 目前没有 schema 版本字段，新增字段要能容忍缺失（读不到就当默认值）。真要改格式，才升主版本并在 `ShadowStore.LoadIndex` 里写迁移。
+- 安装位备份命名沿用 `app.bak-v<版本去掉点>`：`1.1.30` → `app.bak-v1130`，`1.2.0` → `app.bak-v120`。
 
 ## 10. 代码风格
 

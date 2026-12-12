@@ -269,10 +269,11 @@ namespace WallpaperGuard.Setup
             Directory.CreateDirectory(target);
             log.AppendLine("安装目录：" + target);
 
-            // v1.1.26：覆盖安装要先说清楚「盖掉的是哪一版」。
+            // v1.1.26：覆盖安装要先说清楚「盖掉的是哪一版」；v1.2.0 起再讲清方向（升级/降级/同版本重装）。
             var previousVersion = ReadInstallVersion(target);
             if (previousVersion != null)
-                log.AppendLine("检测到已安装版本 " + previousVersion + "，本次覆盖为 " + AppVersion + "。");
+                log.AppendLine("检测到已安装版本 " + previousVersion + "，本次" + VersionAction(previousVersion, AppVersion) +
+                               "到 " + AppVersion + "。");
 
             var stopped = StopRunning(target, log);
             if (stopped > 0)
@@ -1658,9 +1659,66 @@ namespace WallpaperGuard.Setup
             {
                 var version = Assembly.GetExecutingAssembly().GetName().Version;
                 return version == null
-                    ? "1.1.29"
+                    ? "1.2.0"
                     : version.Major + "." + version.Minor + "." + version.Build;
             }
+        }
+
+        /// <summary>
+        /// 版本方向（v1.2.0）：主程序与安装包统一改成「主.次.修订」三段语义化版本，
+        /// 次位留给功能、修订位留给修 bug；安装器不再笼统说“覆盖”，而是把这次是升级、降级
+        /// 还是同版本重装讲清楚。**只影响提示与日志，绝不拦安装**——用户双击安装包就是要这一版。
+        /// </summary>
+        internal static string VersionAction(string installed, string current)
+        {
+            var older = ParseVersion(installed);
+            var newer = ParseVersion(current);
+            if (older == null || newer == null)
+                return "安装";
+
+            var compare = older.CompareTo(newer);
+            return compare < 0 ? "升级" : compare > 0 ? "降级" : "重装";
+        }
+
+        /// <summary>安装窗口状态行：升级、降级、同版本重装各说一句，读不出旧版本号时按普通安装。</summary>
+        internal static string UpgradeStatusText(string installed, string current)
+        {
+            if (string.IsNullOrEmpty(installed))
+                return "准备就绪。";
+
+            var action = VersionAction(installed, current);
+            if (action == "升级")
+                return "检测到已安装版本 " + installed + "，本次将原地升级为 " + current + "。";
+            if (action == "降级")
+                return "检测到已安装版本 " + installed + "，本次会把程序降回 " + current + "（仍是覆盖安装）。";
+            if (action == "重装")
+                return "检测到已安装版本 " + installed + "，本次是同版本重装。";
+            return "检测到已安装版本 " + installed + "，本次将覆盖为 " + current + "。";
+        }
+
+        /// <summary>
+        /// 解析 "1.2.0" / "1.1.30.0" 这类版本串；缺的段补 0，段数超过 4 或含非数字返回 null。
+        /// 不用 Version.TryParse：它认 "1.2" 但会拒掉前导空格和缺段，这里宁可比它宽松。
+        /// </summary>
+        private static Version ParseVersion(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return null;
+
+            var parts = text.Trim().Split('.');
+            if (parts.Length == 0 || parts.Length > 4)
+                return null;
+
+            var numbers = new int[4];
+            for (var i = 0; i < parts.Length; i++)
+            {
+                int number;
+                if (!int.TryParse(parts[i], out number) || number < 0)
+                    return null;
+                numbers[i] = number;
+            }
+
+            return new Version(numbers[0], numbers[1], numbers[2], numbers[3]);
         }
     }
 

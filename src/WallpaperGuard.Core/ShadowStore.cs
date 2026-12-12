@@ -44,6 +44,12 @@ public sealed record ShadowHealth(
     public int Problems => Mismatched + Missing + Untracked;
 }
 
+/// <summary>
+/// 影子自愈的统计（v1.2.0）：按当前内容重建了几张、因内容读不到跳过几张、重建失败几张。
+/// 「跳过」不是失败——内容读不到时影子原样保留，交给体检继续告警。
+/// </summary>
+public sealed record ShadowRepairResult(int Repaired, int SkippedNoContent, int Failed);
+
 public sealed class ShadowStore
 {
     private readonly AppConfig _config;
@@ -621,9 +627,10 @@ public sealed class ShadowStore
 
     /// <summary>
     /// 影子体检：把 index.json 里记的文件数/字节数与目录实测值对一遍。
-    /// 只读，不修不删——真出问题由用户在备份目录里自行确认，避免误删唯一的副本。
+    /// 本身只读；把 <paramref name="mismatchedIds"/> 传进来时会收集"文件数/字节数不符"的 id，
+    /// 交给 <see cref="RepairMismatchedShadows"/> 自愈重建（v1.2.0）。缺失/无记录仍只报告、不修。
     /// </summary>
-    public ShadowHealth InspectHealth(CancellationToken ct = default)
+    public ShadowHealth InspectHealth(CancellationToken ct = default, ICollection<uint>? mismatchedIds = null)
     {
         var healthy = 0;
         var mismatched = 0;
@@ -652,9 +659,14 @@ public sealed class ShadowStore
 
             var (files, bytes) = MeasureTree(dir, ct);
             if (files == entry.FileCount && bytes == entry.TotalBytes)
+            {
                 healthy++;
+            }
             else
+            {
                 mismatched++;
+                mismatchedIds?.Add(entry.Id);
+            }
         }
 
         // 再按磁盘查：目录在、索引里没有，说明 index.json 被删过或上次写入中断。
@@ -666,6 +678,60 @@ public sealed class ShadowStore
         }
 
         return new ShadowHealth(indexed, healthy, mismatched, missing, untracked);
+    }
+
+    /// <summary>
+    /// 影子自愈：把"索引与磁盘不符"的影子按当前内容重建一遍（v1.2.0）。
+    /// 只处理"不符"——内容目录是唯一真相来源，按它重建不会丢任何数据；
+    /// 内容目录读不到（作品真没了、库暂时离线）时原样跳过，影子与索引都不动，留给体检继续告警。
+    /// 调用方负责串行（引擎在 _reconcileGate 内调用），本方法自身不加锁。
+    /// </summary>
+    public ShadowRepairResult RepairMismatchedShadows(
+        IReadOnlyCollection<uint> ids,
+        Func<uint, string?> findContent,
+        Func<uint, string?> getAcfTime,
+        CancellationToken ct = default)
+    {
+        var repaired = 0;
+        var skipped = 0;
+        var failed = 0;
+
+        using var batch = BeginIndexBatch();
+        foreach (var id in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            string? contentPath;
+            try
+            {
+                contentPath = findContent(id);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"影子自愈：查找 {id} 的内容目录失败：{ex.Message}");
+                failed++;
+                continue;
+            }
+
+            if (contentPath == null)
+            {
+                _log.Warn($"影子自愈跳过：{id} 的内容目录不存在，影子与索引原样保留。");
+                skipped++;
+                continue;
+            }
+
+            var build = Build(id, contentPath, getAcfTime(id), ct);
+            if (!build.Success)
+            {
+                _log.Warn($"影子自愈失败：{id}：{build.Error}；原影子与索引保留。");
+                failed++;
+                continue;
+            }
+
+            repaired++;
+        }
+
+        return new ShadowRepairResult(repaired, skipped, failed);
     }
 
     public (int Files, long Bytes) MeasureDirectory(string path) => MeasureTree(path);

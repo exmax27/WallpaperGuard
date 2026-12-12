@@ -541,10 +541,10 @@ internal static class Program
             var first = reader.ReadFrom(logPath, 0);
             Equal(5, first.Events.Count, "日志事件数（过滤其他 AppID）");
             Check(first.Events.Any(x => x.Kind == LogEventKind.Unsubscribed && x.ItemId == 111), "识别主动取消订阅");
-            Check(first.Events.Any(x => x.Kind == LogEventKind.RemovalUnsubscribed && x.ItemId == 111), "识别取消订阅移除");
+            Check(first.Events.Any(x => x.Kind == LogEventKind.RemovalUnknown && x.ItemId == 111 && x.Detail?.Contains("用户取消订阅") == true), "主动取消也归安全分支统一备份");
             Check(first.Events.Any(x => x.Kind == LogEventKind.RemovalUnknown && x.ItemId == 222), "识别下架移除");
             Check(first.Events.Any(x => x.Kind == LogEventKind.ChangedCached && x.ItemId == 333 && x.Detail == "abc"), "识别工坊更新");
-            Equal("Access Denied", first.Events.First(x => x.Kind == LogEventKind.RemovalUnknown).Detail, "下架原因来自失败详情");
+            Equal("Access Denied", first.Events.First(x => x.Kind == LogEventKind.RemovalUnknown && x.ItemId == 222).Detail, "下架原因来自失败详情");
             // v1.1.25 审计 P2 #4：每个事件都带「本行结束偏移」，取消时才能只推进已处理的那部分。
             Check(first.Events.All(x => x.LineEnd > 0), "每个事件都带行结束偏移");
             Check(first.Events.Zip(first.Events.Skip(1)).All(p => p.First.LineEnd < p.Second.LineEnd), "行结束偏移严格递增");
@@ -556,8 +556,23 @@ internal static class Program
                 .Sum(l => System.Text.Encoding.UTF8.GetByteCount(l) + 1);
             Equal((long)expectedLineEnd, first.Events[0].LineEnd, "行结束偏移等于该行在文件里的字节位置");
 
-            Equal(LogEventKind.RemovalUnsubscribed, reader.LastRemoval(111), "历史原因：取消订阅");
+            Equal(LogEventKind.RemovalUnknown, reader.LastRemoval(111), "历史原因：主动取消也统一备份");
             Equal(LogEventKind.RemovalUnknown, reader.LastRemoval(222), "历史原因：下架");
+
+            // Steam 同步/云端变化也会写 removing unsubscribed item：无论有没有显式 Unsubscribed
+            // from item 都归到安全分支（走备份，绝不静默删影子）。
+            var syncLogPath = Path.Combine(root, "sync-log.txt");
+            File.WriteAllText(syncLogPath, string.Join("\n", new[]
+            {
+                "[2026-12-09 12:12:12] [AppID 431960] Detected workshop change : removing unsubscribed item 3846782841",
+                ""
+            }));
+            var syncReader = new WorkshopLogReader(431960);
+            var syncEvents = syncReader.ReadFrom(syncLogPath, 0).Events;
+            Equal(1, syncEvents.Count, "无主动取消记录也保留日志事件");
+            Equal(LogEventKind.RemovalUnknown, syncEvents[0].Kind, "云端列表移除按安全分支处理");
+            Equal(LogEventKind.RemovalUnknown, syncReader.LastRemoval(3846782841), "云端移除历史按安全分支记录");
+            Check(syncEvents[0].Detail?.Contains("订阅列表移除") == true, "云端移除详情说明统一备份");
             Check(!first.Events.Any(x => x.ItemId == 1), "其他 AppID 事件被忽略");
 
             var second = reader.ReadFrom(logPath, first.NextOffset);
@@ -634,11 +649,11 @@ internal static class Program
                 UpdateRefreshDelaySeconds = 1
             };
             Directory.CreateDirectory(steam);
-            WriteAcf(steam, new uint[] { 111, 333, 444, 555, 666, 777 });
+            WriteAcf(steam, new uint[] { 111, 333, 444, 555, 666, 777, 888 });
             CreateContent(steam, 111);
 
             var store = new ShadowStore(config, log);
-            foreach (var id in new uint[] { 333, 444, 555, 666 })
+            foreach (var id in new uint[] { 333, 444, 555, 666, 888 })
             {
                 var content = CreateContent(steam, id);
                 Check(store.Build(id, content, id.ToString(), CancellationToken.None).Success, $"准备影子 {id}");
@@ -659,6 +674,7 @@ internal static class Program
                 "[2026-11-30 20:00:03] [AppID 431960] Detected workshop change : removing unknown item 333",
                 "[2026-11-30 20:00:04] [AppID 431960] Get details for item 666 failed : Access Denied",
                 "[2026-11-30 20:00:05] [AppID 431960] Detected workshop change : removing unknown item 666",
+                "[2026-11-30 20:00:06] [AppID 431960] Detected workshop change : removing unsubscribed item 888",
                 ""
             }));
 
@@ -667,12 +683,14 @@ internal static class Program
             var summary = engine.ReconcileAsync().GetAwaiter().GetResult();
 
             Equal(1, summary.ShadowsBuilt, "111 建立影子");
-            Equal(2, summary.Backups, "333/555 备份");
-            Equal(1, summary.Cleaned, "444 清理");
+            Equal(4, summary.Backups, "333/444/555/888 所有删除事件统一备份");
+            Equal(0, summary.Cleaned, "主动取消也不再直接清理影子");
             Equal(1, summary.DestinationExists, "666 目标已存在");
             Equal(1, summary.Unrecoverable, "777 无法恢复");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "888")), "888 云端移除也备份");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "888")), "888 影子已从影子根移走");
             Equal(0, summary.Failed, "五场景无失败");
-            Check(notifier.Messages.Any(m => m.Contains("已忽略取消订阅") && m.Contains("444")), "取消订阅通知 444");
+            Check(notifier.Messages.Any(m => m.Contains("壁纸已备份") && m.Contains("444")), "主动取消也发备份通知 444");
             Check(notifier.Messages.Any(m => m.Contains("目标已存在，未覆盖") && m.Contains("666")), "不覆盖通知 666");
             Check(notifier.Messages.Any(m => m.Contains("壁纸已备份") && m.Contains("333")), "下架备份通知 333");
 
@@ -680,20 +698,20 @@ internal static class Program
             Equal("v1-111", File.ReadAllText(Path.Combine(config.ShadowRoot, "111", "wallpaper.png")), "111 影子内容");
             Check(Directory.Exists(Path.Combine(config.BackupRoot, "333")), "333 已备份");
             Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "333")), "333 影子已移动");
-            Check(!Directory.Exists(Path.Combine(config.BackupRoot, "444")), "444 取消订阅未备份");
-            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "444")), "444 影子已清理");
+            Check(Directory.Exists(Path.Combine(config.BackupRoot, "444")), "444 主动取消也备份，由用户自行删除");
+            Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "444")), "444 影子已移入备份");
             Check(Directory.Exists(Path.Combine(config.BackupRoot, "555")), "555 保守备份");
             Check(Directory.Exists(Path.Combine(config.ShadowRoot, "666")), "666 不覆盖并保留影子");
             Equal("keep", File.ReadAllText(Path.Combine(dest666, "existing.txt")), "666 原文件未被覆盖");
             Check(!Directory.Exists(Path.Combine(config.ShadowRoot, "777")), "777 无影子");
-            Equal(2, engine.Status.ProtectedCount, "对账后保护张数");
+            Equal(2, engine.Status.ProtectedCount, "对账后保护张数（666 目标已存在保留，111 新建）");
 
             var inventory = BackupInventory.Scan(config.BackupRoot);
-            Equal(3, inventory.Items, "备份容量：张数");
-            Equal(5, inventory.Files, "备份容量：文件数");
+            Equal(5, inventory.Items, "备份容量：张数");
+            Equal(9, inventory.Files, "备份容量：文件数");
             Check(inventory.Bytes > 0, "备份容量：字节数大于零");
             Check(inventory.LargestItemId != null, "备份容量：能指出最大一张");
-            Check(engine.Status.BackupUsage is { Items: 3 }, "对账后状态带备份容量");
+            Check(engine.Status.BackupUsage is { Items: 5 }, "对账后状态带备份容量");
 
             // 中危 1：备份成功后按增量累加一张，不再整份重扫备份根（误差由下一次对账尾的 Scan 纠正）。
             var grow = new BackupInventory(2, 4, 200, 20, 120);
@@ -717,7 +735,7 @@ internal static class Program
             // 复制中的临时目录（.333.copying-xxx）不能算成一张备份。
             Directory.CreateDirectory(Path.Combine(config.BackupRoot, ".333.copying-temp"));
             File.WriteAllText(Path.Combine(config.BackupRoot, ".333.copying-temp", "junk.txt"), "junk");
-            Equal(3, BackupInventory.Scan(config.BackupRoot).Items, "临时目录不计入备份张数");
+            Equal(5, BackupInventory.Scan(config.BackupRoot).Items, "临时目录不计入备份张数");
 
             var second = engine.ReconcileAsync().GetAwaiter().GetResult();
             Equal(0, second.ShadowsBuilt, "重复对账不重复建立");
@@ -1064,6 +1082,10 @@ internal static class Program
             "触发：取消订阅 21:00:01 · workshop_log.txt:42",
             DashboardText.BackupTrigger(okDetail with { Trigger = unknownTrigger with { Kind = LogEventKind.RemovalUnsubscribed } }),
             "取消订阅触发文案");
+        Equal(
+            "触发：下架/未知删除 21:00:01 · workshop_log.txt:42",
+            DashboardText.BackupTrigger(okDetail),
+            "云端移除走下架/未知删除文案");
 
         Equal("剩余 45 秒", DashboardText.RemainingText(TimeSpan.FromSeconds(45)), "剩余秒数");
         Equal("剩余 5 分钟", DashboardText.RemainingText(TimeSpan.FromMinutes(5)), "剩余整分钟");
@@ -1429,6 +1451,32 @@ private static void RunP9()
             Directory.Delete(store.ShadowItemPath(702), true);
             var missing = store.InspectHealth();
             Equal(1, missing.Missing, "索引里的目录缺失被标出");
+
+            // v1.2.0 自愈：不符且内容目录还在 → 按当前内容重建，重建后体检回到一致。
+            var repairIds = new List<uint>();
+            var collected = store.InspectHealth(CancellationToken.None, repairIds);
+            Equal(1, collected.Mismatched, "自愈前仍有一张不符");
+            Equal(1, repairIds.Count, "体检把不符的影子 id 收集出来");
+            Check(repairIds[0] == 701, "收集到的是少文件的那张");
+            var repair = store.RepairMismatchedShadows(repairIds, id => id == 701 ? contentA : null, _ => "1");
+            Equal(1, repair.Repaired, "内容还在时按当前内容重建");
+            Equal(0, repair.SkippedNoContent, "内容还在不算跳过");
+            Equal(0, repair.Failed, "自愈没有失败");
+            Equal(0, store.InspectHealth().Mismatched, "自愈后不再有不符");
+            Equal(2, store.GetEntry(701)!.FileCount, "自愈把索引文件数写成实测值");
+
+            // 内容目录读不到（作品真没了 / 库离线）：一张都不重建，影子与索引原样保留。
+            File.Delete(Path.Combine(store.ShadowItemPath(701), "wallpaper.png"));
+            var skipIds = new List<uint>();
+            store.InspectHealth(CancellationToken.None, skipIds);
+            var skipped = store.RepairMismatchedShadows(skipIds, _ => null, _ => null);
+            Equal(1, skipped.SkippedNoContent, "内容目录不存在时跳过");
+            Equal(0, skipped.Repaired, "内容目录不存在时一张都不重建");
+            Equal(1, store.InspectHealth().Mismatched, "跳过之后仍然告警");
+            Check(File.Exists(Path.Combine(store.ShadowItemPath(701), "project.json")), "跳过时影子原样保留");
+
+            // 复原 701，后面的备份场景按完整影子跑。
+            Check(store.Build(701, contentA, "1", CancellationToken.None).Success, "复原 701 影子");
 
             // 空间不足时绝不复制，也绝不删影子。
             var noSpaceProbe = new Func<string, DiskSpace?>(_ => new DiskSpace(driveRoot, 1, 1000, DiskSpaceLevel.Critical));

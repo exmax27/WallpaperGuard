@@ -314,13 +314,16 @@ public sealed class WorkshopLogReader
         var removeUnsubscribed = RemoveUnsubscribedRegex.Match(message);
         if (removeUnsubscribed.Success && uint.TryParse(removeUnsubscribed.Groups["id"].Value, out var removeUnsubId))
         {
+            // v1.1.30：用户决定把 Steam 发出的所有删除指令都当"可能还有唯一副本"处理：
+            // removing unsubscribed item 也归入 RemovalUnknown 走备份，不再只删影子。
+            // 主动退订的副本由用户自己在备份目录删除；程序绝不因订阅列表变化静默丢一张。
             var reason = _lastUnsubscribeLine.Remove(removeUnsubId)
-                ? "用户取消订阅"
-                : "取消订阅记录";
-            _lastRemoval[removeUnsubId] = LogEventKind.RemovalUnsubscribed;
-            var unsubscribeEvent = new WorkshopLogEvent(LogEventKind.RemovalUnsubscribed, removeUnsubId, timestamp, message, lineNumber, reason);
-            _lastRemovalEvent[removeUnsubId] = unsubscribeEvent;
-            return unsubscribeEvent;
+                ? "用户取消订阅（统一备份，由用户自行删除备份）"
+                : "订阅列表移除（统一备份，由用户自行删除备份）";
+            var removalEvent = new WorkshopLogEvent(LogEventKind.RemovalUnknown, removeUnsubId, timestamp, message, lineNumber, reason);
+            _lastRemoval[removeUnsubId] = LogEventKind.RemovalUnknown;
+            _lastRemovalEvent[removeUnsubId] = removalEvent;
+            return removalEvent;
         }
 
         var removeUnknown = RemoveUnknownRegex.Match(message);

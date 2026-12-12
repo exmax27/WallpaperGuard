@@ -9,24 +9,24 @@
 ```bash
 cd "D:/Work place/DSH/wallpaper"
 dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release          # 期望 0 警告 0 错误
-dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all   # 期望 725 项 / 0 失败
+dotnet exec tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all   # 期望 746 项 / 0 失败
 Get-Process WallpaperGuard | Select-Object Id, Path                                # 安装位是否在跑、跑的是哪份
 ```
 
-安装位现役：**v1.1.29.0**（`D:\WallpaperGuard\app`，2026-12-07 22:22 部署，PID 35392，旧版整份备份 `app.bak-v1128`）。当前没有必须做的事。
+安装位现役：**v1.1.30.0**（`D:\WallpaperGuard\app`，2026-12-10 23:02 部署，PID 17040，旧版整份备份 `app.bak-v1129`）。**v1.2.0 已出包但未部署**（2026-12-12；要部署请先在聊天里拿到「部署」授权，旧目录备份为 `app.bak-v1130`）。当前没有必须做的事。
 
 ## 2. 部署流程（唯一正确顺序）
 
 > **前置条件**：必须先拿到用户在聊天里的明确「部署」授权。`ask_user_question` 里点选的选项**不算授权**，auto-mode 审核会拒。
 
 1. **停旧实例**——循环 `$p.Kill(); $p.WaitForExit(5000)` 最多 6 次，别信 `Stop-Process -Force`（实测停完立刻还能看到旧 PID）。清零前绝不进入下一步。
-2. **整份备份旧目录**：`D:\WallpaperGuard\app` → `app.bak-v<旧版本号去点>`（例如 1.1.25 → `app.bak-v1125`，7 文件）。**不要只备份 exe**。
+2. **整份备份旧目录**：`D:\WallpaperGuard\app` → `app.bak-v<旧版本号去点>`（例如 1.1.25 → `app.bak-v1125`，1.2.0 → `app.bak-v120`，7 文件）。**不要只备份 exe**。
 3. **整目录覆盖** `dist\` 的 7 个文件（exe / dll ×2 / pdb ×2 / deps.json / runtimeconfig.json），不要只换 exe。
 4. **核对**：`FileVersion`、字节数（533,504 B）、图标 32x32（`ExtractAssociatedIcon`）、dll/Core 的 SHA256 前 16 位与 `dist` **逐位相同**。
 5. **`--minimized` 重启**，等日志走完「WallpaperGuard 启动 → 界面缩放 → 未启动(灰) → 启动对账 → 对账中 → 监控中(绿)」。
 6. **事后核对**：`%APPDATA%\WallpaperGuard\config.json` 的 SHA16 前后一致（真实配置没被碰）、`D:\WallpaperGuard\shadow` 子目录数前后一致、当日日志 `WARNERR` 只有已知的 `E:\SteamLibrary` 扫描不完整噪声。
 
-现成脚本：`.test-temp/deploy-v1128.ps1`（最新的那份；改 `$bak` / 日志名 / 版本预检三处即可复用；固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION`）。
+现成脚本：`.test-temp/deploy-v1130.ps1`（最新的那份；改 `$bak` / 日志名 / 版本预检三处即可复用；固定输出 `APP_VERSION_BEFORE` / `BACKUP_OK` / `COPIED` / `NEW_VERSION` / `NEW_ICON` / `CONFIG_SHA16_BEFORE|AFTER` / `SHADOW_DIRS_BEFORE|AFTER` / `RUN_PID` / `RUN_VERSION`）。
 
 **部署侧的坑**（其余环境坑见 `AGENTS.md` 第 8 节）：
 
@@ -41,6 +41,8 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 想回到 | 复制这个目录 |
 |---|---|
+| 1.1.30.0 | `D:\WallpaperGuard\app.bak-v1130`（部署 1.2.0 时生成） |
+| 1.1.29.0 | `D:\WallpaperGuard\app.bak-v1129`（7 文件） |
 | 1.1.28.0 | `D:\WallpaperGuard\app.bak-v1128`（7 文件） |
 | 1.1.27.0 | `D:\WallpaperGuard\app.bak-v1127`（7 文件） |
 | 1.1.25.0 | `app.bak-v1125`（7 文件） |
@@ -70,6 +72,7 @@ Get-Process WallpaperGuard | Select-Object Id, Path                             
 
 | 时间 | 版本 | 旧版备份 | PID | 关键实测 |
 |---|---|---|---|---|
+| 2026-12-10 23:02 | 1.1.30 | `app.bak-v1129` | 17040 | exe `C9170C15FFEFF7A5` / dll `CA42E88BD784AE79` / Core `D8DFD207033542C2` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`；影子 1119 → 1119；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 22 条（均为已知 `E:\SteamLibrary` 扫描不完整噪声 + 影子体检 stale 索引告警），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 22:22 | 1.1.29 | `app.bak-v1128` | 35392 | exe `F5734E452C2E7AE3` / dll `3745663103EA3949` / Core `CAF6A32910FB202F` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARNERR 尾 60 行 5 条（`E:\SteamLibrary` 噪声 + 跳过孤儿回收），ERROR 0；DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 20:51 | 1.1.28 | `app.bak-v1127` | 37800 | exe `CB997FE713355427` / dll `28018BE494DE6BE4` / Core `6E91DD613C3E3044` 与 dist 逐位相同（533,504 B，图标 32x32）；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 只有 `E:\SteamLibrary` 噪声、ERROR 0；界面 DPI 120 系数 1.25 客户区 1125x850 |
 | 2026-12-07 18:25 | 1.1.27 | `app.bak-v1125` | 2156 | exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146` 与 dist 逐位相同；配置 SHA16 前后 `22B4BDD7D5E0996B`；影子 1090 → 1090；日志只有 `E:\SteamLibrary` WARN |
