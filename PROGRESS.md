@@ -1,8 +1,22 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。其余文档各管一块、都有独有信息：命令与规矩 → `AGENTS.md`；每版为什么这么改 → `CHANGELOG.md`；证据与被排除的假设 → `VERIFICATION.md`；历史门禁数字 → `PROGRESS-ARCHIVE.md`；性能逐轮实测 → `PERF-HISTORY.md`；要不要做某功能 → `PRD.md` 第 9 节；部署 / 回滚 → `HANDOFF.md`；审计 / 收尾验收 / 性能优化三份操作手册 → `AUDIT.md`、`check.md`、`PERF.md`（完整分工见 `AGENTS.md` 第 0 节）。
-> 最后更新：2026-12-12（v1.2.0 已部署）—— **v1.2.0：影子体检自愈（索引与磁盘不符且内容还在就按内容重建）+ 版本号改语义化三段**。真实安装位已是 **v1.2.0.0**（12-12 15:41 部署，旧版整份备份 `app.bak-v1130`），见第 0.1 / 0.2 节。
-## 0.1 这一版：v1.2.0（影子体检自愈 + 版本号改语义化三段；2026-12-12）
+> 最后更新：2026-12-12（v1.2.1 出包、未部署）—— **v1.2.1：日志降噪（刷新失败改指数退避 + 同一组提示 30 分钟去重）**。真实安装位仍是 **v1.2.0.0**（12-12 15:41 部署，旧版整份备份 `app.bak-v1130`），v1.2.1 尚未装上去，见第 0.1 / 0.2 节。
+## 0.1 这一版：v1.2.1（日志降噪：刷新失败指数退避 + 同组提示去重；2026-12-12，已出包未部署）
+
+**用户原文「E:\SteamLibrary这个文件没用了，第 2、3 条修掉」**（第 2 条 = 库里那条失效的库登记，第 3 条 = 日志被同一条 WARN 刷屏）。
+
+| 文件 | 改了什么 |
+|---|---|
+| `src/WallpaperGuard.Core/SteamWorkshop.cs` | 新增顶层类 `ScanWarningGate`（`RepeatAfter = 30 分钟`、`ShouldLog(message, nowUtc)`、`Reset()`）；`Scan(...)` 加可选第 6 参 `ScanWarningGate? warningGate = null`——**不传时行为与旧版一致**，只有引擎传闸门；`Scan` 内部**不**调 `Reset()`（兜底提示永远读不到「读全了」消息，让 Scan 复位会让闸门永远重开） |
+| `src/WallpaperGuard.Core/GuardEngine.cs` | 新增 `_refreshAttempts`（`ConcurrentDictionary<uint,int>`）+ `RefreshMaxBackoffSeconds = 300` + `public static int RefreshBackoffSeconds(int baseSeconds, int attempts)`（延迟 = 基础 × 2^(n-1)，钳 1~300 秒）；`ProcessPendingUpdatesAsync` 成功时清掉失败计数与提醒标记、失败时按退避重排；`RefreshItemLocked` 的「内容目录不存在」WARN 改走 `_refreshWarned.Add(id)`（同一张只提示一次，**待办不摘**）；三个独立闸门 `_scanWarnings` / `_acfWarnings` / `_reconcileWarnings`，只在「这一轮确实读全了」时 `Reset()` |
+| `tests/WallpaperGuard.SelfTest/Program.cs` | `RunP17` 尾部新增 17 条（新 Section `P17 v1.2.1 刷新失败退避与告警去重`）：退避纯函数 7 条（1 次=基础值 / ×2 / ×4 / 上限 300 / 基础值超上限也钳 300 / 0 与负数抬到 1）+ 闸门 6 条（首次放行 / 30 分钟内同消息拦 / 换消息放行 / 29 分钟拦 / 31 分钟放行 / `Reset()` 后放行）+ 端到端 4 条（内容目录删掉后连跑 3 次 `ProcessPendingUpdatesAsync(force: true)` 每次都返回 1，但日志里「工坊更新无法刷新：909」**只有 1 条**） |
+| 版本号 | **1.2.1**（修订位：只修 bug，行为不变、用户不用做任何事）：`WallpaperGuard.App.csproj` 的 `<Version>`、`build-installer.ps1` 的 `-Version` 默认值、`Installer.AppVersion` 兜底串三处同改 |
+| 库登记（第 2 条） | `D:\steam\steamapps\libraryfolders.vdf` 里 `"1"` 指向已不存在的 `E:\SteamLibrary`（`apps` 为空），是「每 2 分钟一条扫描不完整」的唯一来源。**Steam 运行时会用内存副本重写该文件**，所以先退出 Steam 再改：**2026-12-12 16:38 已删掉 `"1"` 整段**（607 B → 383 B，只剩 `"0"` `d:\steam`，431960 仍在），改前备份 `libraryfolders.vdf.bak-20261212-1635`（607 B，逐字节与原文一致） |
+
+**为什么只改这两处就能降噪**：两条噪声都不是新 bug，是「失败状态没有出口」——告警没有去重、重试没有退避。当天日志 229,241 B 里，这两条占 190 条 / 35,770 B 与 71 条 / 8,094 B。
+
+## 0.2 上一版：v1.2.0（影子体检自愈 + 版本号改语义化三段；2026-12-12，已部署）
 
 **用户原文「还有软件的版本号，每次更新都是最后位，我需要你用更合理的版本号，而且其他用户用本次修改版本号后的安装包也能正常进行更新。」**
 
@@ -16,7 +30,7 @@
 
 **为什么 1.1.30 → 1.2.0 是老安装位能直接升的**：安装器不比较版本、也不阻止降级，`ReadInstallVersion` 读到旧号后直接覆盖；`index.json` 本版没有新增字段，旧影子/旧配置/旧备份目录全部照用。数字上 1.2.0 > 1.1.30，方向提示也会正确显示「升级」。
 
-## 0.2 上一版：v1.1.30（删除事件统一备份；2026-12-10，已部署）
+## 0.3 上一版：v1.1.30（删除事件统一备份；2026-12-10，已部署）
 
 **用户原文「如果没有好的办法，那就steam发出删除指令，全都备份，我自己再去备份目录删除我主动取消的文件」。**
 
@@ -27,7 +41,7 @@
 
 **门禁（2026-12-10 实测）**：App 构建 **0 警告 0 错误**；`SelfTest --phase all` → **733 项 / 0 失败 / 退出码 0**；两种安装包重出：**4,305,408 B**（`e81e65799a29e7aa`）/ **70,949,888 B**（`f6418b785e5ec775`），FileVersion 均 1.1.30.0；`dist` exe 533,504 B（`c9170c15ffeff7a5`）、图标 32x32。
 
-## 0.2 上一版：v1.1.29（清单化卸载：只删自家文件；2026-12-07 22:12 出包，22:22 已部署）
+## 0.4 上一版：v1.1.29（清单化卸载：只删自家文件；2026-12-07 22:12 出包，22:22 已部署）
 
 **用户 m00866 原文「卸载是只会删除和本软件相关的内容吧，不相关的文件应该不会受影响吧，哪怕我不小心把一个不相关的文件放到了本软件的安装目录」。**
 
@@ -55,11 +69,11 @@
 **端到端实测**：静默安装到 `.test-temp/inst-sc-1128a/app` → 安装目录只有 3 个文件 / 138,144 KB（旧版是 465 个）；从该目录静默卸载 exit 0（只剩运行中的卸载器，预期）；单文件 exe 独立跑 `--uninstall-cleanup` exit 0，内嵌 deps/runtimeconfig 解析正常。**已部署（2026-12-07 20:51，用户说「部署 v1.1.28 到 D:\WallpaperGuard\app」）**：停 PID 2156 → 备份 `app.bak-v1127`（7 文件，1.1.27.0）→ copy dist 7 文件 → 核对 1.1.28.0 / 533,504 B / 图标 32x32 / exe `CB997FE713355427` + dll `28018BE494DE6BE4` + Core `6E91DD613C3E3044` 均与 dist 逐位相同 → `--minimized` 重启 PID 37800；配置 SHA16 前后 `22B4BDD7D5E0996B`、影子 1090 → 1090、日志走完 未启动→启动对账→对账中→监控中(绿)，WARN 仅 `E:\SteamLibrary` 噪声、ERROR 0。（`D:\WallpaperGuard\app` 仍是 1.1.27.0，等用户授权）。
 **144 DPI 没截图**：本机桌面只有 96 DPI（`GetDpiForWindow` 返回 96），无法造出 144 DPI 窗口；96 DPI 的卸载窗口截图在 `.test-temp/rfprobe/shot-96.png`，dpiAware 的依据是 manifest 原先缺声明这一事实。
 
-## 0.2 v1.1.28（自包含包单文件化 + 卸载结果窗口；2026-12-07 20:51 已部署）
+## 0.5 v1.1.28（自包含包单文件化 + 卸载结果窗口；2026-12-07 20:51 已部署）
 
 **用户 m00165 原文「还有个问题，selfcontained这类安装包安装完后，软件文件夹内文件太杂乱」+ m00009/m00012 原文「卸载功能没问题，就是卸载完会出现这个弹窗，占全屏，还没关闭按钮，只能通过任务栏关闭，希望改进」。** 自包含包安装目录 465 个文件 → 3 个（离线单文件打包装在 `tools/Bundler`，因为离线环境跑不了 `PublishSingleFile`）；卸载结果改用固定 720x520 的 `UninstallResultForm`（有「关闭」按钮）；`app.manifest` 补 `<dpiAware>true</dpiAware>`。门禁 725 / 37 / 0 警告，两种包 4,301,824 B / 70,945,792 B。
 
-## 0.3 v1.1.27（四诉求 + ⑨ 事故防护；2026-12-07 18:25 已部署）
+## 0.6 v1.1.27（四诉求 + ⑨ 事故防护；2026-12-07 18:25 已部署）
 
 **用户 m00520「卸载后软件的相关目录都还在、软件依旧能打开」+ m00547「影子文件夹也该清除，但备份过的文件不能动」**。构建 0 警告 0 错误（App / SelfTest / 新增的 `.test-temp/compilecheck` net48 编译检查三个都过）；自检 **725 项 / 0 失败**、安装器逻辑测试 **37 项 / 0 失败**、端到端卸载演练 **16 项 / 0 失败**（三者均在 ⑨ 的最终代码 + 最终安装包上实测，e2e 含 Round C 事故复刻）；两种安装包都已用本轮代码重建（**最终版见 0.2.1 的 ⑨ 门禁段**：4,298,752 B / 72,367,616 B，FileVersion 均 1.1.27.0、图标 32x32）；dist 同步为 1.1.27.0（exe `511BE86D73AD4E1A` / dll `68DF79641793BB6C` / Core `DBB959E8EAE87146`，均 SHA256 前 16 位）。
 
@@ -107,12 +121,13 @@
 
 ## 1. 一句话状态
 
-**能用；v1.2.0 已装到真实安装位并正在保护 1119 张影子**：`D:\WallpaperGuard\app` 现为 **v1.2.0.0**（2026-12-12 15:41 部署，用户 m01237「部署」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.1.30.0 整份备份为 `app.bak-v1130`，7 文件）。本版做两件事：**影子体检自愈**（索引与磁盘不符且内容还在就按内容重建，内容读不到只告警不动）＋**版本号改语义化三段**（1.2.0 起，安装包对升级/降级/重装只提示不拦）。部署后实测：配置 SHA16 前后一致、影子 1119 → 1119、三个二进制与 dist 逐位相同、启动日志走到「监控中（绿）」；部署后独立核对索引 1119 条 **0 不符 / 0 缺失 / 0 无记录**（那张曾不符的 3665307769 已在 15:22:51 的常规对账里重建，所以本次体检干净、无自愈日志，属预期）。
+**能用；真实安装位仍是 v1.2.0.0（正在保护 1119 张影子），v1.2.1 已出包但还没装上去**：`D:\WallpaperGuard\app` 现为 **v1.2.0.0**（2026-12-12 15:41 部署，用户 m01237「部署」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.1.30.0 整份备份为 `app.bak-v1130`，7 文件）。**v1.2.1（12-12 出包，未部署）只做日志降噪**：工坊更新刷新失败改指数退避（10→20→40…300 秒封顶）且同一张只提示一次；「扫描不完整 / ACF 读取失败 / 跳过孤儿回收」三条提示各走一个 `ScanWarningGate`，同一条消息 30 分钟内只写一次。行为不变，配置/影子/备份目录全照用，装上就是覆盖安装。库里那条失效的 `E:\SteamLibrary` 登记（每 2 分钟一条噪声的唯一来源）要等 Steam 退出后再改 `libraryfolders.vdf`，见第 0.1 节。
 
 ### 版本台账（一句话一版；为什么这么改看 `CHANGELOG.md` 对应小节）
 
 | 版本 | 一句话 | 自检项数 | 部署 |
 |---|---|---|---|
+| 1.2.1 | 日志降噪：工坊更新刷新失败改指数退避（10→20→40…300 秒封顶）+ 同一张只提示一次；三条「扫描不完整 / ACF 失败 / 跳过孤儿回收」提示各走一个闸门，同一条消息 30 分钟内只写一次 | **763** | 12-12 出包，**未部署** |
 | 1.2.0 | 影子体检自愈（索引与磁盘不符且内容还在就按当前内容重建，内容读不到只告警不动）+ 版本号改语义化三段（1.2.0 起，安装包对升级/降级/重装只提示不拦） | **746** | **已部署**（12-12 15:41，备份 `app.bak-v1130`） |
 | 1.1.30 | Steam 所有删除指令统一备份，主动取消也不再直接删影子；备份由用户自行删除 | **733** | **已部署**（12-10 23:02，PID 17040，备份 `app.bak-v1129`） |
 | 1.1.29 | 卸载清单化（`install-manifest.txt`）：只删本程序装的文件，用户放进去的文件/目录一律保留；卸载器就地也能延迟自删，安装目录随之清空 | **725** | **已部署**（12-07 22:22，PID 35392，备份 `app.bak-v1128`） |
@@ -146,11 +161,11 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.2.0**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；两种安装包已出、**已部署到安装位**（12-12 15:41）；上一个版本 v1.1.30，12-10 23:02） |
-| exe | `dist\WallpaperGuard.exe` = **1.2.0.0**，533,504 B，图标 32x32（`ExtractAssociatedIcon` 实测）；`WallpaperGuard.dll` **3,172,864 B**（含新 `使用说明.md` 内嵌资源 9,748 B，所以比 1.1.30 的 3,171,840 B 大 1 KB）/ `WallpaperGuard.Core.dll` 162,816 B |
-| 校验（SHA256 前 16 位） | exe **`40FFA212F3DB550B`** / dll **`4C3451475453B8C6`** / Core **`613B8C4847BECDFF`**（v1.2.0 dist；**安装位实测与 dist 逐位相同**，部署脚本第 4 步已比对） |
-| 安装包 | **1.2.0**：`installer\WallpaperGuard-Setup-1.2.0.exe` **4,311,040 B**（`72C8EADBBF32AD3C`）/ `-1.2.0-selfcontained.exe` **70,952,960 B**（`5D89054D4D3594AF`），FileVersion 均 1.2.0.0；1.1.30 / 1.1.29 / 1.1.28 / 1.1.27 的包仍在 `installer\` 里可回退 |
-| 提交 | **v1.2.0：已提交**（标题「v1.2.0：影子体检自愈 + 版本号改语义化三段（含 v1.1.30 未提交的改动）」，2026-12-12，14 文件 +426/-66；同一次提交带上了 12-10 已部署但一直没提交的 v1.1.30 改动——`WorkshopLog.cs` 的删除指令统一备份；精确哈希看 `git log -1 --format=%h`；部署后另有一次文档提交，把安装位状态改成「已部署」并新增 `tools/deploy/deploy-app.ps1` 等 3 个脚本）；v1.1.28：已提交（提交标题「v1.1.28：自包含安装包收成单个 exe + 卸载结果窗口」，2026-12-07 20:26，单文件打包 + 卸载窗口 + dpiAware + 文档，14 个文件 +186/-36）；v1.1.27 的 `fe77ba9` → `8869103` → `d79f651` → `30b14bd` → `da279f6` 见 `PROGRESS-ARCHIVE.md` |
+| 版本 | **v1.2.1**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`；两种安装包已出、**未部署**；安装位上仍是 v1.2.0.0，12-12 15:41 部署） |
+| exe | `dist\WallpaperGuard.exe` = **1.2.1.0**，533,504 B，图标 32x32（`ExtractAssociatedIcon` 实测）；`WallpaperGuard.dll` **3,172,864 B**（内嵌 `使用说明.md` 9,748 B）/ `WallpaperGuard.Core.dll` **163,840 B**（比 1.2.0 的 162,816 B 大 1 KB，新增 `ScanWarningGate` 与退避逻辑） |
+| 校验（SHA256 前 16 位） | exe **`566B7701EEA69183`** / dll **`E75FD0255AD0E145`** / Core **`A64D041CF439739A`**（v1.2.1 dist；安装位上仍是 v1.2.0 的 `40FFA212F3DB550B` / `4C3451475453B8C6` / `613B8C4847BECDFF`） |
+| 安装包 | **1.2.1**：`installer\WallpaperGuard-Setup-1.2.1.exe` **4,312,064 B**（`A2A06CE903644EF1`）/ `-1.2.1-selfcontained.exe` **70,953,472 B**（`00AD15A07DC36C43`），FileVersion 均 1.2.1.0；1.2.0 / 1.1.30 / 1.1.29 / 1.1.28 / 1.1.27 的包仍在 `installer\` 里可回退 |
+| 提交 | **v1.2.1：已提交**（标题「v1.2.1：日志降噪（刷新失败指数退避 + 同组提示 30 分钟去重）」，2026-12-12，11 文件 +260/-35，含 `ScanWarningGate` 与 `RefreshBackoffSeconds` 两处新代码 + `RunP17` 新增 17 条断言 + 四份文档；精确哈希看 `git log -1 --format=%h`）；**v1.2.0：已提交**（标题「v1.2.0：影子体检自愈 + 版本号改语义化三段（含 v1.1.30 未提交的改动）」，2026-12-12，14 文件 +426/-66；同一次提交带上了 12-10 已部署但一直没提交的 v1.1.30 改动——`WorkshopLog.cs` 的删除指令统一备份；精确哈希看 `git log -1 --format=%h`；部署后另有一次文档提交，把安装位状态改成「已部署」并新增 `tools/deploy/deploy-app.ps1` 等 3 个脚本）；v1.1.28：已提交（提交标题「v1.1.28：自包含安装包收成单个 exe + 卸载结果窗口」，2026-12-07 20:26，单文件打包 + 卸载窗口 + dpiAware + 文档，14 个文件 +186/-36）；v1.1.27 的 `fe77ba9` → `8869103` → `d79f651` → `30b14bd` → `da279f6` 见 `PROGRESS-ARCHIVE.md` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
 | **安装位** | `D:\WallpaperGuard\app` —— **当前 v1.2.0.0**（2026-12-12 15:41 部署，用户 m01237「部署」，脚本 `tools/deploy/deploy-app.ps1`）；旧版 1.1.30.0 整份备份为 `app.bak-v1130`（7 文件），再前的 1.1.29.0 为 `app.bak-v1129`（7 文件），再前的 1.1.28.0 为 `app.bak-v1128`（7 文件），再前的 1.1.27.0 为 `app.bak-v1127`（7 文件）。PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准（不是 PID） |
 | 回滚 | 把 `D:\WallpaperGuard\app.bak-v1130`（1.1.30.0）整目录复制回 `app`；更早的 `app.bak-v1129`(1.1.29) / `v1128`(1.1.28) / `v1127` / `v1125` / `v1124` / `v1123` / `v1122` / `v1121` / `v1119` / `v1118` / `v1117` / `v1116` / `v1115` / `v1114` / … / `v114` 同名同理 |
@@ -160,7 +175,18 @@
 
 > 历史每版的 dll/Core 哈希与提交号已移到 **`PROGRESS-ARCHIVE.md`**（只在要核对某版二进制时才需要）。
 
-## 3. 门禁现状（最近一次实测，2026-12-12 v1.2.0）
+## 3. 门禁现状（最近一次实测，2026-12-12 v1.2.1）
+
+| 项 | 结果 |
+|---|---|
+| 构建（v1.2.1） | **0 警告 0 错误**（2026-12-12 16:20：App 与 SelfTest 两个 csproj 都 exit 0） |
+| 自检 `--phase all`（v1.2.1） | **763 项 / 失败 0 / 退出码 0**（2026-12-12 16:24）——746 → 763 = `RunP17` 尾部新增 17 条（退避纯函数 7 + `ScanWarningGate` 6 + 「同一张刷新失败只记一条 WARN」端到端 4）；单跑 `--phase p17` = 90 项全绿 |
+| 安装包（v1.2.1） | **4,312,064 B**（`A2A06CE903644EF1`）/ **70,953,472 B**（`00AD15A07DC36C43`），FileVersion 均 **1.2.1.0**；`dist\WallpaperGuard.exe` 533,504 B（`566B7701EEA69183`）、`WallpaperGuard.dll` 3,172,864 B（`E75FD0255AD0E145`）、`WallpaperGuard.Core.dll` 163,840 B（`A64D041CF439739A`）；dist 与两个包的 `ExtractAssociatedIcon` 均 32x32 |
+| 安装包验收（v1.2.1，隔离目录 `.test-temp\gate121c`，脚本 `.test-temp\gate121-accept.ps1`） | 框架依赖装完 **8 文件**（7 个程序文件 + `install-manifest.txt`）、自包含装完 **4 文件**，两边 `WallpaperGuard.exe` FileVersion 都是 **1.2.1.0**；包内 `使用说明.md`（**9,748 B**）第 3 行 `> 适用版本：**v1.2.1**（2026-12-12）`；从各自目录跑 `--uninstall-cleanup --install-dir <隔离目录> --keep-data` **两包都 exit 0**（内嵌运行时/deps 解析正常）——真实 `D:\WallpaperGuard\shadow` 与 `%APPDATA%` 全程未动 |
+| 部署（v1.2.1） | **未部署**（等用户授权）；安装位上仍是 v1.2.0.0 |
+| 库登记（第 2 条，v1.2.1） | **已完成（2026-12-12 16:38）**：用户关掉 Steam 后删掉 `D:\steam\steamapps\libraryfolders.vdf` 的 `"1" E:\SteamLibrary` 段（607 → 383 B，只剩 `d:\steam`，431960 仍在），改前备份 `libraryfolders.vdf.bak-20261212-1635` |
+
+以下保留 v1.2.0 的历史门禁与部署证据。
 
 | 项 | 结果 |
 |---|---|
@@ -238,7 +264,7 @@
 | 改通知气泡 | `src/WallpaperGuard.App/WinNotifier.cs`（`UiText.Truncate` 也在里面）；**Core 侧唯一出口** `GuardEngine.Notify` 1626（先判 `_config.Notify`，失败只 `_log.Warn`）；调用点 `grep -n "Notify(NotificationLevel" src/WallpaperGuard.Core/GuardEngine.cs` |
 | 换图标 | `assets/icon-src.png`、`assets/tray-src.png` → 跑 `tools/IconPack` → 构建 → 发布（规则见 `AGENTS.md` 第 7 节） |
 | 改清理的回收站实测保险 | `src/WallpaperGuard.Core/NativeMethods.cs`（`SHFileOperation` 17、`SHQueryRecycleBin` 28、`QueryRecycleBinItems` 31）+ `BackupCleaner.cs` 的 `ShellRecycler` 56（`_binProbe` 可注入 / `VolumesWithoutGrowth` 192）；文案 `DashboardText.CleanupIntro`；自检 `RunP13` 的 `new ShellRecycler(_ => null)` |
-| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（2948 行，746 项；下面 `RunP*` 的行号是 v1.1.27 那轮核对的，新增断言后已下移几十行——**按符号名找，行号只用来加速**）：`RunP0` 170 / `RunP1` 276 / `RunP2` 331 / `RunP4IndexBatch` 470 / `RunP3` 520 / `RunP4` 620 / `RunP4Events` 793 / `RunP5` 882 / `RunP10` 929（暂停）/ `RunP8` 1020（文案）/ `RunP9` 1107（DPI）/ `RunP11` 1166（引导 + 自愈）/ `RunP12` 1355（磁盘 + 体检）/ `RunP13` 1471（清理）/ `RunP18` 1717（卸载收尾清理）/ `RunP14` 1942（命令行）/ `RunP15` 2058（单实例）/ `RunP16` 2127（自动对账 + 说明）/ `RunP17` 2435（v1.1.24 审计），夹具 `FakeRecycler` 1554 |
+| 加自检断言 | `tests/WallpaperGuard.SelfTest/Program.cs`（约 3000 行，763 项；下面 `RunP*` 的行号是 v1.1.27 那轮核对的，新增断言后已下移几十行——**按符号名找，行号只用来加速**）：`RunP0` 170 / `RunP1` 276 / `RunP2` 331 / `RunP4IndexBatch` 470 / `RunP3` 520 / `RunP4` 620 / `RunP4Events` 793 / `RunP5` 882 / `RunP10` 929（暂停）/ `RunP8` 1020（文案）/ `RunP9` 1107（DPI）/ `RunP11` 1166（引导 + 自愈）/ `RunP12` 1355（磁盘 + 体检）/ `RunP13` 1471（清理）/ `RunP18` 1717（卸载收尾清理）/ `RunP14` 1942（命令行）/ `RunP15` 2058（单实例）/ `RunP16` 2127（自动对账 + 说明）/ `RunP17` 2435（v1.1.24 审计），夹具 `FakeRecycler` 1554 |
 | 改卸载器（安装包的卸载行为） | `tools/Setup/Installer.cs`（`Uninstall` 429（顺序：安全闸 → `StopRunning` 553 → **`RunCleanupViaApp` 453** → 删快捷方式 → 删登记项 → 删自启 → 删文件 → 删自身 → 删空目录）、`RunCleanupViaApp` 606-674（**必须传 `--install-dir`**）、`VerifyInstalled` 745、`Rollback` 808、`ApplyFiles` 860、`LooksLikeInstallDir` 1009、`ExtractExecutablePath` 1043）；命令行与交互 `tools/Setup/Program.cs`（`Main`、`ResolveTarget`、`RunUninstall`、`RelaunchFromTemp`） |
 | 改卸载收尾清理（影子 / 配置目录该不该删） | `src/WallpaperGuard.Core/UninstallCleanup.cs`（`Run(string dataDir, string? configPath, bool keepData = false, string? installDirOrNull = null)` 38、**归属核对 `OwnsDataDir` 145-192**、`IsUnder` 195、**影子根判据 `IsOwnShadowRoot` 337**、`IsDangerousRoot` 371、`TryDeleteTree` 416、测试缝 `RegisteredInstallDirProbe` 208 / `AutoStartInstallDirProbe` 211）；调用点 `src/WallpaperGuard.App/Program.cs` 的 `RunUninstallCleanup` 211-267（:216 传 `options.InstallDir`）；**改判据前先读 `CHANGELOG.md` 1.1.27 的 ⑧⑨ 两节**——这里宽一寸就是删用户数据 |
 
@@ -321,7 +347,7 @@
 
 ### 历史待办（已全部收尾，仅备案）
 
-- **v1.1.27**：四诉求 + ⑨ 事故防护 + 部署 + 回收 6 个演练目录 —— 见第 0.2 节。
+- **v1.1.27**：四诉求 + ⑨ 事故防护 + 部署 + 回收 6 个演练目录 —— 见第 0.6 节。
 - **v1.1.25 / v1.1.24 / v1.1.23 / v1.1.22**：发布链 5 件（publish / 两种安装包 / 96-144 截图 / 部署 / 提交）与审计修复全部完成，逐条见 `CHANGELOG.md` 对应小节。
 - **性能优化（PERF.md 阶段一到第六轮）**：4 条高危 + 5 条中危全部收口，逐轮证据已移到 **`PERF-HISTORY.md`**（本文件不再保留 531 行的历史报告）。
 

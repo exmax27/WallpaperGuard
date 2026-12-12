@@ -27,6 +27,52 @@ public sealed record WorkshopScan(
 /// <param name="ConfigReadable">libraryfolders.vdf 是否解析成功（解析失败时只能看见主库，其余库等于没读到）。</param>
 public sealed record LibrarySet(List<string> Libraries, List<string> Missing, bool ConfigReadable);
 
+/// <summary>
+/// v1.2.1：「本轮工坊扫描不完整」这类提示的去重闸。
+/// </summary>
+/// <remarks>
+/// 每个轮询周期（默认 2 秒）都会扫一次内容目录，而一个读不到的库（库被移走、盘符变了）
+/// 会一直读不到。旧实现每轮无条件写一条 WARN，实测一天上万行，把真正需要看的告警埋掉。
+/// 现在：同一组提示只在内容变化时写一次；内容不变则每 <see cref="RepeatAfter"/> 提醒一次，
+/// 既不刷屏、也不至于让问题永远沉默。线程安全，按提示组（扫描 / ACF）各用一个实例。
+/// </remarks>
+public sealed class ScanWarningGate
+{
+    public static readonly TimeSpan RepeatAfter = TimeSpan.FromMinutes(30);
+
+    private readonly object _gate = new();
+    private string? _last;
+    private DateTime _lastUtc;
+
+    /// <summary>判断这条提示现在该不该写。返回 true 表示调用方应当写日志。</summary>
+    public bool ShouldLog(string message, DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_last, message, StringComparison.Ordinal) && nowUtc - _lastUtc < RepeatAfter)
+                return false;
+
+            _last = message;
+            _lastUtc = nowUtc;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 这一轮没有提示时调用：下一轮再出现同样的问题会重新提示一次。
+    /// 注意只能对「本轮确实完整读全了」的调用方调用——扫描侧的兜底提示永远读不到这个消息，
+    /// 拿它去 Reset 会让闸门永远重开、退化成每轮都写。
+    /// </summary>
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            _last = null;
+            _lastUtc = default;
+        }
+    }
+}
+
 public static class SteamWorkshop
 {
     public static List<string> FindLibraries(string steamPath) => ResolveLibraries(steamPath, null).Libraries;
@@ -191,7 +237,7 @@ public static class SteamWorkshop
     /// 壁纸从此失去保护（这是本项目唯一会破坏数据状态的一类缺陷）。现在：缺库、读目录异常、库配置损坏、
     /// 空内容目录都记成不完整，并把原因写进日志。
     /// </remarks>
-    public static WorkshopScan Scan(uint appId, string steamPath, Logger log, CancellationToken ct = default)
+    public static WorkshopScan Scan(uint appId, string steamPath, Logger log, CancellationToken ct = default, ScanWarningGate? warningGate = null)
     {
         var result = new Dictionary<uint, WorkshopItem>();
         var libraries = ResolveLibraries(steamPath, log);
@@ -257,8 +303,15 @@ public static class SteamWorkshop
             }
         }
 
+        // v1.2.1：调用方可以传一个去重闸，同一组「读不到的库」不再每轮刷一条。
+        // 不传（自检、一次性扫描）时保持原样：每次都如实写。
+        // 这里不碰 warningGate.Reset()：本方法是「读不全」的兜底提示，读全时由调用方自己复位。
         if (!complete)
-            log.Warn($"本轮工坊扫描不完整，未读到的库：{string.Join("；", skipped)}。对账只会补建影子，不会回收孤儿影子。");
+        {
+            var message = $"本轮工坊扫描不完整，未读到的库：{string.Join("；", skipped)}。对账只会补建影子，不会回收孤儿影子。";
+            if (warningGate == null || warningGate.ShouldLog(message, DateTime.UtcNow))
+                log.Warn(message);
+        }
 
         return new WorkshopScan(result.Values.OrderBy(x => x.Id).ToList(), complete, skipped);
     }

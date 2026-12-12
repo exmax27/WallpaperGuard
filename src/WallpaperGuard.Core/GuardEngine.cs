@@ -138,6 +138,18 @@ public sealed class GuardEngine
 
     // v1.1.25 审计 P2 #3：刷新失败的待办不再被摘掉，但要避免每轮都记一条同样的警告。
     private readonly HashSet<uint> _refreshWarned = new();
+
+    // v1.2.1：刷新失败的待办按指数退避重排（延迟 × 2^次数，上限 5 分钟），同一个 id 只在第一次失败时记 WARN。
+    // 旧实现每 PollSeconds（默认 2 秒）轮询都把失败条目重排成「10 秒后重试」，内容目录长期不存在的条目
+    // （例如 Steam 早就删掉的 3087036699）于是每 10 秒刷一条同样的警告，一天上万行，把真正的告警埋掉。
+    private readonly ConcurrentDictionary<uint, int> _refreshAttempts = new();
+    private const int RefreshMaxBackoffSeconds = 300;
+
+    // v1.2.1：同一组「读不到的库」只在变化时或每 30 分钟提示一次。
+    // 三个闸分开：一条闸只认一条消息，否则两组提示会交替刷新闸门、退化成每轮都写。
+    private readonly ScanWarningGate _scanWarnings = new();       // 传给 SteamWorkshop.Scan（库读不到）
+    private readonly ScanWarningGate _acfWarnings = new();        // ACF 读取失败
+    private readonly ScanWarningGate _reconcileWarnings = new();  // 跳过孤儿影子回收
     private volatile bool _paused;
     private DateTime? _pauseUntilUtc;
     private volatile bool _resumeReconcilePending;
@@ -425,7 +437,10 @@ public sealed class GuardEngine
 
             // v1.1.24：扫描结果带完整性。这里只补建、不回收，所以不完整也不影响正确性；
             // 但仍要记一条日志，方便事后解释"为什么这张没被自动接管"。
-            var scan = SteamWorkshop.Scan(_config.AppId, _config.SteamPath, _log);
+            // v1.2.1：走去重闸——这条扫描每两分钟跑一次，读不到的库不变时不该每轮都写。
+            var scan = SteamWorkshop.Scan(_config.AppId, _config.SteamPath, _log, default, _scanWarnings);
+            if (scan.Complete)
+                _scanWarnings.Reset();
             var scanned = scan.Items;
             var content = new Dictionary<uint, WorkshopItem>(scanned.Count);
             var contentIds = new List<uint>(scanned.Count);
@@ -821,10 +836,13 @@ public sealed class GuardEngine
             {
                 _pendingUpdates.TryRemove(pair.Key, out _);
                 _refreshWarned.Remove(pair.Key);
+                _refreshAttempts.TryRemove(pair.Key, out _);
             }
             else if (!force)
             {
-                _pendingUpdates[pair.Key] = DateTime.UtcNow.AddSeconds(Math.Max(1, _config.UpdateRefreshDelaySeconds));
+                // v1.2.1：失败次数决定重排延迟（指数退避），不再固定 UpdateRefreshDelaySeconds。
+                var attempts = _refreshAttempts.AddOrUpdate(pair.Key, 1, (_, n) => n + 1);
+                _pendingUpdates[pair.Key] = DateTime.UtcNow.AddSeconds(RefreshBackoffSeconds(_config.UpdateRefreshDelaySeconds, attempts));
             }
 
             count++;
@@ -863,9 +881,15 @@ public sealed class GuardEngine
         // 回收孤儿影子的前提是"这一轮真的读全了"（v1.1.24）。
         // 扫描不完整时（某个库读不到 / 库配置损坏 / 内容目录不见了），没被枚举到的作品可能只是"这次看不见"，
         // 它的影子绝不能搬进备份：影子一搬走，源内容还在也没人保护了。此时只补建、不回收。
+        const string skipRecycleNotice = "本轮扫描不完整，跳过孤儿影子回收（只补建不回收），以免把读不到的库里的影子误备份。";
         if (!scan.Complete)
         {
-            _log.Warn("本轮扫描不完整，跳过孤儿影子回收（只补建不回收），以免把读不到的库里的影子误备份。");
+            if (_reconcileWarnings.ShouldLog(skipRecycleNotice, DateTime.UtcNow))
+                _log.Warn(skipRecycleNotice);
+        }
+        else
+        {
+            _reconcileWarnings.Reset();
         }
 
         // 本轮已经按「用户取消订阅」清掉的影子：ProcessOrphanShadowLocked 会顺手作废删除历史，
@@ -1218,6 +1242,18 @@ public sealed class GuardEngine
         }
     }
 
+    /// <summary>
+    /// v1.2.1：刷新失败后的重排延迟 = 基础延迟 × 2^(失败次数-1)，上限 <see cref="RefreshMaxBackoffSeconds"/> 秒。
+    /// 纯函数，便于自检直接断言。
+    /// </summary>
+    public static int RefreshBackoffSeconds(int baseSeconds, int attempts)
+    {
+        var seconds = Math.Max(1, baseSeconds);
+        var steps = Math.Clamp(attempts - 1, 0, 16);
+        var scaled = (long)seconds << steps;
+        return (int)Math.Clamp(scaled, 1L, RefreshMaxBackoffSeconds);
+    }
+
     private void ScheduleRefresh(uint id)
     {
         var delay = Math.Max(1, _config.UpdateRefreshDelaySeconds);
@@ -1232,7 +1268,10 @@ public sealed class GuardEngine
         if (contentPath == null)
         {
             // 内容目录暂时读不到不等于永远没有：这条待办留着，等下一轮再试（v1.1.25 审计 P2 #3）。
-            _log.Warn($"工坊更新无法刷新：{id} 的内容目录不存在，稍后重试。");
+            // v1.2.1：只在第一次失败时记 WARN，之后交给 ProcessPendingUpdatesAsync 的指数退避，
+            // 否则内容已被 Steam 删掉的条目会每 10 秒刷一条同样的警告。
+            if (_refreshWarned.Add(id))
+                _log.Warn($"工坊更新无法刷新：{id} 的内容目录不存在，稍后按退避重试（同一张只提示一次）。");
             return false;
         }
 
@@ -1260,7 +1299,7 @@ public sealed class GuardEngine
 
     private (Dictionary<uint, WorkshopItem> Content, Dictionary<uint, string?> Acf, WorkshopScan Scan) RefreshIndex()
     {
-        var scan = SteamWorkshop.Scan(_config.AppId, _config.SteamPath, _log);
+        var scan = SteamWorkshop.Scan(_config.AppId, _config.SteamPath, _log, default, _scanWarnings);
         var content = new Dictionary<uint, WorkshopItem>();
         foreach (var item in scan.Items)
             content[item.Id] = item;
@@ -1287,10 +1326,20 @@ public sealed class GuardEngine
             }
         }
 
+        if (scan.Complete)
+            _scanWarnings.Reset();
+
         if (incomplete.Count > 0 && scan.Complete)
         {
             scan = new WorkshopScan(scan.Items, false, scan.SkippedLibraries.Concat(incomplete).ToList());
-            _log.Warn($"本轮工坊扫描不完整（ACF 读取失败），只补建影子，不回收孤儿影子：{string.Join("；", incomplete)}");
+            // v1.2.1：同样走去重闸，ACF 长期读不到时不再每轮刷一条。
+            var message = $"本轮工坊扫描不完整（ACF 读取失败），只补建影子，不回收孤儿影子：{string.Join("；", incomplete)}";
+            if (_acfWarnings.ShouldLog(message, DateTime.UtcNow))
+                _log.Warn(message);
+        }
+        else
+        {
+            _acfWarnings.Reset();
         }
 
         lock (_indexGate)

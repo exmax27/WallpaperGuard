@@ -2837,6 +2837,63 @@ private static void RunP9()
                 gateEngine.StopAsync().GetAwaiter().GetResult();
             }
 
+            // ---- v1.2.1：刷屏告警降噪（刷新失败退避 + 同一组提示去重） ----
+            Section("P17 v1.2.1 刷新失败退避与告警去重");
+
+            // 刷新失败后的重排延迟：指数退避，上限 5 分钟。旧实现固定 10 秒，永远重排。
+            Equal(10, GuardEngine.RefreshBackoffSeconds(10, 1), "退避：第一次失败按基础延迟重排");
+            Equal(20, GuardEngine.RefreshBackoffSeconds(10, 2), "退避：第二次失败延迟翻倍");
+            Equal(40, GuardEngine.RefreshBackoffSeconds(10, 3), "退避：第三次失败再翻倍");
+            Equal(300, GuardEngine.RefreshBackoffSeconds(10, 10), "退避：有上限，不会无限翻倍");
+            Equal(300, GuardEngine.RefreshBackoffSeconds(3600, 1), "退避：基础延迟本身超上限时也压到上限");
+            Equal(1, GuardEngine.RefreshBackoffSeconds(0, 1), "退避：基础延迟为 0 时抬到 1 秒");
+            Equal(1, GuardEngine.RefreshBackoffSeconds(-5, 1), "退避：基础延迟为负也抬到 1 秒");
+
+            // 同一组提示的闸门：同内容 30 分钟内只写一次，内容变了立刻写，超过 30 分钟重提醒一次。
+            var gate = new ScanWarningGate();
+            var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Check(gate.ShouldLog("A", t0), "闸门：第一次提示照常写");
+            Check(!gate.ShouldLog("A", t0.AddMinutes(1)), "闸门：同样的提示 30 分钟内不再写");
+            Check(gate.ShouldLog("B", t0.AddMinutes(1)), "闸门：提示内容变了立刻写（换了一个读不到的库）");
+            Check(!gate.ShouldLog("B", t0.AddMinutes(29)), "闸门：新提示同样去重");
+            Check(gate.ShouldLog("B", t0.AddMinutes(31)), "闸门：同样的提示超过 30 分钟再提醒一次");
+            gate.Reset();
+            Check(gate.ShouldLog("B", t0.AddMinutes(32)), "闸门：Reset 后立刻重新提示");
+
+            // 端到端：内容目录不存在的刷新失败只记一条 WARN。
+            // 旧实现每轮轮询（默认 2 秒）都把失败条目重排成「10 秒后重试」，于是每 10 秒刷一条，
+            // 12-12 当天实测 71 条；真实日志里 3087036699 就是这么刷出来的。
+            var noiseSteam = Path.Combine(root, "noise-steam");
+            var noiseConfig = new AppConfig
+            {
+                SteamPath = noiseSteam,
+                ShadowRoot = Path.Combine(root, "noise-shadow"),
+                BackupRoot = Path.Combine(root, "noise-backup")
+            };
+            Directory.CreateDirectory(noiseSteam);
+            WriteAcf(noiseSteam, new uint[] { 909 });
+            CreateContent(noiseSteam, 909);
+
+            var noiseLog = new Logger(Path.Combine(root, "noise-logs"));
+            var noiseEngine = new GuardEngine(noiseConfig, noiseLog, new TestNotifier(),
+                Path.Combine(root, "noise-state.json"));
+            try
+            {
+                Directory.Delete(Path.Combine(noiseSteam, "steamapps", "workshop", "content", "431960", "909"), true);
+                noiseEngine.HandleEventAsync(
+                    new WorkshopLogEvent(LogEventKind.ChangedCached, 909, null, "", 1, null)).GetAwaiter().GetResult();
+                for (var round = 0; round < 3; round++)
+                    Equal(1, noiseEngine.ProcessPendingUpdatesAsync(force: true).GetAwaiter().GetResult(),
+                        "刷新失败时待办留着，每一轮仍被处理一次");
+                var noiseText = File.ReadAllText(noiseLog.CurrentLogPath);
+                Equal(1, noiseText.Split('\n').Count(l => l.Contains("工坊更新无法刷新：909", StringComparison.Ordinal)),
+                    "同一张刷新失败只记一条 WARN（不再每 10 秒刷屏）");
+            }
+            finally
+            {
+                noiseEngine.StopAsync().GetAwaiter().GetResult();
+            }
+
             // ---- v1.1.25 审计修复（引擎侧） ----
             Section("P17 v1.1.25 审计修复（引擎侧）");
 
