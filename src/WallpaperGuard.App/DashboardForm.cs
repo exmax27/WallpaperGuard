@@ -141,7 +141,7 @@ internal sealed class DashboardForm : Form
 
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
-        Text = "WallpaperGuard 壁纸保护";
+        Text = DashboardText.MainWindowTitle(AppInfo.Version);
         Icon = AppIcon.App;
         DoubleBuffered = true;
         KeyPreview = true;
@@ -218,6 +218,17 @@ internal sealed class DashboardForm : Form
             BackColor = UiTheme.Surface
         };
 
+        // 版本号跟标题同一行，字号小一号、用次要文字色；位置在标题宽度确定后由 PlacePill 对齐。
+        var versionLabel = new Label
+        {
+            Text = DashboardText.VersionLabel(AppInfo.Version),
+            AutoSize = true,
+            Font = UiTheme.Font(9f),
+            ForeColor = UiTheme.TextMuted,
+            BackColor = UiTheme.Surface,
+            AccessibleName = "版本号"
+        };
+
         _phasePill = new StatusPill
         {
             Text = "初始化",
@@ -242,14 +253,19 @@ internal sealed class DashboardForm : Form
             _helpButton.Location = new Point(
                 Math.Max(UiScale.Px(20), pillLeft - _helpButton.Width - UiScale.Px(12)),
                 Math.Max(0, (header.ClientSize.Height - _helpButton.Height) / 2));
+            versionLabel.Location = new Point(
+                title.Right + UiScale.Px(10),
+                title.Top + Math.Max(0, (title.Height - versionLabel.Height) / 2));
         }
 
         header.Resize += (_, _) => PlacePill();
         _phasePill.SizeChanged += (_, _) => PlacePill();
+        title.SizeChanged += (_, _) => PlacePill();
 
         header.Controls.Add(logo);
         header.Controls.Add(title);
         header.Controls.Add(subtitle);
+        header.Controls.Add(versionLabel);
         header.Controls.Add(_phasePill);
         header.Controls.Add(_helpButton);
         // 页头高度 92，胶囊与按钮都是 36 上下，先摆一次再挂 Resize（PlacePill 里会重算）。
@@ -577,6 +593,23 @@ internal sealed class DashboardForm : Form
             BackColor = UiTheme.Canvas
         };
 
+        // 项目仓库链接：摆在退出按钮左侧，点击用默认浏览器打开。
+        var repoLink = new LinkLabel
+        {
+            Text = DashboardText.RepositoryLinkText,
+            AutoSize = true,
+            Font = UiTheme.Font(9f),
+            LinkColor = UiTheme.Accent,
+            ActiveLinkColor = UiTheme.AccentHover,
+            VisitedLinkColor = UiTheme.Accent,
+            LinkBehavior = LinkBehavior.HoverUnderline,
+            BackColor = UiTheme.Canvas,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            AccessibleName = "GitHub 仓库链接"
+        };
+        _tip.SetToolTip(repoLink, DashboardText.RepositoryTooltip);
+        repoLink.LinkClicked += (_, _) => OpenRepository();
+
         var exitButton = UiTheme.Button("退出程序");
         exitButton.Location = new Point(UiScale.Px(760), UiScale.Px(10));
         exitButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -584,6 +617,7 @@ internal sealed class DashboardForm : Form
 
         panel.Controls.Add(_autoStartCheck);
         panel.Controls.Add(_resultLabel);
+        panel.Controls.Add(repoLink);
         panel.Controls.Add(exitButton);
 
         void LayoutFooter()
@@ -591,14 +625,16 @@ internal sealed class DashboardForm : Form
             // 复选框 AutoSize 的宽度要等布局完成才稳定，因此按实测宽度推结果文案的起点。
             var textLeft = _autoStartCheck.Right + UiScale.Px(20);
             var buttonY = Math.Max(0, (panel.ClientSize.Height - exitButton.Height) / 2);
-            _resultLabel.Location = new Point(textLeft, buttonY + UiScale.Px(7));
-            _resultLabel.Height = Math.Max(UiScale.Px(20), _resultLabel.Font.Height + UiScale.Px(4));
-            _resultLabel.Width = Math.Max(
-                UiScale.Px(80),
-                panel.ClientSize.Width - textLeft - exitButton.Width - UiScale.Px(16));
             exitButton.Location = new Point(
                 Math.Max(0, panel.ClientSize.Width - exitButton.Width),
                 buttonY);
+            var linkLeft = Math.Max(0, exitButton.Left - UiScale.Px(16) - repoLink.Width);
+            repoLink.Location = new Point(
+                linkLeft,
+                buttonY + Math.Max(0, (exitButton.Height - repoLink.Height) / 2));
+            _resultLabel.Location = new Point(textLeft, buttonY + UiScale.Px(7));
+            _resultLabel.Height = Math.Max(UiScale.Px(20), _resultLabel.Font.Height + UiScale.Px(4));
+            _resultLabel.Width = Math.Max(UiScale.Px(80), linkLeft - textLeft - UiScale.Px(12));
         }
 
         _layoutFooter = LayoutFooter;
@@ -947,6 +983,19 @@ internal sealed class DashboardForm : Form
         {
             _wizardOpen = false;
         }
+    }
+
+    private void OpenRepository()
+    {
+        var (ok, error) = ShellLauncher.OpenUrl(DashboardText.RepositoryUrl);
+        if (ok)
+        {
+            _log.Info("已打开 GitHub 仓库：" + DashboardText.RepositoryUrl);
+            return;
+        }
+
+        _log.Warn("打开 GitHub 仓库失败：" + error);
+        SetResult(DashboardText.RepositoryOpenFailed(error), true);
     }
 
     private void OpenDirectory(string path)

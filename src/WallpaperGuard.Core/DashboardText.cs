@@ -7,6 +7,49 @@ namespace WallpaperGuard.Core;
 /// </summary>
 public static class DashboardText
 {
+    // ===== 项目信息：版本号与 GitHub 仓库链接 =====
+
+    /// <summary>项目 GitHub 仓库地址。</summary>
+    public const string RepositoryUrl = "https://github.com/exmax27/WallpaperGuard";
+
+    /// <summary>主界面页脚可点击的仓库链接文案。</summary>
+    public const string RepositoryLinkText = "GitHub 仓库";
+
+    /// <summary>仓库链接的悬停提示。</summary>
+    public static string RepositoryTooltip => "在浏览器中打开 GitHub 仓库：" + RepositoryUrl;
+
+    /// <summary>主界面标题栏文字；有版本号时附在标题后。</summary>
+    public static string MainWindowTitle(string? version)
+    {
+        var label = VersionLabel(version);
+        return label.Length == 0 ? "WallpaperGuard 壁纸保护" : "WallpaperGuard 壁纸保护 " + label;
+    }
+
+    /// <summary>版本号标签：去掉构建元数据（+提交号）并加 v 前缀；读不到时返回空串。</summary>
+    public static string VersionLabel(string? version)
+    {
+        var trimmed = (version ?? string.Empty).Trim();
+        if (trimmed.Length > 0)
+        {
+            var plus = trimmed.IndexOf('+');
+            if (plus >= 0)
+                trimmed = trimmed[..plus].TrimEnd();
+        }
+
+        if (trimmed.Length == 0)
+            return string.Empty;
+        if (trimmed[0] is 'v' or 'V')
+            trimmed = trimmed[1..].TrimStart();
+        return trimmed.Length == 0 ? string.Empty : "v" + trimmed;
+    }
+
+    /// <summary>打开仓库链接失败时显示在页脚的提示。</summary>
+    public static string RepositoryOpenFailed(string? error)
+    {
+        var reason = string.IsNullOrWhiteSpace(error) ? "未知原因" : error!.Trim();
+        return "打开 GitHub 仓库失败：" + reason;
+    }
+
     public static string Phase(GuardStatus status) =>
         string.IsNullOrWhiteSpace(status.Phase) ? "未知" : status.Phase;
 

@@ -1659,7 +1659,7 @@ namespace WallpaperGuard.Setup
             {
                 var version = Assembly.GetExecutingAssembly().GetName().Version;
                 return version == null
-                    ? "1.2.2"
+                    ? "1.3.0"
                     : version.Major + "." + version.Minor + "." + version.Build;
             }
         }

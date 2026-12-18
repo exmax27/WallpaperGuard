@@ -3,10 +3,15 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
 # -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
+# -RuntimeVersion：自包含包携带的运行时补丁号；默认留空，自动选择本机同时具备的 8.0.x。
 param(
-  [string]$Version = '1.2.2',
+  [string]$Version = '1.3.0',
   [switch]$SelfContained,
-  [string]$RuntimeVersion = '8.0.23'
+  [string]$RuntimeVersion = '',
+  [string]$SignCertPath = '',
+  [string]$SignCertPassword = '',
+  [string]$SignCertThumbprint = '',
+  [string]$TimestampUrl = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -25,6 +30,67 @@ $declaredVersion = ([xml](Get-Content $csprojPath -Raw)).Project.PropertyGroup.V
                    Where-Object { $_ } | Select-Object -First 1
 if ($declaredVersion -ne $Version) {
   throw ('安装包版本 ' + $Version + ' 与主程序 csproj 的 <Version>' + $declaredVersion + '</Version> 不一致；先把两处统一再打包。')
+}
+
+# 代码签名（可选）：拿到受信任 CA 签发的代码签名证书后才传，否则产物保持未签名。
+# PFX 与证书存储指纹二选一；密码/路径可走环境变量，避免出现在命令行历史里。
+$signPfx = if ([string]::IsNullOrWhiteSpace($SignCertPath)) { $env:WALLPAPERGUARD_SIGN_CERT } else { $SignCertPath }
+$signPwd = if ([string]::IsNullOrWhiteSpace($SignCertPassword)) { $env:WALLPAPERGUARD_SIGN_CERT_PASSWORD } else { $SignCertPassword }
+$signThumb = if ([string]::IsNullOrWhiteSpace($SignCertThumbprint)) { $env:WALLPAPERGUARD_SIGN_CERT_THUMBPRINT } else { $SignCertThumbprint }
+$signTimestamp = if ([string]::IsNullOrWhiteSpace($TimestampUrl)) { 'http://timestamp.digicert.com' } else { $TimestampUrl }
+$signEnabled = $false
+$signTool = $null
+
+if (-not [string]::IsNullOrWhiteSpace($signPfx) -and -not [string]::IsNullOrWhiteSpace($signThumb)) {
+  throw '代码签名：-SignCertPath 与 -SignCertThumbprint 只能二选一。'
+}
+
+if (-not [string]::IsNullOrWhiteSpace($signPfx) -or -not [string]::IsNullOrWhiteSpace($signThumb)) {
+  if (-not [string]::IsNullOrWhiteSpace($signPfx) -and -not (Test-Path -LiteralPath $signPfx)) {
+    throw ('代码签名证书不存在：' + $signPfx)
+  }
+  if (-not [string]::IsNullOrWhiteSpace($signThumb)) {
+    $signThumb = ($signThumb -replace '\s', '').ToUpperInvariant()
+    if (-not (Test-Path ('Cert:\CurrentUser\My\' + $signThumb))) {
+      throw ('证书存储 CurrentUser\My 中找不到指纹为 ' + $signThumb + ' 的代码签名证书；请先导入证书或改用 -SignCertPath。')
+    }
+  }
+  $signToolCmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+  if ($signToolCmd) {
+    $signTool = $signToolCmd.Source
+  } else {
+    $kitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    if (Test-Path $kitsBin) {
+      $signTool = Get-ChildItem $kitsBin -Directory |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
+        Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+    }
+  }
+  if (-not $signTool) {
+    throw '找不到 signtool.exe：请安装 Windows SDK（包含 Signing Tools for Desktop Apps）。'
+  }
+  $signEnabled = $true
+  Write-Host ('代码签名：已启用（' + $signTool + '）')
+} else {
+  Write-Host '代码签名：未提供证书，产物保持未签名（SmartScreen 会提示未知发布者）。'
+}
+
+function Sign-Artifact([string]$file) {
+  if (-not $signEnabled) { return }
+  if (-not (Test-Path -LiteralPath $file)) { throw ('待签名文件不存在：' + $file) }
+  $signArgs = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/tr', $signTimestamp)
+  if (-not [string]::IsNullOrWhiteSpace($signPfx)) {
+    $signArgs += @('/f', $signPfx)
+    if (-not [string]::IsNullOrWhiteSpace($signPwd)) { $signArgs += @('/p', $signPwd) }
+  } else {
+    $signArgs += @('/sha1', $signThumb)
+  }
+  $signArgs += $file
+  & $signTool @signArgs
+  if ($LASTEXITCODE -ne 0) { throw ('代码签名失败：' + $file) }
+  Write-Host ('已签名：' + (Split-Path -Leaf $file))
 }
 
 # 1) 找 Roslyn 编译器
@@ -48,6 +114,9 @@ try {
   & dotnet publish 'src\WallpaperGuard.App\WallpaperGuard.App.csproj' -c Release -r win-x64 --self-contained false -o dist *> $null
   if ($LASTEXITCODE -ne 0) { throw '主程序发布失败' }
 } finally { Pop-Location }
+
+# 主程序 exe 必须先签名再打进安装包，否则装出来的程序仍带“未知发布者”。
+Sign-Artifact (Join-Path $dist 'WallpaperGuard.exe')
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
@@ -97,6 +166,27 @@ function Read-JsonFile([string]$path) {
 $resourceLines = New-Object 'System.Collections.Generic.List[string]'
 
 if ($SelfContained) {
+  # 运行时补丁号不能写死：CI 的 windows-latest 与开发机安装的 8.0.x 补丁版本未必一致。
+  # 默认选择本机同时具备 core / windowsdesktop / hostfxr 的最高 8.0.x；显式传 -RuntimeVersion 时仍按传入值校验。
+  if ([string]::IsNullOrWhiteSpace($RuntimeVersion)) {
+    $dotnetRoot = Join-Path $env:ProgramFiles 'dotnet'
+    $coreRoot = Join-Path $dotnetRoot 'shared\Microsoft.NETCore.App'
+    $wdeRoot  = Join-Path $dotnetRoot 'shared\Microsoft.WindowsDesktop.App'
+    $hostRoot = Join-Path $dotnetRoot 'host\fxr'
+    if (Test-Path $coreRoot) {
+      $RuntimeVersion = Get-ChildItem $coreRoot -Directory |
+        ForEach-Object { $_.Name } |
+        Where-Object { $_ -match '^8\.0\.\d+$' } |
+        Where-Object { (Test-Path (Join-Path $wdeRoot $_)) -and (Test-Path (Join-Path $hostRoot $_)) } |
+        Sort-Object { [version]$_ } -Descending |
+        Select-Object -First 1
+    }
+    if (-not $RuntimeVersion) {
+      throw '找不到可用的 .NET 8 桌面运行时（需要同一补丁版本的 Microsoft.NETCore.App、Microsoft.WindowsDesktop.App 与 host\fxr）。请安装 .NET 8 桌面运行时，或用 -RuntimeVersion 指定已安装的版本。'
+    }
+    Write-Host ("自包含运行时：自动选择 " + $RuntimeVersion)
+  }
+
   # 3) 拼扁平自包含负载：主程序 + 共享框架（平铺）+ hostfxr，再生成自洽的 deps/runtimeconfig
   Write-Host '== 2/4 组装自包含负载 =='
   $sharedRoot = Join-Path $env:ProgramFiles 'dotnet\shared'
@@ -200,6 +290,7 @@ if ($SelfContained) {
 
   $appBundle = Join-Path $bundleDir 'WallpaperGuard.exe'
   if (-not (Test-Path $appBundle)) { throw "单文件产物不存在：$appBundle" }
+  Sign-Artifact $appBundle
 
   # 4) 装进 payload.bundle：一个 zip，但只放这一个条目——条目名就是安装相对路径，
   # 安装器原样解出来，安装目录里就只有 WallpaperGuard.exe（+ 卸载器 + 使用说明）。
@@ -276,6 +367,9 @@ $lines.Add('/resource:"' + $manualCopy + '",payload.manual')
 & dotnet $csc "@$rsp"
 if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
 
+# 最后签名安装包本身；安装器会把自己复制成 WallpaperGuard-Uninstall.exe，卸载器也随签名生效。
+Sign-Artifact $exePath
+
 $info = Get-Item $exePath
 Write-Host ''
 Write-Host '----------------------------------------'
@@ -283,6 +377,7 @@ Write-Host ('产物：' + $info.FullName)
 Write-Host ('类型：' + $(if ($SelfContained) { '自包含（内含 .NET ' + $RuntimeVersion + ' 运行时）' } else { '框架依赖（目标机需装 .NET 8 桌面运行时）' }))
 Write-Host ('大小：' + [math]::Round($info.Length / 1MB, 2) + ' MB (' + $info.Length + ' 字节)')
 Write-Host ('版本：' + $info.VersionInfo.FileVersion)
+Write-Host ('签名：' + $(if ($signEnabled) { '已签名（SHA256）' } else { '未签名（未提供证书）' }))
 if ($info.VersionInfo.FileVersion -notlike ($Version + '*')) {
   throw ('安装包版本元数据是 ' + $info.VersionInfo.FileVersion + '，与 -Version ' + $Version + ' 不一致')
 }

@@ -1124,6 +1124,23 @@ internal static class Program
             "备份 1 张，共 2 个文件，占用 1 KB",
             DashboardText.BackupUsageDetail(new BackupInventory(1, 2, 1024), "D:\bak"),
             "容量明细不含最大一张");
+
+        // 版本号与仓库链接（v1.3.0）：界面展示的纯文本全部由 DashboardText 生成。
+        Equal("https://github.com/exmax27/WallpaperGuard", DashboardText.RepositoryUrl, "仓库地址");
+        Equal("GitHub 仓库", DashboardText.RepositoryLinkText, "仓库链接文案");
+        Equal(
+            "在浏览器中打开 GitHub 仓库：https://github.com/exmax27/WallpaperGuard",
+            DashboardText.RepositoryTooltip,
+            "仓库链接悬停提示");
+        Equal("v1.3.0", DashboardText.VersionLabel("1.3.0"), "版本号加 v 前缀");
+        Equal("v1.3.0", DashboardText.VersionLabel("1.3.0+abc123"), "版本号去掉构建元数据");
+        Equal("v1.3.0", DashboardText.VersionLabel(" v1.3.0 "), "版本号去空白与重复 v");
+        Equal(string.Empty, DashboardText.VersionLabel(null), "空版本号返回空串");
+        Equal(string.Empty, DashboardText.VersionLabel("   "), "空白版本号返回空串");
+        Equal("WallpaperGuard 壁纸保护 v1.3.0", DashboardText.MainWindowTitle("1.3.0"), "标题带版本号");
+        Equal("WallpaperGuard 壁纸保护", DashboardText.MainWindowTitle(null), "无版本号时标题不变");
+        Equal("打开 GitHub 仓库失败：未知原因", DashboardText.RepositoryOpenFailed(" "), "打开仓库失败无原因");
+        Equal("打开 GitHub 仓库失败：boom", DashboardText.RepositoryOpenFailed(" boom "), "打开仓库失败原因");
     }
 
 private static void RunP9()
