@@ -3,10 +3,11 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Setup\build-installer.ps1 -SelfContained
 # -SelfContained：把 .NET 8 桌面运行时一起打进安装包（约 70 MB），目标机不需要预装 .NET。
+# -RuntimeVersion：自包含包携带的运行时补丁号；默认留空，自动选择本机同时具备的 8.0.x。
 param(
   [string]$Version = '1.3.0',
   [switch]$SelfContained,
-  [string]$RuntimeVersion = '8.0.23',
+  [string]$RuntimeVersion = '',
   [string]$SignCertPath = '',
   [string]$SignCertPassword = '',
   [string]$SignCertThumbprint = '',
@@ -165,6 +166,27 @@ function Read-JsonFile([string]$path) {
 $resourceLines = New-Object 'System.Collections.Generic.List[string]'
 
 if ($SelfContained) {
+  # 运行时补丁号不能写死：CI 的 windows-latest 与开发机安装的 8.0.x 补丁版本未必一致。
+  # 默认选择本机同时具备 core / windowsdesktop / hostfxr 的最高 8.0.x；显式传 -RuntimeVersion 时仍按传入值校验。
+  if ([string]::IsNullOrWhiteSpace($RuntimeVersion)) {
+    $dotnetRoot = Join-Path $env:ProgramFiles 'dotnet'
+    $coreRoot = Join-Path $dotnetRoot 'shared\Microsoft.NETCore.App'
+    $wdeRoot  = Join-Path $dotnetRoot 'shared\Microsoft.WindowsDesktop.App'
+    $hostRoot = Join-Path $dotnetRoot 'host\fxr'
+    if (Test-Path $coreRoot) {
+      $RuntimeVersion = Get-ChildItem $coreRoot -Directory |
+        ForEach-Object { $_.Name } |
+        Where-Object { $_ -match '^8\.0\.\d+$' } |
+        Where-Object { (Test-Path (Join-Path $wdeRoot $_)) -and (Test-Path (Join-Path $hostRoot $_)) } |
+        Sort-Object { [version]$_ } -Descending |
+        Select-Object -First 1
+    }
+    if (-not $RuntimeVersion) {
+      throw '找不到可用的 .NET 8 桌面运行时（需要同一补丁版本的 Microsoft.NETCore.App、Microsoft.WindowsDesktop.App 与 host\fxr）。请安装 .NET 8 桌面运行时，或用 -RuntimeVersion 指定已安装的版本。'
+    }
+    Write-Host ("自包含运行时：自动选择 " + $RuntimeVersion)
+  }
+
   # 3) 拼扁平自包含负载：主程序 + 共享框架（平铺）+ hostfxr，再生成自洽的 deps/runtimeconfig
   Write-Host '== 2/4 组装自包含负载 =='
   $sharedRoot = Join-Path $env:ProgramFiles 'dotnet\shared'
