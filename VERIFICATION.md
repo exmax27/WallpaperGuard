@@ -1611,7 +1611,7 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - 证书存储 `Cert:\CurrentUser\My` 与 `Cert:\LocalMachine\My` 均无代码签名证书，因此最终两包仍为 `NotSigned`，SmartScreen 的“未知发布者”提示不能靠当前产物消除；脚本已提供 `-SignCertPath` / `-SignCertThumbprint` / 环境变量方式，待有受信任 CA 证书后重出即可。
 - `tools/Setup/build-installer.ps1` 编辑后丢失 UTF-8 BOM，Windows PowerShell 5.1 `Parser::ParseFile` 曾报大量中文语法错误；补回 `EF BB BF` 后输出 `PARSE_OK`，脚本实际出包退出码 0。
 
-### 30.5 未做项与原因
+### 30.5 部署与未做项
 
-- **未做 96/144 DPI 截图复核**：真实实例 PID 13476（`D:\WallpaperGuard\app\WallpaperGuard.exe`，v1.2.2.0）占用 `Global\WallpaperGuard.SingleInstance`，未获用户停实例授权；布局已用 `UiScale.Px` 与实测宽度重排，自检覆盖文案。
-- **未部署**：真实安装位仍是 v1.2.2.0；本轮只完成源码、文档、两种 1.3.0 安装包与隔离验收。
+- **已部署（2026-12-18 19:08，用户 m00357「先部署吧」）**：`tools/deploy/deploy-app.ps1` 停旧实例 PID 13476 → 整份备份 1.2.2.0 为 `D:\WallpaperGuard\app.bak-v122`（7 文件）→ 覆盖 7 文件 → 重启 PID 19128、`RUN_VERSION=1.3.0.0`；`WallpaperGuard.exe` / dll / Core 与 dist 逐位相同（`5C7FDE236CDC2D56` / `35236EEBBA8B2EBA` / `CD94D31C1AC8061B`，533,504 B，图标 32x32）；配置 SHA16 前后 `FF450C07FD344B31`、影子 1123 → 1123；日志 8 行全 INFO（启动 / DPI 120 系数 1.25 客户区 1125x850 / 自启动已是当前命令 / 托盘 4 条状态），无 WARN/ERROR。
+- **未做 96/144 DPI 截图复核**：部署前真实实例占用 `Global\WallpaperGuard.SingleInstance`，未获停实例授权；部署后尝试用 `.test-temp/capture-v130.ps1` 对已运行 1.3.0 实例做只读截图，但 auto-mode 拒绝 `danger-full-access` 提权，脚本未运行；布局已用 `UiScale.Px` 与实测宽度重排，自检覆盖文案。

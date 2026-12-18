@@ -1,9 +1,9 @@
 # PROGRESS.md — 当前进度
 
 > 回答三件事：**现在什么状态**、**改 X 去哪**、**还差什么**。其余文档各管一块、都有独有信息：命令与规矩 → `AGENTS.md`；每版为什么这么改 → `CHANGELOG.md`；证据与被排除的假设 → `VERIFICATION.md`；历史门禁数字 → `PROGRESS-ARCHIVE.md`；性能逐轮实测 → `PERF-HISTORY.md`；要不要做某功能 → `PRD.md` 第 9 节；部署 / 回滚 → `HANDOFF.md`；审计 / 收尾验收 / 性能优化三份操作手册 → `AUDIT.md`、`check.md`、`PERF.md`（完整分工见 `AGENTS.md` 第 0 节）。
-> 最后更新：2026-12-18（v1.3.0 已出包、未部署）—— **v1.3.0：主界面标题显示版本号 + 页脚 GitHub 仓库链接 + 可选代码签名流程 + MIT LICENSE**。真实安装位仍是 **v1.2.2.0**（12-12 19:05 部署，旧版 1.2.0.0 整份备份 `app.bak-v120`），见第 0.1 / 0.1.1 / 0.2 节。
+> 最后更新：2026-12-18（v1.3.0 已部署）—— **v1.3.0：主界面标题显示版本号 + 页脚 GitHub 仓库链接 + 可选代码签名流程 + MIT LICENSE**。真实安装位为 **v1.3.0.0**（12-18 19:08 部署，用户 m00357「先部署吧」，旧版 1.2.2.0 整份备份 `app.bak-v122`），见第 0.1 / 0.1.1 / 0.2 节。
 
-## 0.1 这一版：v1.3.0（版本号 + GitHub 仓库链接 + LICENSE + 可选签名；2026-12-18，已出包，未部署）
+## 0.1 这一版：v1.3.0（版本号 + GitHub 仓库链接 + LICENSE + 可选签名；2026-12-18，已部署）
 
 **用户要求**：在软件界面增加版本号显示，并在合适位置添加 GitHub 仓库链接 `https://github.com/exmax27/WallpaperGuard`；随后要求同时解决安装包未代码签名与仓库缺少 LICENSE 两个问题。
 
@@ -23,7 +23,7 @@
 
 **代码签名的边界**：当前机器没有受信任 CA 的代码签名证书，1.3.0 两种安装包仍为 `NotSigned`，SmartScreen 的「未知发布者」提示无法靠代码消除；脚本已支持 `-SignCertPath` / `-SignCertThumbprint` 或环境变量 `WALLPAPERGUARD_SIGN_CERT` / `WALLPAPERGUARD_SIGN_CERT_PASSWORD` / `WALLPAPERGUARD_SIGN_CERT_THUMBPRINT` 启用 SHA256 签名与时间戳。拿到受信任证书后重新出包即可，无需改代码。**SignPath Foundation 开源免费签名申请准备**：已补公开的 `CODE_SIGNING_POLICY.md` / `PRIVACY_POLICY.md` 与 GitHub Actions 构建工作流；仓库尚未配置 git remote，需用户把仓库推到 GitHub 并启用 2FA、发布 Release 后，再在 signpath.org 提交申请。
 
-**门禁（2026-12-18 实测）**：App 与 SelfTest 构建均 **0 警告 0 错误**；`SelfTest --phase all` → **782 项 / 0 失败 / 退出码 0**；两种安装包重出：`WallpaperGuard-Setup-1.3.0.exe` 4,316,672 B（`5126D3C126A7D483`）、`-1.3.0-selfcontained.exe` 70,955,008 B（`0458FC9713B1A2B0`），FileVersion 均 1.3.0.0、图标 32x32、签名均为 NotSigned；`dist\WallpaperGuard.exe` 533,504 B（`5C7FDE236CDC2D56`）、`WallpaperGuard.dll` 3,174,912 B（`35236EEBBA8B2EBA`）、`WallpaperGuard.Core.dll` 165,888 B（`CD94D31C1AC8061B`）。隔离安装验收（`.test-temp/gate130-accept.ps1`）：框架依赖 8 文件、自包含 4 文件，均 1.3.0.0、说明书 v1.3.0（2026-12-18），两包 `--uninstall-cleanup --keep-data` 退出码 0；真实安装位与配置未触碰。**未做 96/144 DPI 截图复核**：真实实例 PID 13476 占用单实例互斥量，停实例/覆盖安装未获授权。**未部署**，真实安装位仍为 v1.2.2.0。
+**门禁（2026-12-18 实测）**：App 与 SelfTest 构建均 **0 警告 0 错误**；`SelfTest --phase all` → **782 项 / 0 失败 / 退出码 0**；两种安装包重出：`WallpaperGuard-Setup-1.3.0.exe` 4,316,672 B（`5126D3C126A7D483`）、`-1.3.0-selfcontained.exe` 70,955,008 B（`0458FC9713B1A2B0`），FileVersion 均 1.3.0.0、图标 32x32、签名均为 NotSigned；`dist\WallpaperGuard.exe` 533,504 B（`5C7FDE236CDC2D56`）、`WallpaperGuard.dll` 3,174,912 B（`35236EEBBA8B2EBA`）、`WallpaperGuard.Core.dll` 165,888 B（`CD94D31C1AC8061B`）。隔离安装验收（`.test-temp/gate130-accept.ps1`）：框架依赖 8 文件、自包含 4 文件，均 1.3.0.0、说明书 v1.3.0（2026-12-18），两包 `--uninstall-cleanup --keep-data` 退出码 0；隔离验收期间真实安装位与配置未触碰。**已部署（2026-12-18 19:08，用户 m00357「先部署吧」）**：旧版 1.2.2.0 整份备份 `app.bak-v122`（7 文件），覆盖 7 文件后实例 1.3.0.0；配置 SHA16 前后 `FF450C07FD344B31`、影子 1123 → 1123、三个二进制与 dist 逐位相同、新实例日志 8 行全 INFO 无 WARN/ERROR。**未做 96/144 DPI 截图复核**：部署前真实实例占用单实例互斥量；部署后尝试只读截图被 auto-mode 拒绝提权，未取得截图。
 
 ## 0.1.1 上一版：v1.2.2（自检不再误删真实影子根 + 影子根丢失时告警补标记；2026-12-12，已部署）
 
@@ -159,13 +159,13 @@
 
 ## 1. 一句话状态
 
-**能用；最新版 v1.3.0 已出包未部署（主界面版本号 + GitHub 仓库链接 + MIT LICENSE + 可选代码签名流程）；真实安装位仍是 v1.2.2.0（正在保护 1120 张影子）**：`D:\WallpaperGuard\app` 现为 **v1.2.2.0**（2026-12-12 19:05 部署，用户 m03311「部署」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.2.0.0 整份备份为 `app.bak-v120`，7 文件）。部署后实测：配置 SHA16 前后都是 `FF450C07FD344B31`、影子 **1120 → 1120**、三二进制与 `dist\` 逐位相同、新实例启动日志 8 行全是 INFO（无 WARN / ERROR / 自愈 / 全量重建），`.wallpaperguard-shadow` 归属标记在 19:05:51.887 由 `RestoreMarker` 自动补写（114 B）。**v1.2.2（12-12 出包，未部署）修的是自检自己闯的祸**：`SelfTest` 的 `RunP18` case4 用空配置跑卸载清理，缺字段反序列化出**出厂默认影子路径**，把本机真实影子根整根删了——当天六次「自动对账：发现 1120 张全缺 → 全量重建」全是这么来的（详见第 0.1.1 节）。现在 case4 改用沙箱内自建影子根，生产侧另加两道加固：配置没显式写 `ShadowRoot` 就**不按默认路径删**；自动对账发现「索引里有、磁盘上一张都没有」时记 **ERROR** 并补写归属标记，不再静默全量重建。**v1.2.1（12-12 出包，未部署）做日志降噪**：刷新失败改指数退避（10→20→40…300 秒封顶）且同一张只提示一次；「扫描不完整 / ACF 读取失败 / 跳过孤儿回收」三条提示各走一个 `ScanWarningGate`，同一条消息 30 分钟内只写一次。两版行为都不变，配置/影子/备份目录全照用，装上就是覆盖安装。库里那条失效的 `E:\SteamLibrary` 登记（每 2 分钟一条噪声的唯一来源）已于 16:38 删掉，见第 0.2 节。
+**能用；最新版 v1.3.0 已部署（主界面版本号 + GitHub 仓库链接 + MIT LICENSE + 可选代码签名流程）；真实安装位为 v1.3.0.0（正在保护 1123 张影子）**：`D:\WallpaperGuard\app` 现为 **v1.3.0.0**（2026-12-18 19:08 部署，用户 m00357「先部署吧」，脚本 `tools/deploy/deploy-app.ps1`；旧版 1.2.2.0 整份备份为 `app.bak-v122`，7 文件）。部署后实测：配置 SHA16 前后都是 `FF450C07FD344B31`、影子 **1123 → 1123**、三个二进制与 `dist\` 逐位相同、新实例启动日志 8 行全是 INFO（无 WARN / ERROR / 自愈 / 全量重建）。**v1.2.2（12-12 出包，已部署后被 1.3.0 覆盖）修的是自检自己闯的祸**：`SelfTest` 的 `RunP18` case4 用空配置跑卸载清理，缺字段反序列化出**出厂默认影子路径**，把本机真实影子根整根删了——当天六次「自动对账：发现 1120 张全缺 → 全量重建」全是这么来的（详见第 0.1.1 节）。现在 case4 改用沙箱内自建影子根，生产侧另加两道加固：配置没显式写 `ShadowRoot` 就**不按默认路径删**；自动对账发现「索引里有、磁盘上一张都没有」时记 **ERROR** 并补写归属标记，不再静默全量重建。**v1.2.1（12-12 出包，未部署）做日志降噪**：刷新失败改指数退避（10→20→40…300 秒封顶）且同一张只提示一次；「扫描不完整 / ACF 读取失败 / 跳过孤儿回收」三条提示各走一个 `ScanWarningGate`，同一条消息 30 分钟内只写一次。两版行为都不变，配置/影子/备份目录全照用，装上就是覆盖安装。库里那条失效的 `E:\SteamLibrary` 登记（每 2 分钟一条噪声的唯一来源）已于 16:38 删掉，见第 0.2 节。
 
 ### 版本台账（一句话一版；为什么这么改看 `CHANGELOG.md` 对应小节）
 
 | 版本 | 一句话 | 自检项数 | 部署 |
 |---|---|---|---|
-| 1.3.0 | 主界面标题显示版本号、页脚「GitHub 仓库」链接；新增 MIT LICENSE；安装包脚本支持可选代码签名（当前无受信任证书，仍为 NotSigned） | **782** | **已出包未部署**（2026-12-18；真实安装位仍 1.2.2.0） |
+| 1.3.0 | 主界面标题显示版本号、页脚「GitHub 仓库」链接；新增 MIT LICENSE；安装包脚本支持可选代码签名（当前无受信任证书，仍为 NotSigned） | **782** | **已部署**（12-18 19:08，备份 `app.bak-v122`） |
 | 1.2.2 | 自检不再误删真实影子根（P18 case4 用空配置反序列化出出厂默认影子路径）；生产侧加固：配置没显式写 `ShadowRoot` 就不按默认路径删、对账发现「索引有/磁盘空」记 ERROR 并补归属标记 | **770** | **已部署**（12-12 19:05，备份 `app.bak-v120`） |
 | 1.2.1 | 日志降噪：工坊更新刷新失败改指数退避（10→20→40…300 秒封顶）+ 同一张只提示一次；三条「扫描不完整 / ACF 失败 / 跳过孤儿回收」提示各走一个闸门，同一条消息 30 分钟内只写一次 | **763** | 12-12 出包，**未单独部署**（被 1.2.2 直接取代，改动都在 1.2.2 里） |
 | 1.2.0 | 影子体检自愈（索引与磁盘不符且内容还在就按当前内容重建，内容读不到只告警不动）+ 版本号改语义化三段（1.2.0 起，安装包对升级/降级/重装只提示不拦） | **746** | **已部署**（12-12 15:41，备份 `app.bak-v1130`） |
@@ -201,14 +201,14 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.3.0**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`，与 `tools/Setup/build-installer.ps1` 默认值、`tools/Setup/Installer.cs` `AppVersion` 三处一致；两种 1.3.0 安装包已出，**未部署**，真实安装位仍是 v1.2.2.0） |
+| 版本 | **v1.3.0**（唯一来源：`src/WallpaperGuard.App/WallpaperGuard.App.csproj` 的 `<Version>`，与 `tools/Setup/build-installer.ps1` 默认值、`tools/Setup/Installer.cs` `AppVersion` 三处一致；两种 1.3.0 安装包已出，已部署到真实安装位） |
 | exe | `dist\WallpaperGuard.exe` = **1.3.0.0**，533,504 B，图标 32x32（`ExtractAssociatedIcon` 实测）；`WallpaperGuard.dll` **3,174,912 B** / `WallpaperGuard.Core.dll` **165,888 B**（1.3.0 新增 `AppInfo`、`OpenUrl` 与界面版本/仓库文案） |
-| 校验（SHA256 前 16 位） | exe **`5C7FDE236CDC2D56`** / dll **`35236EEBBA8B2EBA`** / Core **`CD94D31C1AC8061B`**（v1.3.0，未部署；真实安装位仍是 v1.2.2 的 exe `C0C7238B4B661F66` / dll `518CEE15078DE4D9` / Core `64492BA24308B5AF`） |
+| 校验（SHA256 前 16 位） | exe **`5C7FDE236CDC2D56`** / dll **`35236EEBBA8B2EBA`** / Core **`CD94D31C1AC8061B`**（v1.3.0，已部署；真实安装位与 dist 逐位相同） |
 | 安装包 | **1.3.0**：`installer\WallpaperGuard-Setup-1.3.0.exe` **4,316,672 B**（`5126D3C126A7D483`）/ `-1.3.0-selfcontained.exe` **70,955,008 B**（`0458FC9713B1A2B0`），FileVersion 均 1.3.0.0、未签名（NotSigned）；旧版 1.2.2 / 1.2.1 / 1.2.0 / 1.1.30 / 1.1.29 / 1.1.28 / 1.1.27 的包仍在 `installer\` 里可回退 |
 | 提交 | **v1.3.0：已提交**（标题「v1.3.0：主界面版本号与 GitHub 仓库链接 + MIT LICENSE + 可选代码签名流程」，2026-12-18，源码 + 版本三处 + 两种安装包脚本 + 文档）；**v1.2.2：已提交**（标题「v1.2.2：自检不再误删真实影子根（P18 空配置回退出厂默认路径）+ 影子根丢失时记 ERROR 并补归属标记」，2026-12-12，12 文件 +220/-38，含 `UninstallCleanup` 的 `shadowDeclared` 闸 + `DeclaresProperty`、`ShadowStore.RestoreMarker`、`GuardEngine` 对账告警、P18 case4/case4b + P17 4 条断言、版本号三处 + 五份文档；精确哈希看 `git log -1 --format=%h`）；**v1.2.1：已提交**（标题「v1.2.1：日志降噪（刷新失败指数退避 + 同组提示 30 分钟去重）」，2026-12-12，11 文件 +260/-35，含 `ScanWarningGate` 与 `RefreshBackoffSeconds` 两处新代码 + `RunP17` 新增 17 条断言 + 四份文档；精确哈希看 `git log -1 --format=%h`）；**v1.2.0：已提交**（标题「v1.2.0：影子体检自愈 + 版本号改语义化三段（含 v1.1.30 未提交的改动）」，2026-12-12，14 文件 +426/-66；同一次提交带上了 12-10 已部署但一直没提交的 v1.1.30 改动——`WorkshopLog.cs` 的删除指令统一备份；精确哈希看 `git log -1 --format=%h`；部署后另有一次文档提交，把安装位状态改成「已部署」并新增 `tools/deploy/deploy-app.ps1` 等 3 个脚本）；v1.1.28：已提交（提交标题「v1.1.28：自包含安装包收成单个 exe + 卸载结果窗口」，2026-12-07 20:26，单文件打包 + 卸载窗口 + dpiAware + 文档，14 个文件 +186/-36）；v1.1.27 的 `fe77ba9` → `8869103` → `d79f651` → `30b14bd` → `da279f6` 见 `PROGRESS-ARCHIVE.md` |
 | 开发/发布 | `D:\Work place\DSH\wallpaper` → `dist\` |
-| **安装位** | `D:\WallpaperGuard\app` —— **当前 v1.2.2.0**（2026-12-12 19:05 部署，用户 m03311「部署」，脚本 `tools/deploy/deploy-app.ps1`）；旧版 1.2.0.0 整份备份为 `app.bak-v120`（7 文件），再前的 1.1.30.0 为 `app.bak-v1130`（7 文件），再前的 1.1.29.0 为 `app.bak-v1129`（7 文件），再前的 1.1.28.0 为 `app.bak-v1128`（7 文件），再前的 1.1.27.0 为 `app.bak-v1127`（7 文件）。PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准（不是 PID） |
-| 回滚 | 把 `D:\WallpaperGuard\app.bak-v120`（1.2.0.0）整目录复制回 `app`；再往前的 `app.bak-v1130`（1.1.30.0）同理；更早的 `app.bak-v1129`(1.1.29) / `v1128`(1.1.28) / `v1127` / `v1125` / `v1124` / `v1123` / `v1122` / `v1121` / `v1119` / `v1118` / `v1117` / `v1116` / `v1115` / `v1114` / … / `v114` 同名同理 |
+| **安装位** | `D:\WallpaperGuard\app` —— **当前 v1.3.0.0**（2026-12-18 19:08 部署，用户 m00357「先部署吧」，脚本 `tools/deploy/deploy-app.ps1`）；旧版 1.2.2.0 整份备份为 `app.bak-v122`（7 文件），再前的 1.2.0.0 为 `app.bak-v120`（7 文件），再前的 1.1.30.0 为 `app.bak-v1130`（7 文件），再前的 1.1.29.0 为 `app.bak-v1129`（7 文件），再前的 1.1.28.0 为 `app.bak-v1128`（7 文件），再前的 1.1.27.0 为 `app.bak-v1127`（7 文件）。PID 每次重启都变，以 `Get-Process WallpaperGuard` 的 `Path` 是否以 `D:\WallpaperGuard\app\` 开头为准（不是 PID） |
+| 回滚 | 把 `D:\WallpaperGuard\app.bak-v122`（1.2.2.0）整目录复制回 `app`；再往前的 `app.bak-v120`（1.2.0.0）、`app.bak-v1130`（1.1.30.0）同理；更早的 `app.bak-v1129`(1.1.29) / `v1128`(1.1.28) / `v1127` / `v1125` / `v1124` / `v1123` / `v1122` / `v1121` / `v1119` / `v1118` / `v1117` / `v1116` / `v1115` / `v1114` / … / `v114` 同名同理 |
 | **运行时配置** | `%APPDATA%\WallpaperGuard\config.json`（**不是** `D:\WallpaperGuard\config.json`）；状态 `state.json`、日志 `logs\guard-yyyyMMdd.log` 同目录 |
 | 影子 | `D:\WallpaperGuard\shadow`（须与工坊内容同卷，现 1120 张） |
 | 备份 | `D:\steam\steamapps\common\wallpaper_engine\projects\myprojects` |
@@ -223,8 +223,8 @@
 | 自检 `--phase all`（v1.3.0） | **782 项 / 失败 0 / 退出码 0**（2026-12-18）——770 → 782 共 +12：`RunP8` 新增版本号格式化、主窗口标题、仓库链接/提示、打开失败提示等文案断言 |
 | 安装包（v1.3.0） | **4,316,672 B**（`5126D3C126A7D483`）/ **70,955,008 B**（`0458FC9713B1A2B0`），FileVersion 均 **1.3.0.0**、图标 32x32、签名状态 **NotSigned**；`dist\WallpaperGuard.exe` 533,504 B（`5C7FDE236CDC2D56`）、`WallpaperGuard.dll` 3,174,912 B（`35236EEBBA8B2EBA`）、`WallpaperGuard.Core.dll` 165,888 B（`CD94D31C1AC8061B`） |
 | 安装包验收（v1.3.0，隔离目录 `.test-temp\gate130`，脚本 `.test-temp\gate130-accept.ps1`） | 框架依赖装完 **8 文件**（7 个程序文件 + `install-manifest.txt`）、自包含装完 **4 文件**，两边 `WallpaperGuard.exe` FileVersion 都是 **1.3.0.0**、签名 NotSigned；包内说明书第 3 行 `v1.3.0`（2026-12-18）；从各自目录跑 `--uninstall-cleanup --install-dir <隔离目录> --keep-data` **两包都 exit 0**；真实安装位、真实配置与 `D:\WallpaperGuard\shadow` 全程未触碰 |
-| UI 截图复核（v1.3.0） | **未执行**：真实实例（`D:\WallpaperGuard\app\WallpaperGuard.exe`，PID 13476，v1.2.2.0）占用 `Global\WallpaperGuard.SingleInstance`，停实例做 96/144 DPI 截图未获用户授权；界面改动已接入并通过自检文案断言，截图复核待获授权或部署后补 |
-| 部署（v1.3.0） | **未部署**（等待用户明确授权）；真实安装位仍是 v1.2.2.0 |
+| UI 截图复核（v1.3.0） | **未执行**：部署前真实实例占用 `Global\WallpaperGuard.SingleInstance`，停实例做 96/144 DPI 截图未获授权；部署后尝试对已运行的 1.3.0 实例做只读截图，但 auto-mode 拒绝 `danger-full-access` 提权；界面改动已通过自检文案断言，截图待获授权或后续补 |
+| 部署（v1.3.0） | **已部署**（2026-12-18 19:08，用户 m00357「先部署吧」，脚本 `tools/deploy/deploy-app.ps1`）：旧版 1.2.2.0 整份备份 `app.bak-v122`（7 文件），覆盖后 `NEW_VERSION=1.3.0.0`、exe/dll/Core 与 dist 逐位相同、配置 SHA16 `FF450C07FD344B31` 前后一致、影子 1123 → 1123；新实例 PID 19128，启动日志 8 行全 INFO，无 WARN/ERROR |
 | 构建（v1.2.2） | **0 警告 0 错误**（2026-12-12 18:58：App 与 SelfTest 两个 csproj 都 exit 0） |
 | 自检 `--phase all`（v1.2.2） | **770 项 / 失败 0 / 退出码 0**（2026-12-12 18:58）——763 → 770 共 +7：`RunP18` case4 改写（+1「沙箱里的影子照删」）、新增 case4b（+2）、`RunP17` 新增 `RestoreMarker` 四条（+4） |
 | **回归验证（v1.2.2 的核心门禁）** | 修复前后各跑一次完整 `--phase all`，并测 `D:\WallpaperGuard\shadow`：**修复前跑完根被删（dirs=0 / 根不存在）**，修复后跑完仍是 `dirs=1120 idx=true`（18:5x 首次验证，19:03 提交后再复跑一次：**before 1120 / after 1120 / EXIT=0 / 770 项**）。此前六次「发现 1120 张全缺 → 全量重建」全部由这一条复现。归属标记 `.wallpaperguard-shadow` 当时仍缺（安装位跑的 1.2.0.0 没有 `RestoreMarker`）；**19:05 部署 1.2.2 后第一轮对账已自动补写**（114 B，C/M 时间 19:05:51.887，与启动同毫秒） |
