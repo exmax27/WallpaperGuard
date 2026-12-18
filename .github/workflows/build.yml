@@ -1,0 +1,73 @@
+name: build
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build app
+        run: dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release
+
+      - name: Build self-test
+        run: dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release
+
+      # 完整 --phase all 中的 P1 会读取本机真实 Steam 库，不适合在干净的 CI runner 上跑。
+      # 这里运行与环境无关的文案、命令行解析和单实例测试。
+      - name: Run portable self-test phases
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = 'tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll'
+          dotnet $dll --phase p8
+          if ($LASTEXITCODE -ne 0) { throw 'self-test p8 failed' }
+          dotnet $dll --phase p14
+          if ($LASTEXITCODE -ne 0) { throw 'self-test p14 failed' }
+          dotnet $dll --phase p15
+          if ($LASTEXITCODE -ne 0) { throw 'self-test p15 failed' }
+
+      - name: Build installers
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'framework-dependent installer build failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1 -SelfContained
+          if ($LASTEXITCODE -ne 0) { throw 'self-contained installer build failed' }
+
+      - name: Upload unsigned build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallpaperguard-unsigned
+          path: |
+            dist/**
+            installer/WallpaperGuard-Setup-*.exe
+          if-no-files-found: error
+
+      # SignPath Foundation 申请通过后，在发布分支/标签上增加：
+      #   1. 上传待签名产物并提交 SignPath signing request；
+      #   2. 由项目维护者人工审批；
+      #   3. 下载已签名产物，校验签名后再发布 GitHub Release。
+      # 在接入完成前，本工作流只产出未签名构建，不会声称已签名。

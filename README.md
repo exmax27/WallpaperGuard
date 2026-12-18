@@ -108,7 +108,7 @@ WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 
 > 如果启动时提示 `Access to the path '...\WallpaperGuard\logs' is denied`，说明当前进程不能写 %APPDATA%。请把整个 dist 复制到普通用户目录后再运行，不要从沙箱、只读目录或受限工作区直接启动。
 
-> 安装包默认未做代码签名，Windows SmartScreen 可能提示“未知发布者”。确认文件来源后再运行。
+> 安装包默认未做代码签名，Windows SmartScreen 可能提示“未知发布者”。确认文件来源后再运行。项目正在准备 SignPath Foundation 的开源代码签名申请，规范与当前状态见 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)。
 
 ### 代码签名（维护者）
 
@@ -123,6 +123,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.
 ```
 
 也支持 `-SignCertPath` / `-SignCertPassword` / `-SignCertThumbprint` 参数（证书装在本机证书存储时用指纹）。默认使用 DigiCert 时间戳服务，可用 `-TimestampUrl` 覆盖。**只有受信任 CA 签发的证书才能消除“未知发布者”；自签名证书只适合本机测试，换机仍会提示。** 未提供证书时脚本照常产出未签名安装包。
+
+签名范围、构建来源与审批规则见 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)；程序的数据处理方式见 [PRIVACY_POLICY.md](PRIVACY_POLICY.md)；自动化构建工作流在 [`.github/workflows/build.yml`](.github/workflows/build.yml)。
 
 ---
 
@@ -406,3 +408,5 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 ## 15. 许可证
 
 本项目采用 [MIT License](LICENSE)。你可以自由使用、修改和分发，但请保留版权声明与许可声明。
+
+数据处理与隐私说明见 [PRIVACY_POLICY.md](PRIVACY_POLICY.md)。
