@@ -108,7 +108,7 @@ WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 
 > 如果启动时提示 `Access to the path '...\WallpaperGuard\logs' is denied`，说明当前进程不能写 %APPDATA%。请把整个 dist 复制到普通用户目录后再运行，不要从沙箱、只读目录或受限工作区直接启动。
 
-> WallpaperGuard uses the SignPath Foundation for code signing. 本项目使用 SignPath Foundation 提供的免费开源代码签名服务（当前正在申请接入，接入完成前安装包仍未签名，Windows SmartScreen 可能提示“未知发布者”，确认文件来源后再运行）。签名规范与当前状态见 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)。
+> 当前发布的安装包未签名，Windows SmartScreen 可能提示“未知发布者”，确认文件来源后再运行。WallpaperGuard 曾于 2026-12-18 向 SignPath Foundation 提交开源代码签名申请，本次未获批准（该计划要求项目具备足够的公开影响力与社区关注度）；后续如满足条件会重新申请，或改用其他代码签名方案。签名规范与当前状态见 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)。
 
 ### 代码签名（维护者）
 

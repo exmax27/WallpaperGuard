@@ -28,11 +28,11 @@
 
 ## 签名方式
 
-- 申请通过后，使用 **SignPath Foundation** 通过 SignPath.io 提供的开源项目代码签名证书。
-- 证书私钥由 SignPath.io 托管在硬件安全模块（HSM）中，不进入本仓库、构建产物或 GitHub Actions 的普通密钥变量。
-- 构建工作流生成产物后提交 SignPath 签名请求；签名请求按 SignPath 策略由项目维护者人工审批后执行，再下载已签名产物发布。
-- 签名采用 SHA-256 摘要与可信时间戳；未签名的候选构建不会被当作正式发布物。
-- 当前状态（2026-12-18）：正在准备 SignPath Foundation 申请，尚未接入签名服务；当前仓库产出的安装包仍是未签名构建。接入成功后会更新本节并注明生效日期。
+- 当前状态（2026-12-18）：**未签名**。本项目没有可用的受信任 CA 代码签名证书，仓库产出的安装包仍未签名；Windows SmartScreen 可能提示“未知发布者”。
+- 本项目曾于 2026-12-18 向 SignPath Foundation 提交开源项目代码签名申请，本次未获批准（该计划要求项目具备足够的公开影响力与社区关注度，例如 GitHub 星标、贡献者、外部引用和社区讨论）。申请未通过不代表代码质量有问题。
+- 若未来重新申请 SignPath Foundation 获批，或采用其他托管签名服务：计划由服务方在硬件安全模块（HSM）中托管私钥，不进入本仓库、构建产物或 GitHub Actions 的普通密钥变量；构建工作流生成产物后提交签名请求，由项目维护者人工审批后执行，再下载已签名产物发布。
+- 如改用自有代码签名证书：通过 `tools/Setup/build-installer.ps1` 的签名参数或环境变量在本地/CI 启用签名；私钥不得提交到仓库。签名采用 SHA-256 摘要与可信时间戳。
+- 未签名的候选构建不会被当作已签名发布物。后续接入任何签名服务后，会更新本节并注明生效日期。
 
 ## 审批与发布
 
@@ -56,4 +56,4 @@ signtool verify /pa /v .\WallpaperGuard-Setup-<version>.exe
 Get-FileHash .\WallpaperGuard-Setup-<version>.exe -Algorithm SHA256
 ```
 
-接入 SignPath Foundation 后，预期签名者主体为 **SignPath Foundation**，状态应为 `Valid`。签名不代表项目对使用场景作出担保；MIT 许可证仍适用。
+如未来由 SignPath Foundation 完成签名，签名者主体将为 **SignPath Foundation**，状态应为 `Valid`；如使用其他证书，以 `SignerCertificate.Subject` 实际显示为准。签名不代表项目对使用场景作出担保；MIT 许可证仍适用。

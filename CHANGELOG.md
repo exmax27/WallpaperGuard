@@ -22,6 +22,7 @@
 - **可选代码签名**：`tools/Setup/build-installer.ps1` 新增 `-SignCertPath` / `-SignCertPassword` / `-SignCertThumbprint` / `-TimestampUrl` 参数，以及环境变量 `WALLPAPERGUARD_SIGN_CERT` / `WALLPAPERGUARD_SIGN_CERT_PASSWORD` / `WALLPAPERGUARD_SIGN_CERT_THUMBPRINT`；PFX 与证书存储指纹二选一。`Sign-Artifact` 用 SHA256 摘要和默认 DigiCert 时间戳，在三个节点调用：publish 后的 `dist\WallpaperGuard.exe`、自包含单文件 bundle、csc 编译出的安装包（安装器会复制成卸载器，因此卸载器也带上签名）。找不到证书或 `signtool.exe` 时直接报错，不静默跳过。
 - **当前限制**：本机没有受信任 CA 签发的代码签名证书，1.3.0 两种安装包保持未签名（`NotSigned`），SmartScreen 的「未知发布者」提示仍可能出现。这不是缺少签名逻辑，而是需要用户/发布方提供可信证书；自签名只能本机测试，不能消除 SmartScreen。README 第 4 节已写明。**给 PowerShell 脚本打补丁时要注意 BOM**：`build-installer.ps1` 是 UTF-8 with BOM，去掉 BOM 会让 Windows PowerShell 5.1 按 GBK 解析中文并报语法错误。
 - **开源签名申请准备（2026-12-18 追加）**：新增公开的 `CODE_SIGNING_POLICY.md`、`PRIVACY_POLICY.md` 与 `.github/workflows/build.yml`。CI 在 `windows-latest` 上构建 App/SelfTest，运行不依赖本机 Steam 库的 `p8` / `p14` / `p15` 自检，重出两种安装包并上传未签名产物；完整 `--phase all` 的 P1 读取真实 Steam 库，不能在干净 CI runner 上跑。待 SignPath Foundation 审核通过后再在发布标签上接入签名与人工审批步骤；当前产物仍未签名。
+- **SignPath 申请结果（2026-12-18）**：SignPath Foundation 邮件回复本次开源签名申请未获批准，理由是项目当前的公开信任度和可见度不足（社区采用度、外部引用、机构支持与持续活跃度等信号不够；不是对代码质量的判断），鼓励项目继续发展后重新申请，或改用付费订阅。因此不再对外声称“使用 SignPath Foundation 签名”：`README.md` 与 `CODE_SIGNING_POLICY.md` 改为写明当前未签名、申请未通过及后续选项；v1.3.0 安装包维持 `NotSigned`。申请准备过程保留为历史记录。
 
 ### ④ 门禁与交付状态（2026-12-18 实测）
 
