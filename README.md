@@ -2,7 +2,7 @@
 
 WallpaperGuard 是一个 Windows 托盘小工具：在后台盯着 Steam 创意工坊日志，为 Wallpaper Engine 已订阅壁纸建立**硬链接影子副本**；当壁纸被下架、Steam 未知删除或更新时，尽量保住原始文件，避免“订阅还在、文件没了”的不可恢复情况。
 
-当前版本：**v1.2.2**（2026-12-12）
+当前版本：**v1.3.0**（2026-12-18）
 
 > 只想尽快上手？在程序里点主界面右上角的 **「使用说明」**（或右键托盘图标 →「使用说明…」）就能看，不用去安装目录翻文件。也可以直接打开 **[`使用说明.md`](使用说明.md)** —— 三步上手 / 日常操作 / 常见问题，一份读完。
 >
@@ -71,8 +71,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 
 | 安装包 | 大小 | 适用 |
 |---|---|---|
-| `installer\WallpaperGuard-Setup-1.2.2-selfcontained.exe` | **约 68 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
-| `installer\WallpaperGuard-Setup-1.2.2.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
+| `installer\WallpaperGuard-Setup-1.3.0-selfcontained.exe` | **约 68 MB** | **自带 .NET 8 桌面运行时**，装完即可用，不必先装运行时（换机、给别人装、不确定环境时选它） |
+| `installer\WallpaperGuard-Setup-1.3.0.exe` | 约 4 MB | 框架依赖，目标机必须已有 .NET 8 桌面运行时；体积小，自己机器装时选它 |
 
 两者都是单文件，已内嵌主程序与《使用说明.md》（说明同时也是程序内的**使用说明**窗口的数据源，装完不需要再找文件）。
 
@@ -90,8 +90,8 @@ Steam 的下架/删除操作最终会删除这个目录。WallpaperGuard 在另�
 静默安装 / 卸载（给脚本用）：
 
 ```bat
-WallpaperGuard-Setup-1.2.2-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
-WallpaperGuard-Setup-1.2.2.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.3.0-selfcontained.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
+WallpaperGuard-Setup-1.3.0.exe --silent --dir "D:\WallpaperGuard\app" --no-launch
 WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 ```
 
@@ -108,7 +108,21 @@ WallpaperGuard-Uninstall.exe --silent --dir "D:\WallpaperGuard\app"
 
 > 如果启动时提示 `Access to the path '...\WallpaperGuard\logs' is denied`，说明当前进程不能写 %APPDATA%。请把整个 dist 复制到普通用户目录后再运行，不要从沙箱、只读目录或受限工作区直接启动。
 
-> 程序未做代码签名，Windows SmartScreen 可能提示“未知发布者”。确认文件来源后再运行。
+> 安装包默认未做代码签名，Windows SmartScreen 可能提示“未知发布者”。确认文件来源后再运行。
+
+### 代码签名（维护者）
+
+拿到受信任的代码签名证书后，`tools/Setup/build-installer.ps1` 会在发布主程序、打自包含单文件、编译安装包三个节点自动调用 Windows SDK 的 `signtool.exe` 签名：
+
+```powershell
+# 推荐用环境变量传 PFX 路径与密码，避免写进命令历史
+$env:WALLPAPERGUARD_SIGN_CERT = 'C:\keys\wallpaperguard.pfx'
+$env:WALLPAPERGUARD_SIGN_CERT_PASSWORD = '证书密码'
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Setup/build-installer.ps1 -SelfContained
+```
+
+也支持 `-SignCertPath` / `-SignCertPassword` / `-SignCertThumbprint` 参数（证书装在本机证书存储时用指纹）。默认使用 DigiCert 时间戳服务，可用 `-TimestampUrl` 覆盖。**只有受信任 CA 签发的证书才能消除“未知发布者”；自签名证书只适合本机测试，换机仍会提示。** 未提供证书时脚本照常产出未签名安装包。
 
 ---
 
@@ -386,3 +400,9 @@ v1.1.0 起提供操作主界面；v1.1.1 视觉改为浅色瓷片 + 线性图标
 参数写了却不合法（缺值、空路径、数值不是整数）时，程序**不会启动**，会弹窗指出是哪一项有问题——这样 `--smoke-ms` 写错时不会静默变成常驻进程把自动化脚本挂住。不认识的参数只记一条 WARN 日志后忽略，方便脚本里保留旧参数。带路径的参数一律按当前目录展开成绝对路径。
 
 正常使用不需要这些参数。
+
+---
+
+## 15. 许可证
+
+本项目采用 [MIT License](LICENSE)。你可以自由使用、修改和分发，但请保留版权声明与许可声明。

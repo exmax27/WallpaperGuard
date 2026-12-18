@@ -3,6 +3,40 @@
 > 本文件记录**为什么这么改**（设计取舍、证据、坑）；`git log` 只记改了什么。格式参考 Keep a Changelog。
 > 新增改动时在最上方插入 `## [x.y.z] — YYYY-MM-DD`，并同步 `PROGRESS.md` 的门禁数据。
 
+## [1.3.0] — 2026-12-18（界面版本号 + GitHub 仓库链接 + MIT LICENSE + 可选代码签名流程）
+
+### ① 用户要求
+
+用户要求在软件界面增加版本号显示，并在合适位置添加 GitHub 仓库链接 `https://github.com/exmax27/WallpaperGuard`；随后指出安装包未做代码签名（Windows SmartScreen 可能提示「未知发布者」）、仓库缺少 LICENSE，要求一并解决。
+
+### ② 界面改动：版本号与仓库入口
+
+- **版本号单源**：新增 `src/WallpaperGuard.App/AppInfo.cs`，从程序集的 `AssemblyInformationalVersionAttribute` 读取版本（去掉 `+hash`，缺省回退 `Assembly.Version`）。`WallpaperGuard.App.csproj` 的 `<Version>1.3.0</Version>` 仍是唯一版本来源，不在界面手写版本串。
+- **标题与页头**：`DashboardForm` 窗口标题改为 `DashboardText.MainWindowTitle(AppInfo.Version)`（「WallpaperGuard 壁纸保护 v1.3.0」）；页头标题右侧显示次要色 `v1.3.0`，`PlacePill` 一并定位并监听标题尺寸变化。版本标签只占已有页头空间，不新增行。
+- **页脚仓库链接**：退出按钮左侧加入可点击的 `LinkLabel`「GitHub 仓库」，`LayoutFooter` 按退出按钮实测左边界重算链接位置与状态文字宽度，仍然不写死像素；悬停有下划线与 ToolTip。点击走 `ShellLauncher.OpenUrl`（仅允许 `http`/`https`，使用默认浏览器），失败写 WARN 并在状态行显示 `RepositoryOpenFailed` 文案。
+- **文案集中在 Core**：`DashboardText` 新增 `RepositoryUrl` / `RepositoryLinkText` / `RepositoryTooltip` / `MainWindowTitle` / `VersionLabel` / `RepositoryOpenFailed`；`RunP8` 新增 12 条断言覆盖取值、格式化与失败文案。
+
+### ③ LICENSE 与代码签名
+
+- **LICENSE**：新增根目录 `LICENSE`（MIT License，Copyright (c) 2026 exmax27）；`README.md` 第 15 节链接到它，面向用户的版本号与安装包文件名同步到 1.3.0。
+- **可选代码签名**：`tools/Setup/build-installer.ps1` 新增 `-SignCertPath` / `-SignCertPassword` / `-SignCertThumbprint` / `-TimestampUrl` 参数，以及环境变量 `WALLPAPERGUARD_SIGN_CERT` / `WALLPAPERGUARD_SIGN_CERT_PASSWORD` / `WALLPAPERGUARD_SIGN_CERT_THUMBPRINT`；PFX 与证书存储指纹二选一。`Sign-Artifact` 用 SHA256 摘要和默认 DigiCert 时间戳，在三个节点调用：publish 后的 `dist\WallpaperGuard.exe`、自包含单文件 bundle、csc 编译出的安装包（安装器会复制成卸载器，因此卸载器也带上签名）。找不到证书或 `signtool.exe` 时直接报错，不静默跳过。
+- **当前限制**：本机没有受信任 CA 签发的代码签名证书，1.3.0 两种安装包保持未签名（`NotSigned`），SmartScreen 的「未知发布者」提示仍可能出现。这不是缺少签名逻辑，而是需要用户/发布方提供可信证书；自签名只能本机测试，不能消除 SmartScreen。README 第 4 节已写明。**给 PowerShell 脚本打补丁时要注意 BOM**：`build-installer.ps1` 是 UTF-8 with BOM，去掉 BOM 会让 Windows PowerShell 5.1 按 GBK 解析中文并报语法错误。
+
+### ④ 门禁与交付状态（2026-12-18 实测）
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build`（App / SelfTest） | 均 **0 警告 0 错误** |
+| `SelfTest --phase all` | **782 项 / 0 失败 / 退出码 0**（770 → 782：`RunP8` 新增 12 条） |
+| 版本三处单一来源 | `WallpaperGuard.App.csproj` `<Version>`、`tools/Setup/build-installer.ps1` 默认 `-Version`、`tools/Setup/Installer.cs` `AppVersion` 均为 **1.3.0** |
+| 安装包 | `WallpaperGuard-Setup-1.3.0.exe` **4,316,672 B** / sha16 `5126D3C126A7D483`；`…-1.3.0-selfcontained.exe` **70,955,008 B** / sha16 `0458FC9713B1A2B0`；FileVersion 均 1.3.0.0、图标 32x32、签名 NotSigned |
+| dist | `WallpaperGuard.exe` 533,504 B（`5C7FDE236CDC2D56`）/ `WallpaperGuard.dll` 3,174,912 B（`35236EEBBA8B2EBA`）/ `WallpaperGuard.Core.dll` 165,888 B（`CD94D31C1AC8061B`），FileVersion 1.3.0.0 |
+| 隔离安装验收 | `.test-temp/gate130-accept.ps1` → 框架依赖 8 文件、自包含 4 文件，均 1.3.0.0、说明书第 3 行 v1.3.0（2026-12-18）；两包 `--uninstall-cleanup --keep-data` 退出码 0 |
+| UI 截图复核 | **未执行**：真实实例（PID 13476，v1.2.2.0）占用全局单实例互斥量，停实例或覆盖安装未获用户授权；待授权后补 96/144 DPI 截图 |
+| 部署 | **未部署**：真实安装位仍是 v1.2.2.0 |
+
+**为什么是 1.3.0 而不是 1.2.3**：本版增加了可见功能（版本号、仓库入口）与许可证文件，属于次版本变更；配置、影子、备份目录格式均未变，旧版数据可直接沿用，因此不需要升主版本。
+
 ## [1.2.2] — 2026-12-12（自检不再误删真实影子根 + 影子根丢失时告警并补归属标记）
 
 ### ① 现象：一天之内真实影子根被整根删了六次

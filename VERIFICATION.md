@@ -1581,3 +1581,37 @@ WallpaperGuard.SelfTest.dll --phase all                                         
 - **已发布、已部署**：`dist/`、`installer/` 与安装位 `D:\WallpaperGuard\app` 三处均为 **v1.1.25**（dll/core 哈希逐位相同，见 29.7 与 29.8）；部署已做，回滚素材在 `D:\WallpaperGuard\app.bak-v1124`（1.1.24.0，7 文件）。
 - **没有对真实库做写操作**：全部断言在 `.test-temp` 的隔离根里完成，真实影子目录与备份目录未触碰。
 - **UI 截图打在 bin 产物上**：为免在未授权 publish 的情况下动 `dist/`，截图用的是 `bin/Release` 的同一份 5 个产物（`.test-temp/app1125/`）。事后 publish 已确认 `dist\WallpaperGuard.exe` 为 533,504 B / 1.1.25.0 / 图标 32x32，与截图所用 exe 同哈希 `665DCF82AE003611`，尺寸断言不受影响（布局代码本轮未改）。
+## 30. v1.3.0：界面版本号 / GitHub 仓库链接 / LICENSE / 可选签名（2026-12-18）
+
+### 30.1 构建与自检
+
+- `dotnet build src/WallpaperGuard.App/WallpaperGuard.App.csproj -c Release` 与 `dotnet build tests/WallpaperGuard.SelfTest/WallpaperGuard.SelfTest.csproj -c Release`：均 **0 警告 0 错误**，退出码 0。
+- `dotnet tests/WallpaperGuard.SelfTest/bin/Release/net8.0-windows/WallpaperGuard.SelfTest.dll --phase all`：**782 项 / 0 失败 / 退出码 0**（770 → 782，RunP8 新增 12 条版本号与仓库链接文案断言）。
+
+### 30.2 产物（2026-12-18）
+
+| 文件 | 字节 | FileVersion | SHA256 前 16 位 | 图标 | 签名 |
+|---|---|---|---|---|---|
+| `dist\WallpaperGuard.exe` | 533,504 | 1.3.0.0 | `5C7FDE236CDC2D56` | 32x32 | NotSigned |
+| `dist\WallpaperGuard.dll` | 3,174,912 | 1.3.0.0 | `35236EEBBA8B2EBA` | — | NotSigned |
+| `dist\WallpaperGuard.Core.dll` | 165,888 | 1.0.0.0 | `CD94D31C1AC8061B` | — | NotSigned |
+| `installer\WallpaperGuard-Setup-1.3.0.exe` | 4,316,672 | 1.3.0.0 | `5126D3C126A7D483` | 32x32 | NotSigned |
+| `installer\WallpaperGuard-Setup-1.3.0-selfcontained.exe` | 70,955,008 | 1.3.0.0 | `0458FC9713B1A2B0` | 32x32 | NotSigned |
+
+### 30.3 隔离安装验收
+
+脚本 `.test-temp/gate130-accept.ps1`（隔离根 `.test-temp\gate130`，不触碰真实安装位）：
+
+- 框架依赖包：`--install --dir … --silent --no-launch --no-desktop --no-startmenu --no-register` exit 0，安装目录 **8 文件**，`WallpaperGuard.exe` FileVersion **1.3.0.0**、NotSigned；说明第 3 行 `v1.3.0`（2026-12-18）；`--uninstall-cleanup --keep-data` exit 0。
+- 自包含包：同参数 exit 0，安装目录 **4 文件**，FileVersion **1.3.0.0**、NotSigned；说明第 3 行 `v1.3.0`；`--uninstall-cleanup --keep-data` exit 0。
+- 两个安装包 `ExtractAssociatedIcon` 均 32x32。
+
+### 30.4 代码签名与 BOM 检查
+
+- 证书存储 `Cert:\CurrentUser\My` 与 `Cert:\LocalMachine\My` 均无代码签名证书，因此最终两包仍为 `NotSigned`，SmartScreen 的“未知发布者”提示不能靠当前产物消除；脚本已提供 `-SignCertPath` / `-SignCertThumbprint` / 环境变量方式，待有受信任 CA 证书后重出即可。
+- `tools/Setup/build-installer.ps1` 编辑后丢失 UTF-8 BOM，Windows PowerShell 5.1 `Parser::ParseFile` 曾报大量中文语法错误；补回 `EF BB BF` 后输出 `PARSE_OK`，脚本实际出包退出码 0。
+
+### 30.5 未做项与原因
+
+- **未做 96/144 DPI 截图复核**：真实实例 PID 13476（`D:\WallpaperGuard\app\WallpaperGuard.exe`，v1.2.2.0）占用 `Global\WallpaperGuard.SingleInstance`，未获用户停实例授权；布局已用 `UiScale.Px` 与实测宽度重排，自检覆盖文案。
+- **未部署**：真实安装位仍是 v1.2.2.0；本轮只完成源码、文档、两种 1.3.0 安装包与隔离验收。
