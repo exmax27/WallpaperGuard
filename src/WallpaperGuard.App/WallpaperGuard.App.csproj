@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WallpaperGuard</AssemblyName>
+    <RootNamespace>WallpaperGuard.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.2.2</Version>
+    <SelfContained>false</SelfContained>
+    <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WallpaperGuard.Core\WallpaperGuard.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\icon.ico" LogicalName="WallpaperGuard.App.icon.ico" />
+    <EmbeddedResource Include="..\..\assets\tray.ico" LogicalName="WallpaperGuard.App.tray.ico" />
+    <EmbeddedResource Include="..\..\assets\tray-running.ico" LogicalName="WallpaperGuard.App.tray-running.ico" />
+    <EmbeddedResource Include="..\..\assets\tray-stopped.ico" LogicalName="WallpaperGuard.App.tray-stopped.ico" />
+    <EmbeddedResource Include="..\..\assets\icon.png" LogicalName="WallpaperGuard.App.icon.png" />
+    <!-- 使用说明随程序内嵌：新手装完不用去安装目录翻文件，窗口里就能看（v1.1.22）。 -->
+    <EmbeddedResource Include="..\..\使用说明.md" LogicalName="WallpaperGuard.App.manual.md" />
+  </ItemGroup>
+</Project>

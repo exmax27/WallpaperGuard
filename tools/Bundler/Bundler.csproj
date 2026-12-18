@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 自包含安装包的单文件打包工具（v1.1.28）。
+       .NET SDK 自带的 Microsoft.NET.HostModel 就在本机，不需要联网还原任何 NuGet 包；
+       构建脚本用 -p:HostModelPath=<sdk 里的 Microsoft.NET.HostModel.dll> 把它指进来。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WallpaperGuard.Bundler</AssemblyName>
+    <RootNamespace>WallpaperGuard.Bundler</RootNamespace>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.NET.HostModel">
+      <HintPath>$(HostModelPath)</HintPath>
+      <!-- 必须随工具一起复制：它不是共享框架的一部分，运行时找不到就 FileNotFound。 -->
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="EnsureHostModel" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(HostModelPath)' == ''"
+           Text="缺少 HostModelPath：请传 -p:HostModelPath=&quot;&lt;dotnet sdk&gt;\Microsoft.NET.HostModel.dll&quot;。" />
+    <Error Condition="!Exists('$(HostModelPath)')"
+           Text="HostModelPath 指向的文件不存在：$(HostModelPath)" />
+  </Target>
+</Project>
